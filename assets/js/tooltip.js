@@ -17,4 +17,3 @@ $(document).on('click', '.ck-footnote', function (e) {
 });
 
 });
-
