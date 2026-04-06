@@ -1003,3 +1003,9 @@
   border-color: var(--ck-red) !important;
   color: var(--ck-red-txt) !important;
 }
+
+/* ── ACCORDION ANIMATION (library page) ─────────────────── */
+
+.ck-instr-body { transition: none; }
+.ck-chevron { transition: transform .25s cubic-bezier(.4,0,.2,1); }
+.ck-chevron.ck-open { transform: rotate(180deg); }

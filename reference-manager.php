@@ -3,7 +3,7 @@
  * Plugin Name:       CiteKit – Citation and Reference Manager
  * Plugin URI:        https://citekit.com
  * Description:       Manage references and sources in one place, with inline citations, tooltip notes, and auto-generated bibliographies (APA, MLA, Chicago, Harvard, IEEE).
- * Version:           2.0.0
+ * Version:           3.0.0
  * Author:            writerspress
  * Author URI:        https://profiles.wordpress.org/writerspress/
  * Requires PHP:      7.4
@@ -38,12 +38,15 @@ final class CiteKit_Manager {
 		add_action( 'admin_enqueue_scripts', [ $this, 'enqueue_admin' ] );
 
 		register_activation_hook(   __FILE__, [ $this, 'activate' ] );
-		register_deactivation_hook( __FILE__, [ $this, 'unschedule_cleanup' ] );
-		add_action( 'citekit_daily_cleanup', [ $this, 'daily_cleanup' ] );
 
 		add_action( 'save_post',      [ $this, 'process_post' ], 10, 3 );
 		add_action( 'add_meta_boxes', [ $this, 'add_meta_box' ] );
 		add_action( 'save_post',      [ $this, 'save_meta_box' ], 50 );
+
+		// Keep post_count accurate when posts are deleted or trashed
+		add_action( 'delete_post',    [ $this, 'on_post_deleted' ] );
+		add_action( 'trash_post',     [ $this, 'on_post_deleted' ] );
+		add_action( 'untrash_post',   [ $this, 'on_post_untrashed' ] );
 
 		// AJAX — library page
 		add_action( 'wp_ajax_citekit_used_in',          [ $this, 'ajax_used_in'          ] );
@@ -52,18 +55,36 @@ final class CiteKit_Manager {
 		add_action( 'wp_ajax_citekit_delete_reference',    [ $this, 'ajax_delete_reference'    ] );
 		add_action( 'wp_ajax_citekit_remove_from_post',    [ $this, 'ajax_remove_from_post'    ] );
 		add_action( 'wp_ajax_citekit_check_links_batch',   [ $this, 'ajax_check_links_batch'   ] );
+		add_action( 'wp_ajax_citekit_recalculate_counts',  [ $this, 'ajax_recalculate_counts'  ] );
 
 		// AJAX — post editor
 		add_action( 'wp_ajax_citekit_remove_cite', [ $this, 'ajax_remove_cite' ] );
 		add_action( 'wp_ajax_citekit_save_row',    [ $this, 'ajax_save_row'    ] );
+		add_action( 'wp_ajax_citekit_save_citation', [ $this, 'ajax_save_citation' ] );
+		add_action( 'wp_ajax_citekit_get_citation',  [ $this, 'ajax_get_citation'  ] );
 
 		add_action( 'admin_menu',    [ $this, 'add_library_menu'   ] );
 		add_action( 'admin_init',    [ $this, 'register_settings'  ] );
 		add_action( 'admin_init',    [ $this, 'maybe_upgrade_db'   ] );
 
+		// Plugin action links
+		add_filter( 'plugin_action_links_' . plugin_basename( __FILE__ ), [ $this, 'plugin_action_links' ] );
+
 		add_shortcode( 'cite',         [ $this, 'sc_cite'         ] );
 		add_shortcode( 'tooltip',      [ $this, 'sc_tooltip'      ] );
 		add_shortcode( 'bibliography', [ $this, 'sc_bibliography' ] );
+	}
+
+	// ─────────────────────────────────────────────────────────────────────────
+	// PLUGIN ACTION LINKS
+	// ─────────────────────────────────────────────────────────────────────────
+
+	public function plugin_action_links( array $links ): array {
+		$custom = [
+			'<a href="' . admin_url( 'admin.php?page=citekit-getting-started' ) . '">Getting Started</a>',
+			'<a href="' . admin_url( 'admin.php?page=citekit-settings' ) . '">Settings</a>',
+		];
+		return array_merge( $custom, $links );
 	}
 
 	// ─────────────────────────────────────────────────────────────────────────
@@ -74,7 +95,6 @@ final class CiteKit_Manager {
 
 	public function activate(): void {
 		$this->maybe_upgrade_db();
-		$this->schedule_cleanup();
 	}
 
 	public function maybe_upgrade_db(): void {
@@ -121,18 +141,42 @@ final class CiteKit_Manager {
 		}
 	}
 
-	// Back-fill post_count for all existing rows (runs once on migration)
 	private function recalculate_all_post_counts(): void {
 		global $wpdb;
-		$t     = $wpdb->prefix . self::TABLE;
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-		$uuids = $wpdb->get_col( "SELECT uuid FROM `$t`" );
+		$t = $wpdb->prefix . self::TABLE;
+
+		// First: discover any UUIDs in post content not yet in the table
+		// This catches token spans inserted via the block editor before post save
+		$posts = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+			"SELECT ID, post_content FROM {$wpdb->posts}
+			  WHERE post_status NOT IN('trash','auto-draft','inherit')
+			    AND post_type IN('post','page')
+			    AND ( post_content LIKE '%[cite %'
+			       OR post_content LIKE '%ck-cite-token%'
+			       OR post_content LIKE '%\"citationId\":%' )",
+			ARRAY_A
+		);
+		foreach ( $posts as $p ) {
+			$ids = $this->extract_ids( $p['post_content'] );
+			foreach ( $ids as $uuid ) {
+				$wpdb->query( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+					"INSERT IGNORE INTO `$t` (uuid) VALUES (%s)", $uuid
+				) );
+			}
+		}
+
+		// Then: recalculate counts for all rows
+		$uuids = $wpdb->get_col( "SELECT uuid FROM `$t`" ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		foreach ( $uuids as $uuid ) {
+			$sc_like    = '%[cite id="' . $wpdb->esc_like( $uuid ) . '"%';
+			$block_like = '%"citationId":"' . $wpdb->esc_like( $uuid ) . '"%';
+			$token_like = '%data-id="' . $wpdb->esc_like( $uuid ) . '"%';
 			$count = (int) $wpdb->get_var( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
 				"SELECT COUNT(DISTINCT ID) FROM {$wpdb->posts}
 				  WHERE post_status NOT IN('trash','auto-draft','inherit')
-				    AND post_content LIKE %s",
-				'%[cite id="' . $wpdb->esc_like( $uuid ) . '"%'
+				    AND post_type IN('post','page')
+				    AND ( post_content LIKE %s OR post_content LIKE %s OR post_content LIKE %s )",
+				$sc_like, $block_like, $token_like
 			) );
 			$wpdb->update( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
 				$t, [ 'post_count' => $count ], [ 'uuid' => $uuid ], [ '%d' ], [ '%s' ]
@@ -140,24 +184,94 @@ final class CiteKit_Manager {
 		}
 	}
 
-	public function schedule_cleanup(): void {
-		if ( ! wp_next_scheduled( 'citekit_daily_cleanup' ) ) {
-			wp_schedule_event( time() + 300, 'daily', 'citekit_daily_cleanup' );
-		}
-	}
 
-	public function unschedule_cleanup(): void {
-		if ( $t = wp_next_scheduled( 'citekit_daily_cleanup' ) ) {
-			wp_unschedule_event( $t, 'citekit_daily_cleanup' );
-		}
-	}
+	/**
+	 * When a post is deleted or trashed, recalculate post_count for every
+	 * citation that appeared in it, then remove any that reach zero.
+	 */
+	public function on_post_deleted( int $post_id ): void {
+		$post = get_post( $post_id );
+		if ( ! $post ) return;
 
-	public function daily_cleanup(): void {
+		$ids = $this->extract_ids( $post->post_content );
+		if ( ! $ids ) return;
+
+		foreach ( $ids as $uuid ) {
+			$this->update_post_count( $uuid );
+		}
+
+		// Daily cleanup will prune zero-count rows; run a quick inline prune too
 		global $wpdb;
 		$t = $wpdb->prefix . self::TABLE;
-		// Delete rows with post_count = 0 (no live posts cite them)
+		foreach ( $ids as $uuid ) {
+			$count = (int) $wpdb->get_var( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+				"SELECT post_count FROM `$t` WHERE uuid=%s", $uuid ) );
+			if ( $count === 0 ) {
+				$wpdb->delete( $t, [ 'uuid' => $uuid ], [ '%s' ] ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
+			}
+		}
+	}
+
+	/**
+	 * When a post is restored from trash, recalculate counts for its citations.
+	 * The post content isn't accessible yet at untrash_post time, so we re-insert
+	 * any missing rows and refresh counts after WP restores the post.
+	 */
+	public function on_post_untrashed( int $post_id ): void {
+		// Runs after the post status is restored, so get_post() returns the live post.
+		$post = get_post( $post_id );
+		if ( ! $post ) return;
+
+		$ids = $this->extract_ids( $post->post_content );
+		if ( ! $ids ) return;
+
+		global $wpdb;
+		$t = $wpdb->prefix . self::TABLE;
+		foreach ( $ids as $uuid ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			$wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO `$t` (uuid) VALUES (%s)", $uuid ) );
+			$this->update_post_count( $uuid );
+		}
+	}
+
+	/**
+	 * AJAX: full recalculation of all post_count values.
+	 * Triggered from the library toolbar for manual reconciliation.
+	 */
+	public function ajax_recalculate_counts(): void {
+		check_ajax_referer( 'citekit_lib_nonce', 'nonce' );
+		if ( ! current_user_can( 'manage_options' ) ) wp_send_json_error();
+
+		$this->recalculate_all_post_counts();
+
+		global $wpdb;
+		$t = $wpdb->prefix . self::TABLE;
+
+		// Return updated counts so the JS can refresh badges without a page reload
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-		$wpdb->query( "DELETE FROM `$t` WHERE post_count = 0" );
+		$rows = $wpdb->get_results( "SELECT uuid, post_count FROM `$t`", ARRAY_A );
+		$map  = [];
+		$unused_count = 0;
+		foreach ( $rows as $row ) {
+			$map[ $row['uuid'] ] = (int) $row['post_count'];
+			if ( (int) $row['post_count'] === 0 ) $unused_count++;
+		}
+
+		$total = count( $rows );
+		$posts_with_cites = (int) $wpdb->get_var( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			"SELECT COUNT(DISTINCT ID) FROM {$wpdb->posts}
+			  WHERE post_status='publish'
+			    AND ( post_content LIKE '%[cite %'
+			       OR post_content LIKE '%wp:citekit/cite%'
+			       OR post_content LIKE '%ck-cite-token%' )"
+		);
+
+		wp_send_json_success( [
+			'counts'           => $map,
+			'total'            => $total,
+			'posts_with_cites' => $posts_with_cites,
+			'unused'           => $unused_count,
+		] );
 	}
 
 	// ─────────────────────────────────────────────────────────────────────────
@@ -170,12 +284,26 @@ final class CiteKit_Manager {
 	}
 
 	public function enqueue_admin( string $hook ): void {
-		$is_library = str_contains( $hook, 'citekit-library' );
-		$is_editor  = in_array( $hook, [ 'post.php', 'post-new.php' ], true );
-		if ( ! $is_library && ! $is_editor ) return;
+		$is_library         = str_contains( $hook, 'citekit-library' );
+		$is_getting_started = str_contains( $hook, 'citekit-getting-started' );
+		$is_editor          = in_array( $hook, [ 'post.php', 'post-new.php' ], true );
 
-		wp_enqueue_style(  'citekit-admin', $this->url . 'assets/css/src.css', [], filemtime( $this->dir . 'assets/css/src.css' ) );
-		wp_enqueue_script( 'citekit-admin', $this->url . 'assets/js/src.js', [ 'jquery' ], filemtime( $this->dir . 'assets/js/src.js' ), true );
+		if ( ! $is_library && ! $is_editor && ! $is_getting_started ) return;
+
+		// ── Shared admin CSS + metabox JS (all three contexts) ────────────────
+		wp_enqueue_style(
+			'citekit-admin',
+			$this->url . 'assets/css/src.css',
+			[],
+			filemtime( $this->dir . 'assets/css/src.css' )
+		);
+		wp_enqueue_script(
+			'citekit-admin',
+			$this->url . 'assets/js/src.js',
+			[ 'jquery' ],
+			filemtime( $this->dir . 'assets/js/src.js' ),
+			true
+		);
 
 		$post_id = 0;
 		if ( $is_editor ) {
@@ -183,6 +311,51 @@ final class CiteKit_Manager {
 			if ( $post instanceof WP_Post ) $post_id = $post->ID;
 		}
 
+		// ── Getting Started: dedicated CSS + slideshow JS ─────────────────────
+		if ( $is_getting_started ) {
+			wp_enqueue_style(
+				'citekit-getting-started',
+				$this->url . 'assets/css/getting-started.css',
+				[ 'citekit-admin' ],
+				filemtime( $this->dir . 'assets/css/getting-started.css' )
+			);
+			wp_enqueue_script(
+				'citekit-getting-started',
+				$this->url . 'assets/js/getting-started.js',
+				[],
+				filemtime( $this->dir . 'assets/js/getting-started.js' ),
+				true
+			);
+		}
+
+		// ── Library page: library JS (needs existingIds passed via localize) ──
+		if ( $is_library ) {
+			global $wpdb;
+			$existing_ids = $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+				"SELECT uuid FROM `{$wpdb->prefix}citekit_citations`"
+			) ?: [];
+
+			wp_enqueue_script(
+				'citekit-library',
+				$this->url . 'assets/js/library.js',
+				[ 'jquery', 'citekit-admin' ],
+				filemtime( $this->dir . 'assets/js/library.js' ),
+				true
+			);
+
+			wp_localize_script( 'citekit-library', 'citekitAjax', [
+				'ajax_url'          => admin_url( 'admin-ajax.php' ),
+				'nonce'             => wp_create_nonce( 'citekit_lib_nonce' ),
+				'nonce_box'         => wp_create_nonce( 'citekit_box_nonce' ),
+				'citekit_lib_nonce' => wp_create_nonce( 'citekit_lib_nonce' ),
+				'citekit_box_nonce' => wp_create_nonce( 'citekit_box_nonce' ),
+				'post_id'           => 0,
+				'existingIds'       => $existing_ids,
+			] );
+			return; // localize already done — skip the shared localize below
+		}
+
+		// ── Shared localize for editor + getting-started ──────────────────────
 		wp_localize_script( 'citekit-admin', 'citekitAjax', [
 			'ajax_url'          => admin_url( 'admin-ajax.php' ),
 			'nonce'             => wp_create_nonce( 'citekit_lib_nonce' ),
@@ -190,6 +363,7 @@ final class CiteKit_Manager {
 			'citekit_lib_nonce' => wp_create_nonce( 'citekit_lib_nonce' ),
 			'citekit_box_nonce' => wp_create_nonce( 'citekit_box_nonce' ),
 			'post_id'           => $post_id,
+			'existingIds'       => [],
 		] );
 	}
 
@@ -201,6 +375,8 @@ final class CiteKit_Manager {
 		if ( wp_is_post_autosave( $post_id ) || wp_is_post_revision( $post_id ) ) return;
 
 		$changed  = false;
+
+		// Assign UUIDs to bare [cite] shortcodes (no id attribute)
 		$new_html = preg_replace_callback(
 			'/\[cite(?![^]]*id=)([^]]*)\]/i',
 			function( $m ) use ( &$changed ) {
@@ -208,6 +384,21 @@ final class CiteKit_Manager {
 				return '[cite id="' . wp_generate_uuid4() . '"' . $m[1] . ']';
 			},
 			$post->post_content
+		);
+
+		// Assign UUIDs to citekit/cite blocks with no citationId
+		$new_html = preg_replace_callback(
+			'/<!--\s*wp:citekit\/cite\s+(\{[^}]*\})\s*\/-->/i',
+			function( $m ) use ( &$changed ) {
+				$attrs = json_decode( $m[1], true );
+				if ( empty( $attrs['citationId'] ) ) {
+					$attrs['citationId'] = wp_generate_uuid4();
+					$changed = true;
+					return '<!-- wp:citekit/cite ' . wp_json_encode( $attrs ) . ' /-->';
+				}
+				return $m[0];
+			},
+			$new_html
 		);
 
 		if ( $changed ) {
@@ -220,7 +411,6 @@ final class CiteKit_Manager {
 		$t   = $wpdb->prefix . self::TABLE;
 		$now = $this->extract_ids( $new_html );
 
-		// All UUIDs affected by this save (new + removed)
 		$all_affected = array_unique( array_merge(
 			$now,
 			$this->extract_ids( $post->post_content )
@@ -231,10 +421,8 @@ final class CiteKit_Manager {
 			$wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO `$t` (uuid) VALUES (%s)", $u ) );
 		}
 
-		// Update post_count for all affected UUIDs, delete orphans
 		foreach ( $all_affected as $u ) {
 			$this->update_post_count( $u );
-			// Check stored count — if 0 and not in new content, delete
 			if ( ! in_array( $u, $now, true ) ) {
 				$count = (int) $wpdb->get_var( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 					"SELECT post_count FROM `$t` WHERE uuid=%s", $u ) );
@@ -319,7 +507,6 @@ final class CiteKit_Manager {
 			$year   = sanitize_text_field( $years[ $u ]   ?? '' );
 			$url    = esc_url_raw(         $urls[ $u ]    ?? '' );
 
-			// Ensure the row exists — INSERT if new, do nothing if already present
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 			$wpdb->query( $wpdb->prepare(
 				"INSERT INTO `$t` (uuid, author, title, year, url)
@@ -330,7 +517,6 @@ final class CiteKit_Manager {
 				   year   = IF(%s != '', %s, year),
 				   url    = IF(%s != '', %s, url)",
 				$u, $author, $title, $year, $url,
-				// ON DUPLICATE: only overwrite each column if the incoming value is non-empty
 				$author, $author,
 				$title,  $title,
 				$year,   $year,
@@ -354,15 +540,19 @@ final class CiteKit_Manager {
 		$post = get_post( $post_id );
 		$new  = preg_replace(
 			'/\[cite\s+id="' . preg_quote( $uuid, '/' ) . '"[^\]]*]/i',
-			'', $post->post_content, -1, $hits
+			'', $post->post_content, -1, $sc_hits
 		);
+		$new  = preg_replace(
+			'/<!--\s*wp:citekit\/cite\s+\{[^}]*"citationId"\s*:\s*"' . preg_quote( $uuid, '/' ) . '"[^}]*\}\s*\/-->/i',
+			'', $new, -1, $block_hits
+		);
+		$hits = $sc_hits + $block_hits;
 
 		if ( $hits ) {
 			wp_update_post( [ 'ID' => $post_id, 'post_content' => $new ] );
 			clean_post_cache( $post_id );
 		}
 
-		// Recalculate stored post_count, then delete row if now zero
 		$this->update_post_count( $uuid );
 		global $wpdb;
 		$count = (int) $wpdb->get_var( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
@@ -389,7 +579,6 @@ final class CiteKit_Manager {
 
 		global $wpdb;
 		$t = $wpdb->prefix . self::TABLE;
-		// $field is whitelisted above — safe to use as column name
 		$wpdb->update( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
 			$t,
 			[ $field => $val ],
@@ -397,6 +586,73 @@ final class CiteKit_Manager {
 			[ '%s' ],
 			[ '%s' ]
 		);
+
+		wp_send_json_success();
+	}
+
+	/**
+	 * Block editor: fetch citation metadata by UUID for click-to-edit.
+	 */
+	public function ajax_get_citation(): void {
+		check_ajax_referer( 'citekit_box_nonce', 'nonce' );
+		if ( ! current_user_can( 'edit_posts' ) ) wp_send_json_error();
+
+		$uuid = sanitize_text_field( wp_unslash( $_POST['uuid'] ?? '' ) );
+		if ( ! $uuid ) wp_send_json_error( 'Missing UUID.' );
+
+		global $wpdb;
+		$t = $wpdb->prefix . self::TABLE;
+		$row = $wpdb->get_row( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			"SELECT uuid, author, title, year, url FROM `$t` WHERE uuid = %s",
+			$uuid
+		), ARRAY_A );
+
+		if ( ! $row ) {
+			wp_send_json_success( [ 'author' => '', 'title' => '', 'year' => '', 'url' => '' ] );
+			return;
+		}
+
+		wp_send_json_success( [
+			'author' => $row['author'] ?? '',
+			'title'  => $row['title']  ?? '',
+			'year'   => $row['year']   ?? '',
+			'url'    => $row['url']    ?? '',
+		] );
+	}
+
+	/**
+	 * Block editor: save all citation metadata at insert time.
+	 * Uses INSERT ... ON DUPLICATE KEY UPDATE so it works whether the
+	 * row already exists (re-editing) or is brand new.
+	 */
+	public function ajax_save_citation(): void {
+		check_ajax_referer( 'citekit_box_nonce', 'nonce' );
+		if ( ! current_user_can( 'edit_posts' ) ) wp_send_json_error();
+
+		$uuid   = sanitize_text_field( wp_unslash( $_POST['uuid']   ?? '' ) );
+		$author = sanitize_text_field( wp_unslash( $_POST['author'] ?? '' ) );
+		$title  = sanitize_text_field( wp_unslash( $_POST['title']  ?? '' ) );
+		$year   = sanitize_text_field( wp_unslash( $_POST['year']   ?? '' ) );
+		$url    = esc_url_raw(         wp_unslash( $_POST['url']    ?? '' ) );
+
+		if ( ! $uuid ) wp_send_json_error( 'Missing UUID.' );
+
+		global $wpdb;
+		$t = $wpdb->prefix . self::TABLE;
+		$wpdb->query( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			"INSERT INTO `$t` (uuid, author, title, year, url)
+			 VALUES (%s, %s, %s, %s, %s)
+			 ON DUPLICATE KEY UPDATE
+			   author = IF(%s != '', %s, author),
+			   title  = IF(%s != '', %s, title),
+			   year   = IF(%s != '', %s, year),
+			   url    = IF(%s != '', %s, url)",
+			$uuid, $author, $title, $year, $url,
+			$author, $author,
+			$title,  $title,
+			$year,   $year,
+			$url,    $url
+		) );
 
 		wp_send_json_success();
 	}
@@ -413,12 +669,16 @@ final class CiteKit_Manager {
 		if ( ! $uuid ) wp_send_json_error();
 
 		global $wpdb;
+		$sc_like    = '%[cite id="' . $wpdb->esc_like( $uuid ) . '"%';
+		$block_like = '%"citationId":"' . $wpdb->esc_like( $uuid ) . '"%';
+		$token_like = '%data-id="' . $wpdb->esc_like( $uuid ) . '"%';
 		$posts = $wpdb->get_results( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
 			"SELECT ID, post_title, post_status FROM {$wpdb->posts}
 			  WHERE post_status NOT IN('trash','auto-draft','inherit')
-			    AND post_content LIKE %s
+			    AND post_type IN('post','page')
+			    AND ( post_content LIKE %s OR post_content LIKE %s OR post_content LIKE %s )
 			  ORDER BY post_title LIMIT 50",
-			'%[cite id="' . $wpdb->esc_like( $uuid ) . '"%'
+			$sc_like, $block_like, $token_like
 		) );
 
 		wp_send_json_success( array_map( fn( $p ) => [
@@ -444,7 +704,6 @@ final class CiteKit_Manager {
 		global $wpdb;
 		$t = $wpdb->prefix . self::TABLE;
 
-		// Guard against duplicate UUIDs
 		$exists = $wpdb->get_var( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 			"SELECT uuid FROM `$t` WHERE uuid=%s LIMIT 1", $uuid ) );
 		if ( $exists ) wp_send_json_error( 'ID already in use.' );
@@ -468,7 +727,6 @@ final class CiteKit_Manager {
 		$uuid = sanitize_text_field( wp_unslash( $_POST['uuid'] ?? '' ) );
 		if ( ! $uuid ) wp_send_json_error( 'Missing UUID.' );
 
-		// Safety check — refuse if still cited in any post
 		if ( $this->uuid_in_use( $uuid ) ) {
 			wp_send_json_error( 'Reference is still used in one or more posts.' );
 		}
@@ -489,7 +747,7 @@ final class CiteKit_Manager {
 
 		$uuid           = sanitize_text_field( wp_unslash( $_POST['uuid']           ?? '' ) );
 		$post_id        = intval( $_POST['post_id']        ?? 0 );
-		$remaining_uses = intval( $_POST['remaining_uses'] ?? -1 ); // JS passes known count
+		$remaining_uses = intval( $_POST['remaining_uses'] ?? -1 );
 
 		if ( ! $uuid || ! $post_id ) wp_send_json_error( 'Missing parameters.' );
 		if ( ! current_user_can( 'edit_post', $post_id ) ) wp_send_json_error( 'Permission denied.' );
@@ -499,17 +757,20 @@ final class CiteKit_Manager {
 
 		$new = preg_replace(
 			'/\[cite\s+id="' . preg_quote( $uuid, '/' ) . '"[^\]]*]/i',
-			'', $post->post_content, -1, $hits
+			'', $post->post_content, -1, $sc_hits
 		);
+		$new = preg_replace(
+			'/<!--\s*wp:citekit\/cite\s+\{[^}]*"citationId"\s*:\s*"' . preg_quote( $uuid, '/' ) . '"[^}]*\}\s*\/-->/i',
+			'', $new, -1, $block_hits
+		);
+		$hits = $sc_hits + $block_hits;
 
 		if ( $hits ) {
 			wp_update_post( [ 'ID' => $post_id, 'post_content' => $new ] );
 			clean_post_cache( $post_id );
 		}
 
-		// Use JS-supplied remaining count where possible, else recalculate
 		if ( $remaining_uses > 0 ) {
-			// Other posts still use it — just decrement the stored count
 			global $wpdb;
 			$wpdb->query( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 				"UPDATE `{$wpdb->prefix}" . self::TABLE . "` SET post_count = GREATEST(0, post_count - 1) WHERE uuid=%s",
@@ -518,7 +779,6 @@ final class CiteKit_Manager {
 			wp_send_json_success( [ 'deleted' => false ] );
 		}
 
-		// Might be the last use — recalculate accurately
 		$this->update_post_count( $uuid );
 		global $wpdb;
 		$count = (int) $wpdb->get_var( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
@@ -536,13 +796,12 @@ final class CiteKit_Manager {
 		wp_send_json_success( [ 'deleted' => false ] );
 	}
 
-	// Single-URL check endpoint — called per-URL from JS for progressive UI
 	public function ajax_check_links_batch(): void {
 		check_ajax_referer( 'citekit_lib_nonce', 'nonce' );
 		if ( ! current_user_can( 'manage_options' ) ) wp_send_json_error();
 
 		$uuid = sanitize_text_field( wp_unslash( $_POST['uuid'] ?? '' ) );
-		$url  = esc_url_raw( wp_unslash( $_POST['url']  ?? '' ) );
+		$url  = wp_unslash( $_POST['url'] ?? '' );
 
 		if ( ! $uuid || ! $url ) wp_send_json_error( 'Missing parameters.' );
 
@@ -553,25 +812,24 @@ final class CiteKit_Manager {
 			if ( ! in_array( $scheme, [ 'http', 'https' ], true ) ) {
 				$status = 'broken';
 			} else {
-		$response = wp_remote_head( $url, [
-    'timeout'     => 8,
-    'redirection' => 5,
-    'user-agent'  => 'CiteKit-LinkCheck/2.0 (+https://citekit.com)',
-    'sslverify'   => true,
-] );
+				$response = wp_remote_head( $url, [
+					'timeout'     => 8,
+					'redirection' => 5,
+					'user-agent'  => 'CiteKit-LinkCheck/2.0 (+https://citekit.com)',
+					'sslverify'   => true,
+				] );
 
-// Fall back to GET if HEAD failed or returned a bad code
-if ( is_wp_error( $response ) || wp_remote_retrieve_response_code( $response ) >= 400 ) {
-    $response = wp_remote_get( $url, [
-        'timeout'     => 8,
-        'redirection' => 5,
-        'user-agent'  => 'CiteKit-LinkCheck/2.0 (+https://citekit.com)',
-        'sslverify'   => true,
-    ] );
-}
+				if ( is_wp_error( $response ) || wp_remote_retrieve_response_code( $response ) >= 400 ) {
+					$response = wp_remote_get( $url, [
+						'timeout'     => 8,
+						'redirection' => 5,
+						'user-agent'  => 'CiteKit-LinkCheck/2.0 (+https://citekit.com)',
+						'sslverify'   => true,
+					] );
+				}
 
-$code   = wp_remote_retrieve_response_code( $response );
-$status = ( ! is_wp_error( $response ) && $code >= 200 && $code < 400 ) ? 'live' : 'broken';
+				$code   = wp_remote_retrieve_response_code( $response );
+				$status = ( ! is_wp_error( $response ) && $code >= 200 && $code < 400 ) ? 'live' : 'broken';
 			}
 		}
 
@@ -611,13 +869,11 @@ $status = ( ! is_wp_error( $response ) && $code >= 200 && $code < 400 ) ? 'live'
 			$uuid = $row['uuid'];
 			$url  = $row['url'];
 
-			// Validate URL before attempting request
 			if ( ! filter_var( $url, FILTER_VALIDATE_URL ) ) {
 				$result[ $uuid ] = 'broken';
 				continue;
 			}
 
-			// Only allow http/https
 			$scheme = wp_parse_url( $url, PHP_URL_SCHEME );
 			if ( ! in_array( $scheme, [ 'http', 'https' ], true ) ) {
 				$result[ $uuid ] = 'broken';
@@ -638,7 +894,6 @@ $status = ( ! is_wp_error( $response ) && $code >= 200 && $code < 400 ) ? 'live'
 				$result[ $uuid ] = ( $code >= 200 && $code < 400 ) ? 'live' : 'broken';
 			}
 
-			// Persist immediately so partial results survive a timeout
 			$wpdb->update( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
 				$t,
 				[ 'link_status' => $result[ $uuid ], 'link_checked_at' => $now ],
@@ -655,19 +910,53 @@ $status = ( ! is_wp_error( $response ) && $code >= 200 && $code < 400 ) ? 'live'
 	}
 
 	// ─────────────────────────────────────────────────────────────────────────
-	// LIBRARY PAGE
+	// ADMIN MENU
 	// ─────────────────────────────────────────────────────────────────────────
 
 	public function add_library_menu(): void {
 		add_menu_page(
-			'Citation Library', 'Citations', 'manage_options',
-			'citekit-library', [ $this, 'render_library_page' ],
-			'dashicons-book-alt', 25
+			'Citation Library',
+			'CiteKit Library',
+			'manage_options',
+			'citekit-library',
+			[ $this, 'render_library_page' ],
+			'dashicons-book-alt',
+			25
 		);
+
 		add_submenu_page(
 			'citekit-library',
-			'CiteKit Settings', 'Settings', 'manage_options',
-			'citekit-settings', [ $this, 'render_settings_page' ]
+			'Citation Library',
+			'Library',
+			'manage_options',
+			'citekit-library',
+			[ $this, 'render_library_page' ]
+		);
+
+		add_submenu_page(
+			'citekit-library',
+			'Getting Started – CiteKit',
+			'Getting Started',
+			'manage_options',
+			'citekit-getting-started',
+			[ $this, 'render_getting_started_page' ]
+		);
+
+		add_options_page(
+			'CiteKit Settings',
+			'CiteKit',
+			'manage_options',
+			'citekit-settings',
+			[ $this, 'render_settings_page' ]
+		);
+
+		add_submenu_page(
+			'citekit-library',
+			'CiteKit Settings',
+			'Settings',
+			'manage_options',
+			'citekit-settings',
+			[ $this, 'render_settings_page' ]
 		);
 	}
 
@@ -683,6 +972,11 @@ $status = ( ! is_wp_error( $response ) && $code >= 200 && $code < 400 ) ? 'live'
 			'type'              => 'string',
 			'sanitize_callback' => 'sanitize_text_field',
 			'default'           => 'Works Cited',
+		] );
+		register_setting( 'citekit_settings', 'citekit_delete_on_uninstall', [
+			'type'              => 'boolean',
+			'sanitize_callback' => function( $val ) { return $val ? '1' : '0'; },
+			'default'           => '0',
 		] );
 	}
 
@@ -710,8 +1004,6 @@ $status = ( ! is_wp_error( $response ) && $code >= 200 && $code < 400 ) ? 'live'
 				<?php settings_fields( 'citekit_settings' ); ?>
 
 				<div class="ck-settings-grid">
-
-					<!-- Bibliography -->
 					<div class="ck-settings-card">
 						<div class="ck-settings-card-header">
 							<div class="ck-settings-card-title">Bibliography</div>
@@ -743,92 +1035,479 @@ $status = ( ! is_wp_error( $response ) && $code >= 200 && $code < 400 ) ? 'live'
 							</div>
 						</div>
 					</div>
+				</div>
 
+				<div class="ck-settings-card" style="margin-top:16px">
+					<div class="ck-settings-card-header">
+						<div class="ck-settings-card-title">Data &amp; Privacy</div>
+						<div class="ck-settings-card-desc">Control what happens to your citation data when the plugin is deleted.</div>
+					</div>
+					<div class="ck-settings-card-body">
+						<div class="ck-setting-row">
+							<label class="ck-setting-label">On uninstall</label>
+							<div class="ck-setting-control">
+								<label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+									<input type="checkbox" name="citekit_delete_on_uninstall" value="1"
+										<?php checked( '1', get_option( 'citekit_delete_on_uninstall', '0' ) ); ?>>
+									Delete all citation data when the plugin is uninstalled
+								</label>
+								<p class="ck-setting-hint" style="margin-top:6px">&#9888; When checked, uninstalling CiteKit permanently deletes the citations table and all stored metadata. Leave unchecked (default) to keep your data safe across reinstalls.</p>
+							</div>
+						</div>
+					</div>
 				</div>
 
 				<div class="ck-settings-footer">
 					<?php submit_button( 'Save settings', 'primary', 'submit', false, [ 'class' => 'ck-btn ck-btn-primary' ] ); ?>
 				</div>
-
 			</form>
 		</div>
 		<?php
 	}
 
+	// ─────────────────────────────────────────────────────────────────────────
+	// GETTING STARTED PAGE
+	// ─────────────────────────────────────────────────────────────────────────
+
+	public function render_getting_started_page(): void {
+		?>
+
+		<div class="ck-gs-wrap">
+
+			<!-- Hero -->
+			<div class="ck-gs-hero">
+				<div class="ck-gs-hero-left">
+					<div class="ck-gs-hero-badge">
+						<svg width="10" height="10" viewBox="0 0 16 16" fill="none"><path d="M8 1l1.8 4.1L14 6l-3 2.9.7 4.1L8 11l-3.7 2L5 8.9 2 6l4.2-.9L8 1z" fill="currentColor"/></svg>
+						CiteKit · Getting Started
+					</div>
+					<h1>Professional citations, right inside WordPress.</h1>
+					<p>Everything you need to add in-text citations, auto-formatted bibliographies, and hover tooltips to any post or page — without leaving the editor.</p>
+					<div class="ck-gs-hero-links">
+						<a href="<?php echo esc_url( admin_url( 'admin.php?page=citekit-library' ) ); ?>" class="ck-gs-hero-btn primary">
+							<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M2 3h12M2 8h12M2 13h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+							Open Library
+						</a>
+						<a href="<?php echo esc_url( admin_url( 'admin.php?page=citekit-settings' ) ); ?>" class="ck-gs-hero-btn ghost">
+							<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="2.5" stroke="currentColor" stroke-width="1.5"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3.1 3.1l1.4 1.4M11.5 11.5l1.4 1.4M3.1 12.9l1.4-1.4M11.5 4.5l1.4-1.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+							Settings
+						</a>
+					</div>
+				</div>
+				<div class="ck-gs-hero-icon">📚</div>
+			</div>
+
+			<!-- Interactive Slideshow -->
+			<div class="ck-gs-section-title">Step-by-step walkthrough</div>
+			<div class="ck-slideshow">
+				<div class="ck-slides" id="ckSlides">
+
+					<!-- Slide 1: Insert a citation -->
+					<div class="ck-slide active" id="ck-slide-0">
+						<div class="ck-slide-content">
+							<div class="ck-slide-num">1</div>
+							<h3>Insert an inline citation</h3>
+							<p>Place <code>[cite]</code> anywhere in your post content — in the classic editor or block editor — right after the text you're supporting with a source. CiteKit automatically assigns a unique stable ID to each citation the moment the post is saved.</p>
+							<p>You can also assign your own memorable ID, like <code>who-2024</code>, to make citations reusable and easy to identify across your site.</p>
+							<div class="ck-slide-code">
+								[cite]<br>
+								[cite id="who-2024"]<br>
+								[cite id="smith-climate-2023"]
+							</div>
+						</div>
+						<div class="ck-slide-visual">
+							<div class="ck-slide-visual-label">Preview</div>
+							<div class="ck-mock-prose">
+								According to a 2024 WHO report, global antibiotic resistance has reached a critical threshold<span class="ck-mock-cite">[2]</span>. A separate analysis by Smith et al.<span class="ck-mock-cite">[1]</span> corroborates these findings. Earlier data from a 2019 bulletin<span class="ck-mock-cite">[3]</span> suggested the trend was already emerging.
+							</div>
+						</div>
+					</div>
+
+					<!-- Slide 2: CiteBox -->
+					<div class="ck-slide" id="ck-slide-1">
+						<div class="ck-slide-content">
+							<div class="ck-slide-num">2</div>
+							<h3>Fill in citation details with CiteBox</h3>
+							<p>Every post with <code>[cite]</code> shortcodes gets a <strong>CiteBox</strong> panel in the editor sidebar. Here you can fill in the author, title, year, and URL for each citation — without leaving the post editor.</p>
+							<p>Fields are saved instantly via AJAX. Metadata set here is shared across all posts that use the same citation ID.</p>
+						</div>
+						<div class="ck-slide-visual">
+							<div class="ck-slide-visual-label">CiteBox Panel</div>
+							<div class="ck-mock-metabox">
+								<div class="ck-mock-metabox-head">CiteBox</div>
+								<div class="ck-mock-metabox-row">
+									<span class="ck-mock-id">who-2024</span>
+									<input class="ck-mock-field" value="World Health Organization" readonly>
+								</div>
+								<div class="ck-mock-metabox-row">
+									<span class="ck-mock-id">smith-climate-2023</span>
+									<input class="ck-mock-field" value="Smith, J. et al." readonly>
+								</div>
+								<div class="ck-mock-metabox-row">
+									<span class="ck-mock-id">a3f8c1d2-04be-4e7a…</span>
+									<input class="ck-mock-field" value="Global Antimicrobial Report" readonly>
+								</div>
+								<div class="ck-mock-metabox-row">
+									<span class="ck-mock-id">b72e905a-3d11-4f8c…</span>
+									<input class="ck-mock-field" value="CDC Weekly Report" readonly>
+								</div>
+							</div>
+						</div>
+					</div>
+
+					<!-- Slide 3: Bibliography -->
+					<div class="ck-slide" id="ck-slide-2">
+						<div class="ck-slide-content">
+							<div class="ck-slide-num">3</div>
+							<h3>Auto-generate a bibliography</h3>
+							<p>Drop <code>[bibliography]</code> at the end of your post. CiteKit collects every <code>[cite]</code> shortcode in the current post, looks up their metadata, and renders a formatted reference list automatically.</p>
+							<p>Override the style or title per-post — or set your site-wide default in <a href="<?php echo esc_url( admin_url( 'admin.php?page=citekit-settings' ) ); ?>">Settings</a>.</p>
+							<div class="ck-slide-code">
+								[bibliography]<br>
+								[bibliography style="mla" title="Article Sources"]<br>
+								[bibliography style="chicago-ad"]
+							</div>
+						</div>
+						<div class="ck-slide-visual">
+							<div class="ck-slide-visual-label">Rendered Output</div>
+							<div class="ck-mock-bib">
+								<div class="ck-mock-bib-title">Article Sources</div>
+								<ol>
+									<li>World Health Organization. (2024). <em>Global Antimicrobial Resistance Report.</em></li>
+									<li>Smith, J. (2023). <em>Climate and Health.</em></li>
+								</ol>
+							</div>
+						</div>
+					</div>
+
+					<!-- Slide 4: Reference Library -->
+					<div class="ck-slide" id="ck-slide-3">
+						<div class="ck-slide-content">
+							<div class="ck-slide-num">4</div>
+							<h3>Manage everything in the Reference Library</h3>
+							<p>The <strong>CiteKit Library</strong> gives you a bird's-eye view of every citation used anywhere on your site. See which posts cite each reference, check whether source URLs are still live, and add new references with custom IDs directly from the library.</p>
+							<p>The <strong>Link Health Checker</strong> pings each URL and marks it as Live, Broken, or Unchecked — so you can find dead links before your readers do.</p>
+						</div>
+						<div class="ck-slide-visual">
+							<div class="ck-slide-visual-label">Library View</div>
+							<div class="ck-mock-library">
+								<div class="ck-mock-lib-row">
+									<span class="ck-mock-lib-title">Global Antimicrobial Report</span>
+									<span class="ck-mock-lib-badge live"><span class="ck-mock-dot"></span>Live</span>
+								</div>
+								<div class="ck-mock-lib-row">
+									<span class="ck-mock-lib-title">Climate and Health, 2023</span>
+									<span class="ck-mock-lib-badge live"><span class="ck-mock-dot"></span>Live</span>
+								</div>
+								<div class="ck-mock-lib-row">
+									<span class="ck-mock-lib-title">WHO Bulletin 2019</span>
+									<span class="ck-mock-lib-badge broken"><span class="ck-mock-dot"></span>Broken</span>
+								</div>
+								<div class="ck-mock-lib-row">
+									<span class="ck-mock-lib-title">Smith et al. Meta-Analysis</span>
+									<span class="ck-mock-lib-badge unchecked"><span class="ck-mock-dot"></span>Unchecked</span>
+								</div>
+							</div>
+						</div>
+					</div>
+
+					<!-- Slide 5: Tooltip -->
+						<div class="ck-slide" id="ck-slide-4">
+						<div class="ck-slide-content">
+							<div class="ck-slide-num">5</div>
+							<h3>Add hover tooltips with [tooltip]</h3>
+							<p>Use <code>[tooltip]…[/tooltip]</code> for inline footnotes, definitions, or asides. The optional <code>style</code> attribute sets a custom superscript symbol - defaults to <code>†</code> if omitted.</p>
+							<p>Readers hover the superscript to reveal the popup. No visual clutter until they need it.</p>
+							<div class="ck-slide-code">
+								Use CiteKit to add tooltips [tooltip style="#"]A tooltip is a small popup that appears when you hover over the marker.[/tooltip] anywhere in your post.
+							</div>
+						</div>
+						<div class="ck-slide-visual">
+							<div class="ck-slide-visual-label">Rendered output — hover over the #</div>
+							<div class="ck-mock-prose">
+								Use CiteKit to add tooltips<span class="ck-fn" tabindex="0"><sup>#</sup><span class="ck-fn-popup">A tooltip is a small popup that appears when you hover over the marker.</span></span> anywhere in your post.
+							</div>
+							<div class="ck-tooltip-hover-hint">
+								<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3"/><path d="M8 7v4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="8" cy="4.8" r=".6" fill="currentColor"/></svg>
+								Hover over the # superscript above to see the popup
+							</div>
+						</div>
+					</div>
+
+				</div><!-- .ck-slides -->
+
+				<!-- Navigation -->
+				<div class="ck-slide-nav">
+					<button class="ck-slide-nav-btn" id="ckSlidePrev" disabled>
+						<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M10 3L5 8l5 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+						Previous
+					</button>
+					<div class="ck-slide-dots" id="ckSlideDots">
+						<button class="ck-dot-btn active" data-slide="0"></button>
+						<button class="ck-dot-btn" data-slide="1"></button>
+						<button class="ck-dot-btn" data-slide="2"></button>
+						<button class="ck-dot-btn" data-slide="3"></button>
+						<button class="ck-dot-btn" data-slide="4"></button>
+					</div>
+					<button class="ck-slide-nav-btn primary" id="ckSlideNext">
+						Next
+						<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M6 3l5 5-5 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+					</button>
+				</div>
+			</div><!-- .ck-slideshow -->
+
+			<!-- Shortcode Reference -->
+			<div class="ck-gs-section-title">Shortcode reference</div>
+			<div class="ck-sc-grid">
+				<div class="ck-sc-card">
+					<div class="ck-sc-card-code">[cite]</div>
+					<h4>Auto-ID citation</h4>
+					<p>Inserts an inline superscript citation. A unique ID is assigned automatically on first save.</p>
+				</div>
+				<div class="ck-sc-card">
+					<div class="ck-sc-card-code">[cite id="custom-id"]</div>
+					<h4>Custom ID citation</h4>
+					<p>Use a memorable, human-readable ID. The same ID in multiple posts points to one shared reference record.</p>
+				</div>
+				<div class="ck-sc-card">
+					<div class="ck-sc-card-code">[bibliography]</div>
+					<h4>Auto bibliography</h4>
+					<p>Renders a formatted reference list for all <code>[cite]</code> shortcodes in the current post.</p>
+				</div>
+				<div class="ck-sc-card">
+					<div class="ck-sc-card-code">[bibliography style="mla" title="References"]</div>
+					<h4>Style &amp; title override</h4>
+					<p>Override the citation style and heading on a per-post basis. Supports: apa, mla, chicago-ad, chicago-nb, harvard, ieee.</p>
+				</div>
+				<div class="ck-sc-card">
+					<div class="ck-sc-card-code">[bibliography] Source 1; Source 2 [/bibliography]</div>
+					<h4>Manual bibliography</h4>
+					<p>Supply a semicolon-separated list of entries to render a static bibliography without <code>[cite]</code> shortcodes.</p>
+				</div>
+				<div class="ck-sc-card">
+					<div class="ck-sc-card-code">[tooltip style="†"]Note here[/tooltip]</div>
+					<h4>Hover tooltip</h4>
+					<p>Wraps any text in a superscript symbol that reveals a hover popup. Use <code>style</code> to set the marker character — defaults to <code>†</code>.</p>
+				</div>
+			</div>
+
+			<!-- Citation Styles -->
+			<div class="ck-gs-section-title">Citation style examples</div>
+			<div class="ck-styles-list">
+				<div class="ck-style-row">
+					<div class="ck-style-name">APA</div>
+					<div class="ck-style-example">Smith, J. (2023). <em>Climate and Health.</em> <a href="#">https://example.com</a></div>
+				</div>
+				<div class="ck-style-row">
+					<div class="ck-style-name">MLA</div>
+					<div class="ck-style-example">Smith, J. "Climate and Health." 2023. <a href="#">https://example.com</a></div>
+				</div>
+				<div class="ck-style-row">
+					<div class="ck-style-name">Chicago AD</div>
+					<div class="ck-style-example">Smith, J. 2023. "Climate and Health." <a href="#">https://example.com</a></div>
+				</div>
+				<div class="ck-style-row">
+					<div class="ck-style-name">Chicago NB</div>
+					<div class="ck-style-example">Smith, J., "Climate and Health" (2023), <a href="#">https://example.com</a>.</div>
+				</div>
+				<div class="ck-style-row">
+					<div class="ck-style-name">Harvard</div>
+					<div class="ck-style-example">Smith, J. (2023) Climate and Health. Available at: <a href="#">https://example.com</a></div>
+				</div>
+				<div class="ck-style-row">
+					<div class="ck-style-name">IEEE</div>
+					<div class="ck-style-example">Smith, J., "Climate and Health," <a href="#">https://example.com</a>, 2023.</div>
+				</div>
+			</div>
+
+			<!-- Features -->
+			<div class="ck-gs-section-title">All features</div>
+			<div class="ck-feat-grid">
+				<div class="ck-feat-card">
+					<div class="ck-feat-icon green">
+						<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M11 2l3 3-9 9H2v-3l9-9z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+					</div>
+					<div class="ck-feat-body">
+						<h4>CiteBox Metabox</h4>
+						<p>Edit author, title, year, and URL for every citation directly inside the post editor.</p>
+					</div>
+				</div>
+				<div class="ck-feat-card">
+					<div class="ck-feat-icon purple">
+						<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M2 3h12M2 8h12M2 13h8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+					</div>
+					<div class="ck-feat-body">
+						<h4>Central Reference Library</h4>
+						<p>See every citation across your entire site in one place, with post counts and metadata.</p>
+					</div>
+				</div>
+				<div class="ck-feat-card">
+					<div class="ck-feat-icon amber">
+						<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.4"/><path d="M8 5v3l2 2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+					</div>
+					<div class="ck-feat-body">
+						<h4>Link Health Checker</h4>
+						<p>Verify that all your source URLs are still reachable. Results are saved and displayed per-citation.</p>
+					</div>
+				</div>
+				<div class="ck-feat-card">
+					<div class="ck-feat-icon teal">
+						<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><rect x="2" y="3" width="12" height="10" rx="2" stroke="currentColor" stroke-width="1.4"/><path d="M5 7h6M5 10h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+					</div>
+					<div class="ck-feat-body">
+						<h4>Auto Bibliography</h4>
+						<p>One shortcode or block generates a complete, backlinked bibliography. No manual formatting needed.</p>
+					</div>
+				</div>
+				<div class="ck-feat-card">
+					<div class="ck-feat-icon rose">
+						<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M8 2C5.2 2 3 4.2 3 7c0 3.5 5 8 5 8s5-4.5 5-8c0-2.8-2.2-5-5-5z" stroke="currentColor" stroke-width="1.4"/><circle cx="8" cy="7" r="1.5" stroke="currentColor" stroke-width="1.3"/></svg>
+					</div>
+					<div class="ck-feat-body">
+						<h4>6 Citation Styles</h4>
+						<p>APA, MLA, Chicago (Author-Date &amp; Notes-Bib), Harvard, and IEEE. Set a default or override per post.</p>
+					</div>
+				</div>
+				<div class="ck-feat-card">
+					<div class="ck-feat-icon green">
+						<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M3 8l3 3 7-7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+					</div>
+					<div class="ck-feat-body">
+						<h4>Hover Tooltips</h4>
+						<p>The <code>[tooltip]</code> shortcode or Tooltip toolbar button adds clean hover notes with a custom superscript symbol.</p>
+					</div>
+				</div>
+				<div class="ck-feat-card">
+					<div class="ck-feat-icon blue">
+						<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><rect x="1" y="2" width="14" height="12" rx="2" stroke="currentColor" stroke-width="1.4"/><path d="M4 6h4M4 9h3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M10 10l1-1.5V6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+					</div>
+					<div class="ck-feat-body">
+						<h4>Citation Paragraph Block</h4>
+						<p>Insert inline citations at your cursor using the <code>[1]</code> toolbar button — works inside any paragraph, heading, or list block.</p>
+					</div>
+				</div>
+				<div class="ck-feat-card">
+					<div class="ck-feat-icon purple">
+						<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><rect x="1" y="2" width="14" height="12" rx="2" stroke="currentColor" stroke-width="1.4"/><path d="M4 6h8M4 9h6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><rect x="9" y="5" width="5" height="3" rx="1" fill="currentColor" opacity="0.2" stroke="currentColor" stroke-width="1"/></svg>
+					</div>
+					<div class="ck-feat-body">
+						<h4>Tooltip Paragraph Block</h4>
+						<p>Add inline hover tooltips using the <code>†</code> toolbar button — inserts at your cursor inside any paragraph block.</p>
+					</div>
+				</div>
+				<div class="ck-feat-card">
+					<div class="ck-feat-icon teal">
+						<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><rect x="1" y="2" width="14" height="12" rx="2" stroke="currentColor" stroke-width="1.4"/><path d="M4 6h8M4 9h8M4 12h5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+					</div>
+					<div class="ck-feat-body">
+						<h4>Bibliography Block</h4>
+						<p>Drop in the Bibliography block to render a formatted reference list. Choose style and heading in the block sidebar.</p>
+					</div>
+				</div>
+			</div>
+
+			<!-- CTA -->
+			<div class="ck-gs-cta">
+				<div>
+					<h3>Ready to start citing?</h3>
+					<p>Open any post, drop in a <code>[cite]</code> shortcode, and add <code>[bibliography]</code> at the end. Done.</p>
+				</div>
+				<div class="ck-gs-cta-btns">
+					<a href="<?php echo esc_url( admin_url( 'post-new.php' ) ); ?>" class="ck-gs-cta-btn primary">
+						<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M8 2v12M2 8h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+						New Post
+					</a>
+					<a href="<?php echo esc_url( admin_url( 'admin.php?page=citekit-library' ) ); ?>" class="ck-gs-cta-btn ghost">
+						View Library
+					</a>
+				</div>
+			</div>
+
+		</div><!-- .ck-gs-wrap -->
+
+		<?php
+	}
+
+	// ─────────────────────────────────────────────────────────────────────────
+	// LIBRARY PAGE
+	// ─────────────────────────────────────────────────────────────────────────
+
 	public function render_library_page(): void {
 		global $wpdb;
 		$t    = $wpdb->prefix . self::TABLE;
+
+		// Always recalculate counts on page load so the library is never stale.
+		// This is lightweight — one query per row, runs only when an admin views the page.
+		$this->recalculate_all_post_counts();
+
+
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		$rows = $wpdb->get_results(
 			"SELECT * FROM `$t` ORDER BY author, title"
 		);
 
 		$total_refs       = count( $rows );
-		// Both metrics derived from post_count column — zero extra queries
 		$posts_with_cites = (int) $wpdb->get_var( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 			"SELECT COUNT(DISTINCT ID) FROM {$wpdb->posts}
-			  WHERE post_status='publish' AND post_content LIKE '%[cite %'"
+			  WHERE post_status='publish'
+			    AND ( post_content LIKE '%[cite %'
+			       OR post_content LIKE '%wp:citekit/cite%'
+			       OR post_content LIKE '%ck-cite-token%' )"
 		);
 		$unused = 0;
 		foreach ( $rows as $r ) {
 			if ( ( $r->post_count ?? 0 ) === 0 || ( $r->post_count ?? 0 ) === '0' ) $unused++;
 		}
 
-		// Build existing IDs list for JS conflict detection
-		$existing_ids = array_map( fn( $r ) => $r->uuid, $rows );
-		// Last check timestamp — use most recent across all rows
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		$last_checked = $wpdb->get_var( "SELECT MAX(link_checked_at) FROM `$t` WHERE link_checked_at IS NOT NULL" );
 		?>
 		<div class="ck-wrap">
 
-			<!-- PAGE TITLE ROW -->
 			<div class="ck-page-header">
 				<div class="ck-page-header-left">
 					<h1 class="ck-page-title">Your CiteKit Reference Library</h1>
 				</div>
 				<div class="ck-page-header-right">
-					<button class="ck-btn ck-btn-primary" id="ck-open-add">
-						<svg width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M8 2v12M2 8h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-						Add Reference
+					<button class="ck-btn ck-btn-ghost" id="ck-recalculate">
+						<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M13 3a6 6 0 0 0-10.4 3M3 13a6 6 0 0 0 10.4-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M13 1v2H11M3 15v-2h2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+						Recalculate counts
 					</button>
 				</div>
 			</div>
 
-			<!-- METRICS -->
 			<div class="ck-metrics">
 				<div class="ck-metric ck-metric--blue">
-					<div class="ck-metric-num"><?php echo esc_html( $total_refs ); ?></div>
+					<div class="ck-metric-num" id="ck-metric-total"><?php echo esc_html( $total_refs ); ?></div>
 					<div class="ck-metric-label">Total references</div>
 				</div>
 				<div class="ck-metric ck-metric--green">
-					<div class="ck-metric-num"><?php echo esc_html( $posts_with_cites ); ?></div>
+					<div class="ck-metric-num" id="ck-metric-posts"><?php echo esc_html( $posts_with_cites ); ?></div>
 					<div class="ck-metric-label">Posts citing sources</div>
 				</div>
 				<div class="ck-metric ck-metric--amber">
-					<div class="ck-metric-num"><?php echo esc_html( $unused ); ?></div>
+					<div class="ck-metric-num" id="ck-metric-unused"><?php echo esc_html( $unused ); ?></div>
 					<div class="ck-metric-label">Unused references</div>
 				</div>
 			</div>
 
-			<!-- INSTRUCTIONS ACCORDION -->
 			<div class="ck-instructions">
 				<div class="ck-instr-header" id="ckInstrHeader" role="button" aria-expanded="false">
 					<div class="ck-instr-title">
 						<div class="ck-instr-icon">
-							<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.5" stroke="#1c6ef3" stroke-width="1.5"/><path d="M8 7v4" stroke="#1c6ef3" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="4.8" r=".75" fill="#1c6ef3"/></svg>
+							<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.5" stroke="#2F6FA3" stroke-width="1.5"/><path d="M8 7v4" stroke="#2F6FA3" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="4.8" r=".75" fill="#2F6FA3"/></svg>
 						</div>
 						How to use CiteKit
 					</div>
-					<svg class="ck-chevron" id="ckChevron" width="14" height="14" viewBox="0 0 16 16" fill="none">
+					<svg class="ck-chevron" id="ckChevron" width="14" height="14" viewBox="0 0 16 16" fill="none" style="transition:transform .25s cubic-bezier(.4,0,.2,1);flex-shrink:0;">
 						<path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
 					</svg>
 				</div>
-				<div class="ck-instr-body" id="ckInstrBody">
+				<div class="ck-instr-body" id="ckInstrBody" style="display:none;overflow:hidden;">
 					<div class="ck-steps">
 						<div class="ck-step">
 							<div class="ck-step-num">1</div>
-							<div class="ck-step-text">Click <strong>Add Reference</strong> above. Set a custom ID or leave blank — a UUID will be assigned automatically.</div>
+							<div class="ck-step-text">Click <strong>Add Reference</strong> above. Set a custom ID or leave blank - a unique ID will be assigned automatically.</div>
 						</div>
 						<div class="ck-step">
 							<div class="ck-step-num">2</div>
@@ -847,10 +1526,15 @@ $status = ( ! is_wp_error( $response ) && $code >= 200 && $code < 400 ) ? 'live'
 						<svg width="13" height="13" viewBox="0 0 16 16" fill="none" style="flex-shrink:0;margin-top:1px"><circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.3"/><path d="M8 7v4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="8" cy="4.8" r=".65" fill="currentColor"/></svg>
 						IDs are unique per site. Two posts using <code>[cite id="who-2023"]</code> both point to the same reference record. To edit or delete a reference's metadata, open the post it appears in — the Citations metabox lets you update all fields there.
 					</div>
+					<div style="padding:0 0 16px 0;text-align:right">
+						<a href="<?php echo esc_url( admin_url( 'admin.php?page=citekit-getting-started' ) ); ?>" style="font-size:12px;color:#2F6FA3;text-decoration:none;display:inline-flex;align-items:center;gap:5px;">
+							<svg width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M6 3l5 5-5 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+							Full Getting Started guide →
+						</a>
+					</div>
 				</div>
 			</div>
 
-			<!-- TOOLBAR -->
 			<div class="ck-toolbar">
 				<div class="ck-toolbar-left">
 					<div class="ck-search-wrap">
@@ -887,7 +1571,6 @@ $status = ( ! is_wp_error( $response ) && $code >= 200 && $code < 400 ) ? 'live'
 				</div>
 			</div>
 
-			<!-- TABLE CARD -->
 			<div class="ck-card">
 				<div class="ck-table-wrap">
 					<table class="ck-table" id="ckTable">
@@ -908,7 +1591,6 @@ $status = ( ! is_wp_error( $response ) && $code >= 200 && $code < 400 ) ? 'live'
 							$is_empty    = ! $r->title && ! $r->author && ! $r->year && ! $r->url;
 							$link_status = $r->link_status ?? '';
 
-							// Determine display status
 							if ( ! $in_use ) {
 								$display_status = 'unused';
 							} elseif ( $link_status === 'live' ) {
@@ -921,55 +1603,55 @@ $status = ( ! is_wp_error( $response ) && $code >= 200 && $code < 400 ) ? 'live'
 								$display_status = 'unchecked';
 							}
 						?>
-<tr data-uuid="<?php echo esc_attr( $r->uuid ); ?>"
-    data-url="<?php echo esc_attr( $r->url ?? '' ); ?>"
-    data-title="<?php echo esc_attr( $r->title ); ?>"
-    data-status="<?php echo esc_attr( $display_status ); ?>"
-    data-unused="<?php echo $in_use ? '0' : '1'; ?>">
-								<td><span class="ck-ref-id"><?php echo esc_html( $r->uuid ); ?></span></td>
-								<td>
-									<?php if ( $is_empty ) : ?>
-										<span class="ck-ref-title ck-ref-empty">No metadata yet — open the post to fill in details via CiteBox</span>
-									<?php else : ?>
-										<span class="ck-ref-title"><?php echo esc_html( $r->title ?: '—' ); ?></span>
-										<?php if ( $r->author ) : ?>
-											<span class="ck-ref-meta"><?php echo esc_html( $r->author ); ?></span>
-										<?php endif; ?>
+						<tr data-uuid="<?php echo esc_attr( $r->uuid ); ?>"
+						    data-url="<?php echo esc_attr( $r->url ?? '' ); ?>"
+						    data-title="<?php echo esc_attr( $r->title ); ?>"
+						    data-status="<?php echo esc_attr( $display_status ); ?>"
+						    data-unused="<?php echo $in_use ? '0' : '1'; ?>">
+							<td><span class="ck-ref-id"><?php echo esc_html( $r->uuid ); ?></span></td>
+							<td>
+								<?php if ( $is_empty ) : ?>
+									<span class="ck-ref-title ck-ref-empty">No metadata yet — open the post to fill in details via CiteBox</span>
+								<?php else : ?>
+									<span class="ck-ref-title"><?php echo esc_html( $r->title ?: '—' ); ?></span>
+									<?php if ( $r->author ) : ?>
+										<span class="ck-ref-meta"><?php echo esc_html( $r->author ); ?></span>
 									<?php endif; ?>
-								</td>
-								<td class="ck-ref-year"><?php echo esc_html( $r->year ?: '—' ); ?></td>
-								<td class="ck-status-cell" data-uuid="<?php echo esc_attr( $r->uuid ); ?>">
-									<?php if ( $display_status === 'unused' ) : ?>
-										<span class="ck-badge ck-badge--unused">Unused</span>
-									<?php elseif ( $display_status === 'live' ) : ?>
-										<span class="ck-badge ck-badge--live"><span class="ck-dot"></span>Live</span>
-									<?php elseif ( $display_status === 'broken' ) : ?>
-										<span class="ck-badge ck-badge--broken"><span class="ck-dot"></span>Broken</span>
-									<?php elseif ( $display_status === 'no-url' ) : ?>
-										<span class="ck-used-none">—</span>
-									<?php else : ?>
-										<span class="ck-badge ck-badge--unchecked"><span class="ck-dot"></span>Unchecked</span>
-									<?php endif; ?>
-								</td>
-								<td>
-									<?php if ( $post_count > 0 ) : ?>
-										<button class="ck-used-in-btn" data-uuid="<?php echo esc_attr( $r->uuid ); ?>">
-											<?php echo esc_html( $post_count . ' ' . _n( 'post', 'posts', $post_count, 'reference-manager' ) ); ?>
-										</button>
-									<?php else : ?>
-										<span class="ck-used-none">—</span>
-									<?php endif; ?>
-								</td>
-								<td class="ck-actions-cell">
-									<?php if ( $post_count === 0 ) : ?>
-										<button class="ck-delete-btn" data-uuid="<?php echo esc_attr( $r->uuid ); ?>" title="Delete reference">
-											<svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-												<path d="M2 4h12M5 4V2h6v2M6 7v5M10 7v5M3 4l1 9h8l1-9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-											</svg>
-										</button>
-									<?php endif; ?>
-								</td>
-							</tr>
+								<?php endif; ?>
+							</td>
+							<td class="ck-ref-year"><?php echo esc_html( $r->year ?: '—' ); ?></td>
+							<td class="ck-status-cell" data-uuid="<?php echo esc_attr( $r->uuid ); ?>">
+								<?php if ( $display_status === 'unused' ) : ?>
+									<span class="ck-badge ck-badge--unused">Unused</span>
+								<?php elseif ( $display_status === 'live' ) : ?>
+									<span class="ck-badge ck-badge--live"><span class="ck-dot"></span>Live</span>
+								<?php elseif ( $display_status === 'broken' ) : ?>
+									<span class="ck-badge ck-badge--broken"><span class="ck-dot"></span>Broken</span>
+								<?php elseif ( $display_status === 'no-url' ) : ?>
+									<span class="ck-used-none">—</span>
+								<?php else : ?>
+									<span class="ck-badge ck-badge--unchecked"><span class="ck-dot"></span>Unchecked</span>
+								<?php endif; ?>
+							</td>
+							<td>
+								<?php if ( $post_count > 0 ) : ?>
+									<button class="ck-used-in-btn" data-uuid="<?php echo esc_attr( $r->uuid ); ?>">
+										<?php echo esc_html( $post_count . ' ' . _n( 'post', 'posts', $post_count, 'reference-manager' ) ); ?>
+									</button>
+								<?php else : ?>
+									<span class="ck-used-none">—</span>
+								<?php endif; ?>
+							</td>
+							<td class="ck-actions-cell">
+								<?php if ( $post_count === 0 ) : ?>
+									<button class="ck-delete-btn" data-uuid="<?php echo esc_attr( $r->uuid ); ?>" title="Delete reference">
+										<svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+											<path d="M2 4h12M5 4V2h6v2M6 7v5M10 7v5M3 4l1 9h8l1-9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+										</svg>
+									</button>
+								<?php endif; ?>
+							</td>
+						</tr>
 						<?php endforeach; ?>
 						</tbody>
 					</table>
@@ -1003,492 +1685,6 @@ $status = ( ! is_wp_error( $response ) && $code >= 200 && $code < 400 ) ? 'live'
 			</div>
 		</div>
 
-		<!-- ADD REFERENCE MODAL -->
-		<div class="ck-overlay" id="ckAddOverlay">
-			<div class="ck-modal">
-				<div class="ck-modal-header">
-					<div class="ck-modal-title">Add reference</div>
-					<button class="ck-modal-close" data-close="ckAddOverlay">&times;</button>
-				</div>
-				<div class="ck-modal-body">
-					<div class="ck-field">
-						<label>Reference ID <span class="ck-field-optional">(optional)</span></label>
-						<input type="text" id="ckFieldId" placeholder="e.g. smith-2024 — leave blank for auto UUID">
-						<div class="ck-id-feedback" id="ckIdFeedback">Leave blank to auto-assign a UUID.</div>
-					</div>
-					<div class="ck-field">
-						<label>Title <span class="ck-field-required">*</span></label>
-						<input type="text" id="ckFieldTitle" placeholder="Full title of the source">
-					</div>
-					<div class="ck-field-row">
-						<div class="ck-field">
-							<label>Author(s)</label>
-							<input type="text" id="ckFieldAuthor" placeholder="Last, First">
-						</div>
-						<div class="ck-field">
-							<label>Year</label>
-							<input type="text" id="ckFieldYear" placeholder="2025">
-						</div>
-					</div>
-					<div class="ck-field">
-						<label>Source URL</label>
-						<input type="url" id="ckFieldUrl" placeholder="https://…">
-					</div>
-				</div>
-				<div class="ck-modal-footer">
-					<button class="ck-btn ck-btn-ghost" data-close="ckAddOverlay">Cancel</button>
-					<button class="ck-btn ck-btn-primary" id="ckSaveRef">Save reference</button>
-				</div>
-			</div>
-		</div>
-
-		<script>
-		(function($){
-
-			// Existing IDs for conflict detection
-			var existingIds = <?php echo wp_json_encode( $existing_ids ); ?>;
-			var idValid = true;
-
-			// ── INSTRUCTIONS ACCORDION ──────────────────────────────────────
-			$('#ckInstrHeader').on('click', function(){
-				var open = $('#ckInstrBody').toggleClass('ck-open').hasClass('ck-open');
-				$('#ckChevron').toggleClass('ck-open', open);
-				$(this).attr('aria-expanded', open);
-			});
-
-			// ── SEARCH & FILTER ─────────────────────────────────────────────
-			function applyFilters() {
-				var q      = $('#ckSearch').val().toLowerCase();
-				var status = $('#ckFilterStatus').val().toLowerCase();
-				var visible = 0;
-
-				$('#ckBody tr').each(function(){
-					var $row    = $(this);
-					var text    = $row.text().toLowerCase();
-					var rowSt   = ($row.data('status') || '').toLowerCase();
-					var unused  = $row.data('unused') == 1;
-					var matchQ  = !q || text.includes(q);
-					var matchS  = !status || rowSt === status;
-
-					if (matchQ && matchS) {
-						$row.removeClass('ck-row-hidden');
-						visible++;
-					} else {
-						$row.addClass('ck-row-hidden');
-					}
-				});
-
-				var total = $('#ckBody tr').length;
-				var $cnt  = $('#ckFooterCount');
-				if (!q && !status) {
-					$cnt.text('Showing ' + total + ' references');
-				} else {
-					$cnt.text(visible + ' match' + (visible !== 1 ? 'es' : '') + ' found');
-				}
-			}
-
-			$('#ckSearch').on('input', applyFilters);
-			$('#ckFilterStatus').on('change', applyFilters);
-
-			// ── SORT ────────────────────────────────────────────────────────
-			var sortDir = {};
-			$(document).on('click', '.ck-th-sort', function(){
-				var col = parseInt($(this).data('col'), 10);
-				sortDir[col] = !sortDir[col];
-				var tbody = document.getElementById('ckBody');
-				var rows  = Array.from(tbody.querySelectorAll('tr'));
-				rows.sort(function(a, b){
-					var aT = a.cells[col] ? a.cells[col].textContent.trim() : '';
-					var bT = b.cells[col] ? b.cells[col].textContent.trim() : '';
-					var aV = isNaN(aT) ? aT.toLowerCase() : +aT;
-					var bV = isNaN(bT) ? bT.toLowerCase() : +bT;
-					if (aV < bV) return sortDir[col] ? -1 :  1;
-					if (aV > bV) return sortDir[col] ?  1 : -1;
-					return 0;
-				});
-				rows.forEach(function(r){ tbody.appendChild(r); });
-			});
-
-			// ── MODAL HELPERS ────────────────────────────────────────────────
-			function openOverlay(id)  { $('#' + id).addClass('ck-overlay-open'); }
-			function closeOverlay(id) {
-				$('#' + id).removeClass('ck-overlay-open');
-				if (id === 'ckAddOverlay') resetAddForm();
-			}
-
-			$(document).on('click', '[data-close]', function(){
-				closeOverlay($(this).data('close'));
-			});
-
-			$(document).on('click', '.ck-overlay', function(e){
-				if ($(e.target).hasClass('ck-overlay')) {
-					closeOverlay($(e.target).attr('id'));
-				}
-			});
-
-			$(document).on('keydown', function(e){
-				if (e.key === 'Escape') {
-					$('.ck-overlay-open').each(function(){
-						closeOverlay($(this).attr('id'));
-					});
-				}
-			});
-
-			// ── USED IN MODAL ────────────────────────────────────────────────
-			var currentModalUuid = '';
-
-			$(document).on('click', '.ck-used-in-btn', function(){
-				currentModalUuid = $(this).data('uuid');
-				openPostsModal(currentModalUuid, $(this).closest('tr'));
-			});
-
-			function openPostsModal(uuid, $tableRow) {
-				var title = $tableRow ? ($tableRow.data('title') || '') : '';
-
-				$('#ckPostsRefBar').html(
-					'<svg width="12" height="12" viewBox="0 0 16 16" fill="none" style="flex-shrink:0"><rect x="2" y="2" width="12" height="12" rx="2" stroke="currentColor" stroke-width="1.3"/><path d="M5 6h6M5 8.5h4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>' +
-					'<span><strong>' + esc(title) + '</strong>&ensp;&middot;&ensp;<code class="ck-ref-id-sm">' + esc(uuid) + '</code></span>'
-				);
-				$('#ckPostsList').html('<p class="ck-modal-loading">Loading\u2026</p>');
-				$('#ckPostsModalTitle').text('Posts using this reference');
-				openOverlay('ckPostsOverlay');
-
-				$.post(citekitAjax.ajax_url, {
-					action: 'citekit_used_in',
-					nonce:  citekitAjax.nonce,
-					uuid:   currentModalUuid
-				}).done(function(resp){
-					if (!resp.success) {
-						$('#ckPostsList').html('<p class="ck-modal-error">Could not load posts.</p>');
-						return;
-					}
-					var posts = resp.data;
-					$('#ckPostsModalTitle').text(posts.length + ' post' + (posts.length !== 1 ? 's' : '') + ' using this reference');
-					if (!posts || posts.length === 0) {
-						$('#ckPostsList').html('<div class="ck-posts-empty">This reference isn\'t cited in any posts yet.</div>');
-						return;
-					}
-					var items = posts.map(function(p){
-						var badge = p.status !== 'publish'
-							? ' <span class="ck-post-status">' + esc(p.status) + '</span>' : '';
-						return '<div class="ck-post-row" data-post-id="' + p.id + '">' +
-							'<div style="min-width:0"><span class="ck-post-title">' + esc(p.title) + '</span>' + badge + '</div>' +
-							'<div class="ck-post-row-actions">' +
-							'<a href="' + esc(p.url) + '" class="ck-post-edit" target="_blank">' +
-							'<svg width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M11 2l3 3-9 9H2v-3l9-9z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>' +
-							'Edit</a>' +
-							'<button class="ck-post-remove-btn" data-post-id="' + p.id + '" data-uuid="' + esc(currentModalUuid) + '">' +
-							'<svg width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M2 4h12M5 4V2h6v2M6 7v5M10 7v5M3 4l1 9h8l1-9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
-							'Remove</button>' +
-							'</div>' +
-							'</div>';
-					}).join('');
-					$('#ckPostsList').html(items);
-				}).fail(function(){
-					$('#ckPostsList').html('<p class="ck-modal-error">Request failed.</p>');
-				});
-			}
-
-			// ── DELETE REFERENCE (global) ────────────────────────────────────
-			$(document).on('click', '.ck-delete-btn', function(){
-				var $btn  = $(this);
-				var uuid  = $btn.data('uuid');
-				var $row  = $btn.closest('tr');
-				var title = $row.data('title') || uuid;
-
-				if (!confirm('Delete "' + title + '" from the reference library?\n\nThis cannot be undone.')) return;
-
-				$btn.prop('disabled', true);
-				$.post(citekitAjax.ajax_url, {
-					action: 'citekit_delete_reference',
-					nonce:  citekitAjax.nonce,
-					uuid:   uuid
-				}).done(function(resp){
-					if (resp.success) {
-						$row.fadeOut(200, function(){ $(this).remove(); });
-						var total = $('#ckBody tr:visible').length;
-						$('#ckFooterCount').text('Showing ' + total + ' references');
-					} else {
-						alert(resp.data || 'Could not delete reference.');
-						$btn.prop('disabled', false);
-					}
-				}).fail(function(){
-					alert('Request failed.');
-					$btn.prop('disabled', false);
-				});
-			});
-
-			// ── REMOVE FROM POST (from modal) ────────────────────────────────
-			$(document).on('click', '.ck-post-remove-btn', function(){
-				var $btn    = $(this);
-				var uuid    = $btn.data('uuid');
-				var post_id = $btn.data('post-id');
-				var $row    = $btn.closest('.ck-post-row');
-
-				if (!confirm('Remove this citation from the post?')) return;
-
-				$btn.prop('disabled', true);
-				var remainingUses = $('#ckPostsList .ck-post-row').length - 1;
-				$.post(citekitAjax.ajax_url, {
-					action:         'citekit_remove_from_post',
-					nonce:          citekitAjax.nonce,
-					uuid:           uuid,
-					post_id:        post_id,
-					remaining_uses: remainingUses
-				}).done(function(resp){
-					if (!resp.success) {
-						alert(resp.data || 'Could not remove citation.');
-						$btn.prop('disabled', false);
-						return;
-					}
-					// Remove this post row from modal
-					$row.fadeOut(150, function(){ $(this).remove(); });
-
-					// If reference was fully deleted, close modal and remove table row
-					if (resp.data && resp.data.deleted) {
-						setTimeout(function(){
-							closeOverlay('ckPostsOverlay');
-							$('#ckBody tr[data-uuid="' + uuid + '"]').fadeOut(200, function(){ $(this).remove(); });
-							var total = $('#ckBody tr:visible').length;
-							$('#ckFooterCount').text('Showing ' + total + ' references');
-						}, 300);
-					} else {
-						// Update post count in table row
-						var remaining = $('#ckPostsList .ck-post-row').length - 1;
-						var $tableRow = $('#ckBody tr[data-uuid="' + uuid + '"]');
-						if (remaining > 0) {
-							$tableRow.find('.ck-used-in-btn').text(remaining + ' ' + (remaining === 1 ? 'post' : 'posts'));
-							$('#ckPostsModalTitle').text(remaining + ' post' + (remaining !== 1 ? 's' : '') + ' using this reference');
-						} else {
-							// No more posts — update to show dash and add delete button
-							$tableRow.find('td:nth-child(5)').html('<span class="ck-used-none">—</span>');
-							$tableRow.find('.ck-actions-cell').html(
-								'<button class="ck-delete-btn" data-uuid="' + uuid + '" title="Delete reference">' +
-								'<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M2 4h12M5 4V2h6v2M6 7v5M10 7v5M3 4l1 9h8l1-9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
-								'</button>'
-							);
-							closeOverlay('ckPostsOverlay');
-						}
-					}
-				}).fail(function(){
-					alert('Request failed.');
-					$btn.prop('disabled', false);
-				});
-			});
-			// ── CHECK LINK HEALTH (progressive — one URL at a time) ─────────
-			$('#ck-check-links').on('click', function(){
-				var $btn = $(this);
-
-				// Collect all rows that have a URL to check
-				var queue = [];
-				$('#ckBody tr').each(function(){
-					var uuid = $(this).data('uuid');
-					var url = $(this).data('url');
-					if ( url ) {
-						queue.push({ uuid: uuid, url: url });
-					}
-				});
-
-				if (!queue.length) return;
-
-				$btn.prop('disabled', true);
-				var total    = queue.length;
-				var done     = 0;
-				var lastDate = '';
-
-				function updateBtn() {
-					$btn.html(
-						'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" class="ck-spin"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" stroke-dasharray="56" stroke-dashoffset="14"/></svg> ' +
-						'Checking ' + done + '\u202f/\u202f' + total + '\u2026'
-					);
-				}
-
-				updateBtn();
-
-				function checkNext() {
-					if (!queue.length) {
-						// All done
-						$btn.prop('disabled', false).html(
-							'<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.5"/><path d="M8 5v3l2 2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg> Check link health'
-						);
-						if (lastDate) {
-							var d = new Date(lastDate.replace(' ', 'T'));
-							$('#ck-last-checked').text('Last checked ' + d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })).show();
-						}
-						applyFilters();
-						return;
-					}
-
-					var item = queue.shift();
-					$.post(citekitAjax.ajax_url, {
-						action: 'citekit_check_links_batch',
-						nonce:  citekitAjax.nonce,
-						uuid:   item.uuid,
-						url:    item.url
-					}).done(function(resp){
-						if (resp.success) {
-							var uuid   = resp.data.uuid;
-							var status = resp.data.status;
-							lastDate   = resp.data.checked_at || lastDate;
-
-							var $cell = $('.ck-status-cell[data-uuid="' + uuid + '"]');
-							var $row  = $cell.closest('tr');
-							if (status === 'live') {
-								$cell.html('<span class="ck-badge ck-badge--live"><span class="ck-dot"></span>Live</span>');
-								$row.data('status', 'live');
-							} else {
-								$cell.html('<span class="ck-badge ck-badge--broken"><span class="ck-dot"></span>Broken</span>');
-								$row.data('status', 'broken');
-							}
-						}
-					}).always(function(){
-						done++;
-						updateBtn();
-						// Small gap between requests to avoid hammering
-						setTimeout(checkNext, 150);
-					});
-				}
-
-				checkNext();
-			});
-
-			// ── ADD REFERENCE MODAL ──────────────────────────────────────────
-			$('#ck-open-add').on('click', function(){ openOverlay('ckAddOverlay'); });
-
-			function resetAddForm(){
-				$('#ckFieldId, #ckFieldTitle, #ckFieldAuthor, #ckFieldYear, #ckFieldUrl').val('');
-				$('#ckFieldId').removeClass('ck-input-ok ck-input-error');
-				$('#ckIdFeedback').attr('class','ck-id-feedback').text('Leave blank to auto-assign a UUID.');
-				$('#ckSaveRef').prop('disabled', false);
-				idValid = true;
-			}
-
-			$('#ckFieldId').on('input', function(){
-				var val = $(this).val().trim();
-				var $fb = $('#ckIdFeedback');
-
-				if (!val) {
-					$(this).removeClass('ck-input-ok ck-input-error');
-					$fb.attr('class','ck-id-feedback').text('Leave blank to auto-assign a UUID.');
-					idValid = true;
-					$('#ckSaveRef').prop('disabled', false);
-					return;
-				}
-
-				var conflict = existingIds.find(function(id){ return id.toLowerCase() === val.toLowerCase(); });
-				if (conflict) {
-					$(this).removeClass('ck-input-ok').addClass('ck-input-error');
-					$fb.attr('class','ck-id-feedback ck-id-feedback--error').html(
-						'<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.5"/><path d="M8 5.5v3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="11" r=".7" fill="currentColor"/></svg> ID already in use — choose a different one.'
-					);
-					idValid = false;
-					$('#ckSaveRef').prop('disabled', true);
-				} else {
-					$(this).removeClass('ck-input-error').addClass('ck-input-ok');
-					$fb.attr('class','ck-id-feedback ck-id-feedback--ok').html(
-						'<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M3 8l3 3 7-7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg> ID available'
-					);
-					idValid = true;
-					$('#ckSaveRef').prop('disabled', false);
-				}
-			});
-
-			$('#ckSaveRef').on('click', function(){
-				if (!idValid) return;
-				var title = $('#ckFieldTitle').val().trim();
-				if (!title) { alert('Please enter a title.'); return; }
-
-				var rawId  = $('#ckFieldId').val().trim();
-				var id     = rawId || ckUUID();
-				var author = $('#ckFieldAuthor').val().trim();
-				var year   = $('#ckFieldYear').val().trim();
-
-				// Optimistically add row to table
-				var $tr = $('<tr>')
-					.attr('data-uuid', id)
-					.attr('data-title', title)
-					.attr('data-status', 'unchecked')
-					.attr('data-unused', '1');
-
-				$tr.html(
-					'<td><span class="ck-ref-id">' + esc(id) + '</span></td>' +
-					'<td><span class="ck-ref-title">' + esc(title) + '</span>' +
-					(author ? '<span class="ck-ref-meta">' + esc(author) + '</span>' : '') + '</td>' +
-					'<td class="ck-ref-year">' + esc(year || '—') + '</td>' +
-					'<td class="ck-status-cell" data-uuid="' + esc(id) + '"><span class="ck-badge ck-badge--unchecked"><span class="ck-dot"></span>Unchecked</span></td>' +
-					'<td><span class="ck-used-none">—</span></td>' +
-					'<td style="text-align:right"><span class="ck-edit-hint">' +
-					'<svg width="11" height="11" viewBox="0 0 16 16" fill="none" style="flex-shrink:0"><path d="M11 2l3 3-9 9H2v-3l9-9z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>' +
-					'Open post to edit or delete</span></td>'
-				);
-
-				$('#ckBody').append($tr);
-				existingIds.push(id);
-				closeOverlay('ckAddOverlay');
-				applyFilters();
-
-				// Post to WP via AJAX
-				$.post(citekitAjax.ajax_url, {
-					action: 'citekit_add_reference',
-					nonce:  citekitAjax.nonce,
-					uuid:   id,
-					title:  title,
-					author: author,
-					year:   year,
-					url:    $('#ckFieldUrl').val().trim()
-				});
-			});
-
-			// ── METABOX: REMOVE ──────────────────────────────────────────────
-			$(document).on('click', '.ck-remove', function(){
-				if (!confirm('Remove this citation from the post?')) return;
-				var $btn   = $(this);
-				var uuid   = $btn.data('uuid');
-				var postID = $('#post_ID').val() || citekitAjax.post_id || 0;
-				$btn.prop('disabled', true);
-				$.post(citekitAjax.ajax_url, {
-					action:  'citekit_remove_cite',
-					nonce:   citekitAjax.nonce_box,
-					uuid:    uuid,
-					post_id: postID
-				}).done(function(resp){
-					if (resp.success) {
-						$btn.closest('tr').fadeOut(200, function(){ $(this).remove(); });
-					} else {
-						alert(resp.data || 'Could not remove citation.');
-						$btn.prop('disabled', false);
-					}
-				});
-			});
-
-			// ── TOOLTIP HOVER ────────────────────────────────────────────────
-			var $activeTip = null;
-			$(document)
-				.on('mouseenter', '.ck-tooltip-wrapper', function(e){
-					$activeTip = $(this).find('.ck-tooltip');
-					if ($activeTip.length) $activeTip.css({ display:'block', top: e.clientY+12, left: e.clientX+12 });
-				})
-				.on('mousemove', '.ck-tooltip-wrapper', function(e){
-					if ($activeTip && $activeTip.length) $activeTip.css({ top: e.clientY+12, left: e.clientX+12 });
-				})
-				.on('mouseleave', '.ck-tooltip-wrapper', function(){
-					if ($activeTip && $activeTip.length) { $activeTip.hide(); $activeTip = null; }
-				});
-
-			// ── UTILS ────────────────────────────────────────────────────────
-			function esc(s) {
-				return $('<div>').text(String(s || '')).html();
-			}
-
-			function ckUUID() {
-				return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c){
-					var r = Math.random() * 16 | 0;
-					return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
-				});
-			}
-
-		})(jQuery);
-		</script>
 		<?php
 	}
 
@@ -1504,99 +1700,153 @@ $status = ( ! is_wp_error( $response ) && $code >= 200 && $code < 400 ) ? 'live'
 		       '"><a href="#cite-' . esc_attr( $a['id'] ) . '">[' . $n . ']</a></sup>';
 	}
 
+	/**
+	 * [tooltip style="†"]Content[/tooltip]
+	 *
+	 * The `style` attribute sets the superscript symbol shown inline.
+	 * Any string is accepted; defaults to † if omitted.
+	 * Examples: style="*", style="‡", style="§", style="¶", style="note"
+	 */
 	public function sc_tooltip( $atts, string $content = '' ): string {
+		$atts = shortcode_atts( [ 'style' => '†' ], $atts );
+
+		// Sanitize the marker: strip tags, limit length to 10 chars to prevent abuse.
+		$marker = wp_strip_all_tags( $atts['style'] );
+		$marker = mb_substr( $marker, 0, 10 );
+		if ( $marker === '' ) $marker = '†';
+
 		$tip = trim( wp_kses_post( $content ) );
-		return $tip === ''
-			? ''
-			: '<span class="ck-footnote" tabindex="0"><sup>†</sup><span class="ck-footnote-popup">' . $tip . '</span></span>';
+		if ( $tip === '' ) return '';
+
+		return '<span class="ck-footnote" tabindex="0">'
+		       . '<sup>' . esc_html( $marker ) . '</sup>'
+		       . '<span class="ck-footnote-popup">' . $tip . '</span>'
+		       . '</span>';
 	}
 
-	public function sc_bibliography( array $atts, ?string $content = null ): string {
-		$default_style = get_option( 'citekit_bib_style', 'apa' );
-		$default_title = get_option( 'citekit_bib_title', 'Works Cited' );
-
-		$atts  = shortcode_atts( [ 'style' => $default_style, 'title' => $default_title ], $atts );
-		$style = in_array( strtolower( $atts['style'] ), self::STYLES, true ) ? strtolower( $atts['style'] ) : $default_style;
-		$title = trim( $atts['title'] );
-
-		if ( $content !== null && trim( $content ) !== '' ) {
-			$items = array_filter( array_map( 'trim', preg_split( '/;\s*|\R/', $content ) ) );
-			if ( ! $items ) return '';
-			return '<div class="ck-bibliography-wrapper"><span class="ck-bibliography-title">' .
-			       esc_html( $title ) . '</span><ol class="ck-bibliography"><li>' .
-			       implode( '</li><li>', array_map( 'esc_html', $items ) ) . '</li></ol></div>';
-		}
-
-		global $post, $wpdb;
-		if ( ! $post ) return '';
-		$ids = $this->extract_ids( $post->post_content );
-		if ( ! $ids ) return '';
-
-		$t = $wpdb->prefix . self::TABLE;
-		$out = '';
-		foreach ( $ids as $u ) {
-			$r = $wpdb->get_row( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-				"SELECT * FROM `$t` WHERE uuid=%s", $u ) );
-			if ( ! $r ) continue;
+public function sc_bibliography( array $atts, ?string $content = null ): string {
+	$default_style = get_option( 'citekit_bib_style', 'apa' );
+	$default_title = get_option( 'citekit_bib_title', 'Works Cited' );
+	$atts  = shortcode_atts( [ 'style' => $default_style, 'title' => $default_title ], $atts );
+	$style = in_array( strtolower( $atts['style'] ), self::STYLES, true ) ? strtolower( $atts['style'] ) : $default_style;
+	$title = trim( $atts['title'] );
+	$powered_by = '<div style="margin-top:12px;padding-top:10px;border-top:1px solid #f3f4f6;text-align:right"><a href="https://citekit.com" target="_blank" rel="noopener" style="font-size:11px;color:#9ca3af;text-decoration:none">Powered by CiteKit</a></div>';
+	if ( $content !== null && trim( $content ) !== '' ) {
+		$items = array_filter( array_map( 'trim', preg_split( '/;\s*|\R/', $content ) ) );
+		if ( ! $items ) return '';
+		return '<div class="ck-bibliography-wrapper"><span class="ck-bibliography-title">' .
+		       esc_html( $title ) . '</span><ol class="ck-bibliography"><li>' .
+		       implode( '</li><li>', array_map( 'esc_html', $items ) ) . '</li></ol>' .
+		       $powered_by . '</div>';
+	}
+	global $post, $wpdb;
+	if ( ! $post ) return '';
+	$ids = $this->extract_ids( $post->post_content );
+	if ( ! $ids ) return '';
+	$t   = $wpdb->prefix . self::TABLE;
+	$out = '';
+	foreach ( $ids as $u ) {
+		$r = $wpdb->get_row( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			"SELECT * FROM `$t` WHERE uuid=%s", $u ) );
+		if ( ! $r ) continue;
 		$out .= '<li id="cite-' . esc_attr( $u ) . '">' .
-				$this->format_entry( $r, $style, $u ) .
-				'</li>';
-		}
-
-		return $out
-			? '<div class="ck-bibliography-wrapper"><span class="ck-bibliography-title">' .
-			  esc_html( $title ) . '</span><ol class="ck-bibliography">' . $out . '</ol></div>'
-			: '';
+		        $this->format_entry( $r, $style, $u ) .
+		        '</li>';
 	}
-
-	// ─────────────────────────────────────────────────────────────────────────
+	return $out
+		? '<div class="ck-bibliography-wrapper"><span class="ck-bibliography-title">' .
+		  esc_html( $title ) . '</span><ol class="ck-bibliography">' . $out . '</ol>' .
+		  $powered_by . '</div>'
+		: '';
+}
 	// ─────────────────────────────────────────────────────────────────────────
 	// HELPERS
 	// ─────────────────────────────────────────────────────────────────────────
 
 	private function extract_ids( string $html ): array {
-		if ( ! preg_match_all( '/\[cite\s+id="([^"]+)"/i', $html, $m ) ) return [];
-		return array_unique( $m[1] );
+		$ids = [];
+
+		// Shortcode: [cite id="..."]
+		if ( preg_match_all( '/\[cite\s+id="([^"]+)"/i', $html, $m ) ) {
+			$ids = array_merge( $ids, $m[1] );
+		}
+
+		// Legacy block comment: <!-- wp:citekit/cite {"citationId":"..."} /-->
+		if ( preg_match_all( '/wp:citekit\/cite\s+(\{[^}]+\})/i', $html, $bm ) ) {
+			foreach ( $bm[1] as $json ) {
+				$decoded = json_decode( $json, true );
+				if ( ! empty( $decoded['citationId'] ) ) {
+					$ids[] = $decoded['citationId'];
+				}
+			}
+		}
+
+		// Token span: <span class="ck-cite-token" data-id="...">
+		if ( preg_match_all( '/class="ck-cite-token"[^>]*data-id="([^"]+)"/i', $html, $tm ) ) {
+			$ids = array_merge( $ids, $tm[1] );
+		}
+		// Also handle data-id before class
+		if ( preg_match_all( '/data-id="([^"]+)"[^>]*class="ck-cite-token"/i', $html, $tm2 ) ) {
+			$ids = array_merge( $ids, $tm2[1] );
+		}
+
+		return array_unique( array_filter( $ids ) );
+	}
+
+	public function citation_number_public( string $uuid ): int {
+		return $this->citation_number( $uuid );
 	}
 
 	private function citation_number( string $uuid ): int {
 		global $post;
 		if ( ! $post ) return 0;
-		$list = $this->extract_ids( $post->post_content );
+		// array_unique preserves original keys — array_values reindexes from 0
+		// so array_search returns the correct position
+		$list = array_values( $this->extract_ids( $post->post_content ) );
 		$idx  = array_search( $uuid, $list, true );
 		return $idx === false ? 0 : $idx + 1;
 	}
 
 	private function uuid_in_use( string $uuid ): bool {
 		global $wpdb;
+		$sc_like    = '%[cite id="' . $wpdb->esc_like( $uuid ) . '"%';
+		$block_like = '%"citationId":"' . $wpdb->esc_like( $uuid ) . '"%';
+		$token_like = '%data-id="' . $wpdb->esc_like( $uuid ) . '"%';
 		return (bool) $wpdb->get_var( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
 			"SELECT ID FROM {$wpdb->posts}
 			  WHERE post_status NOT IN('trash','auto-draft','inherit')
-			    AND post_content LIKE %s LIMIT 1",
-			'%[cite id="' . $wpdb->esc_like( $uuid ) . '"%'
+			    AND post_type IN('post','page')
+			    AND ( post_content LIKE %s OR post_content LIKE %s OR post_content LIKE %s ) LIMIT 1",
+			$sc_like, $block_like, $token_like
 		) );
 	}
 
 	private function uuid_in_use_excluding( string $uuid, int $exclude_post_id ): bool {
 		global $wpdb;
+		$sc_like    = '%[cite id="' . $wpdb->esc_like( $uuid ) . '"%';
+		$block_like = '%"citationId":"' . $wpdb->esc_like( $uuid ) . '"%';
+		$token_like = '%data-id="' . $wpdb->esc_like( $uuid ) . '"%';
 		return (bool) $wpdb->get_var( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
 			"SELECT ID FROM {$wpdb->posts}
 			  WHERE post_status NOT IN('trash','auto-draft','inherit')
+			    AND post_type IN('post','page')
 			    AND ID != %d
-			    AND post_content LIKE %s LIMIT 1",
-			$exclude_post_id,
-			'%[cite id="' . $wpdb->esc_like( $uuid ) . '"%'
+			    AND ( post_content LIKE %s OR post_content LIKE %s OR post_content LIKE %s ) LIMIT 1",
+			$exclude_post_id, $sc_like, $block_like, $token_like
 		) );
 	}
 
-	// Recalculate and store post_count for a specific UUID
 	private function update_post_count( string $uuid ): void {
 		global $wpdb;
+		$sc_like    = '%[cite id="' . $wpdb->esc_like( $uuid ) . '"%';
+		$block_like = '%"citationId":"' . $wpdb->esc_like( $uuid ) . '"%';
+		$token_like = '%data-id="' . $wpdb->esc_like( $uuid ) . '"%';
 		$count = (int) $wpdb->get_var( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
 			"SELECT COUNT(DISTINCT ID) FROM {$wpdb->posts}
 			  WHERE post_status NOT IN('trash','auto-draft','inherit')
-			    AND post_content LIKE %s",
-			'%[cite id="' . $wpdb->esc_like( $uuid ) . '"%'
+			    AND post_type IN('post','page')
+			    AND ( post_content LIKE %s OR post_content LIKE %s OR post_content LIKE %s )",
+			$sc_like, $block_like, $token_like
 		) );
 		$wpdb->update( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching
 			$wpdb->prefix . self::TABLE,
@@ -1612,11 +1862,11 @@ $status = ( ! is_wp_error( $response ) && $code >= 200 && $code < 400 ) ? 'live'
 		return strlen( $display ) > $max ? substr( $display, 0, $max ) . '…' : $display;
 	}
 
-private function format_entry( stdClass $r, string $s, string $uuid = '' ): string {
-    $back = $uuid ? ' <a href="#ref-' . esc_attr( $uuid ) . '">↩︎</a>' : '';
-    $link = $r->url
-        ? '<div class="ref-links"><a class="ref-link" href="' . esc_url( $r->url ) . '">' . esc_html( $r->url ) . '</a>' . $back . '</div>'
-        : $back;
+	private function format_entry( stdClass $r, string $s, string $uuid = '' ): string {
+		$back = $uuid ? ' <a href="#ref-' . esc_attr( $uuid ) . '">↩︎</a>' : '';
+		$link = $r->url
+			? '<div class="ref-links"><a class="ref-link" href="' . esc_url( $r->url ) . '">' . esc_html( $r->url ) . '</a>' . $back . '</div>'
+			: $back;
 		switch ( $s ) {
 			case 'mla':        return esc_html( $r->author ) . '. "' . esc_html( $r->title ) . '." ' . esc_html( $r->year ) . '. ' . $link;
 			case 'chicago-ad': return esc_html( $r->author ) . '. ' . esc_html( $r->year ) . '. "' . esc_html( $r->title ) . '." ' . $link;
@@ -1629,3 +1879,11 @@ private function format_entry( stdClass $r, string $s, string $uuid = '' ): stri
 }
 
 CiteKit_Manager::instance();
+
+// Blocks — registered separately to keep the main class focused on data and shortcodes
+require_once plugin_dir_path( __FILE__ ) . 'includes/class-blocks.php';
+new CiteKit_Blocks(
+	CiteKit_Manager::instance(),
+	plugin_dir_url( __FILE__ ),
+	plugin_dir_path( __FILE__ )
+);
