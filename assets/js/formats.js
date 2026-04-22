@@ -1,9 +1,20 @@
 /**
- * CiteKit formats.js
+ * CiteKit formats.js (v3.1.0)
  *
- * Sidebar PanelBody is now CONTROLLED (opened + onToggle) so that
- * Save/Cancel/Insert can close it programmatically, preventing the
- * "reverts to Insert form" issue after saving.
+ * RichText format integration: toolbar buttons + popovers + sidebar panels
+ * for inserting citations, tooltips, and footnotes into paragraph blocks.
+ *
+ * Token spans (stored in block HTML; rendered server-side by process_token_spans):
+ *   <span class="ck-cite-token" data-id="uuid">             citation
+ *   <span class="ck-tip-token"  data-style="..." data-tip="..." data-text="...">  tooltip
+ *   <span class="ck-fn-token"   data-fn="...">              footnote
+ *
+ * Tooltip style values:
+ *   "dashed" | "dotted"  → underline mode (data-text is inline, data-tip is popup)
+ *   any other string     → symbol mode (style is the marker, data-tip is popup)
+ *
+ * Editor rendering: tokens are rendered via CSS ::before with counters for
+ * auto-numbering. See blocks-editor.css.
  */
 wp.domReady( function () {
 
@@ -24,6 +35,7 @@ wp.domReady( function () {
 	var Button            = wp.components.Button;
 	var TextControl       = wp.components.TextControl;
 	var TextareaControl   = wp.components.TextareaControl;
+	var SelectControl     = wp.components.SelectControl;
 	var PanelBody         = wp.components.PanelBody;
 
 	// ── Editor document (may be an iframe in WP 6.x) ──────────────────────────
@@ -52,29 +64,98 @@ wp.domReady( function () {
 
 	function insertIntoHTML( html, offset, insertion ) {
 		html = String( html == null ? '' : html );
-		var result = '', textCount = 0, inTag = false, inserted = false;
-		for ( var i = 0; i < html.length; i++ ) {
-			var ch = html[ i ];
-			if ( ch === '<' ) {
-				if ( ! inserted && textCount >= offset ) { result += insertion; inserted = true; }
-				inTag = true; result += ch;
-			} else if ( ch === '>' ) {
-				inTag = false; result += ch;
-			} else if ( inTag ) {
-				result += ch;
-			} else {
-				if ( ! inserted && textCount >= offset ) { result += insertion; inserted = true; }
-				result += ch; textCount++;
+
+		// Parse into a temporary element to work with the DOM properly.
+		// Treats CiteKit token spans (cite, tip, fn) as zero-width so the
+		// caret doesn't count their visible badge text in the offset.
+		var parser = new DOMParser();
+		var doc    = parser.parseFromString( '<body>' + html + '</body>', 'text/html' );
+		var body   = doc.body;
+
+		var textCount = 0;
+		var inserted  = false;
+		var result    = '';
+
+		function walk( node ) {
+			if ( inserted ) {
+				result += node.nodeType === 3
+					? node.textContent.replace( /&/g, '&amp;' ).replace( /</g, '&lt;' ).replace( />/g, '&gt;' )
+					: node.outerHTML;
+				return;
+			}
+
+			if ( node.nodeType === 3 ) {
+				// Text node
+				var text = node.textContent;
+				if ( textCount + text.length >= offset ) {
+					var localOffset = offset - textCount;
+					var before = text.slice( 0, localOffset );
+					var after  = text.slice( localOffset );
+					result += before.replace( /&/g, '&amp;' ).replace( /</g, '&lt;' ).replace( />/g, '&gt;' );
+					result += insertion;
+					result += after.replace( /&/g, '&amp;' ).replace( /</g, '&lt;' ).replace( />/g, '&gt;' );
+					inserted = true;
+				} else {
+					textCount += text.length;
+					result += text.replace( /&/g, '&amp;' ).replace( /</g, '&lt;' ).replace( />/g, '&gt;' );
+				}
+			} else if ( node.nodeType === 1 ) {
+				// Element node
+				var isToken = node.classList && (
+					node.classList.contains( 'ck-cite-token' ) ||
+					node.classList.contains( 'ck-tip-token'  ) ||
+					node.classList.contains( 'ck-fn-token'   )
+				);
+
+				if ( isToken ) {
+					// Tokens are zero-width from the caret's perspective.
+					// If the offset matches here and we haven't inserted yet,
+					// place the insertion BEFORE this token.
+					if ( textCount >= offset && ! inserted ) {
+						result += insertion;
+						inserted = true;
+					}
+					result += node.outerHTML;
+				} else {
+					// Reconstruct opening tag, recurse into children, close tag
+					var tag = '<' + node.tagName.toLowerCase();
+					for ( var i = 0; i < node.attributes.length; i++ ) {
+						var attr = node.attributes[ i ];
+						tag += ' ' + attr.name + '="' + attr.value.replace( /"/g, '&quot;' ) + '"';
+					}
+					tag += '>';
+					result += tag;
+					node.childNodes.forEach( walk );
+					result += '</' + node.tagName.toLowerCase() + '>';
+				}
 			}
 		}
+
+		body.childNodes.forEach( walk );
+
 		if ( ! inserted ) result += insertion;
+
 		return result;
+	}
+
+	function escAttr( s ) {
+		return String( s == null ? '' : s )
+			.replace( /&/g, '&amp;' )
+			.replace( /"/g, '&quot;' )
+			.replace( /</g, '&lt;'  )
+			.replace( />/g, '&gt;'  );
+	}
+
+	function getSelectedText() {
+		var editorDoc = getEditorDoc();
+		var win = editorDoc.defaultView || window;
+		var sel = win.getSelection();
+		if ( ! sel || sel.rangeCount === 0 ) return '';
+		return sel.toString();
 	}
 
 	// ── AJAX ───────────────────────────────────────────────────────────────────
 
-	// Module-level cache: { uuid: { author, title, year, url } }
-	// Populated once via REST on first badge click, then all lookups are instant.
 	var metaCache = null;
 	var metaCacheLoading = false;
 	var metaCacheCallbacks = [];
@@ -103,9 +184,7 @@ wp.domReady( function () {
 	}
 
 	function fetchCitationMeta( uuid, cb ) {
-		loadMetaCache( function( cache ) {
-			cb( cache[ uuid ] || null );
-		} );
+		loadMetaCache( function( cache ) { cb( cache[ uuid ] || null ); } );
 	}
 
 	function ajaxPost( data, cb ) {
@@ -117,29 +196,34 @@ wp.domReady( function () {
 	}
 
 	function saveCitationMeta( uuid, author, title, year, url, cb ) {
-		// Update the local cache immediately so subsequent badge clicks are instant
 		if ( metaCache ) {
 			metaCache[ uuid ] = { uuid: uuid, author: author || '', title: title || '', year: year || '', url: url || '' };
 		}
 		ajaxPost( { action: 'citekit_save_citation', uuid: uuid, author: author || '', title: title || '', year: year || '', url: url || '' }, function ( d ) { cb( d && d.success ); } );
 	}
 
-	// ── Badge renderer ─────────────────────────────────────────────────────────
+	// ── Badge labelling (for accessibility / saved content correctness) ────────
 
 	var badgeObserver = null;
 
-	function labelCiteBadges() {
-		// Token spans are already in the DOM as ck-cite-token spans.
-		// Just renumber them sequentially across the whole editor.
+	function labelBadges() {
 		var root = document.querySelector( '.block-editor-block-list__layout' );
 		if ( ! root ) return;
-		var spans = root.querySelectorAll( '.ck-cite-token' );
-		var seen = [], n = 1;
-		spans.forEach( function ( span ) {
+
+		// Citations — number across whole editor by UUID (reused ids share a number)
+		var citeSpans = root.querySelectorAll( '.ck-cite-token' );
+		var seen = [];
+		citeSpans.forEach( function ( span ) {
 			var id = span.getAttribute( 'data-id' ) || '';
 			var idx = seen.indexOf( id );
 			if ( idx === -1 ) { seen.push( id ); idx = seen.length - 1; }
 			span.textContent = '[' + ( idx + 1 ) + ']';
+		} );
+
+		// Footnotes — number sequentially across the editor
+		var fnSpans = root.querySelectorAll( '.ck-fn-token' );
+		fnSpans.forEach( function ( span, i ) {
+			span.textContent = String( i + 1 );
 		} );
 	}
 
@@ -147,10 +231,18 @@ wp.domReady( function () {
 		if ( badgeObserver ) return;
 		var root = document.querySelector( '.block-editor-block-list__layout' );
 		if ( ! root ) return;
-		labelCiteBadges();
+		labelBadges();
 		badgeObserver = new MutationObserver( function ( mutations ) {
-			var relevant = mutations.some( function ( mut ) { return ! ( mut.target.classList && mut.target.classList.contains( 'ck-cite-badge' ) ); } );
-			if ( relevant ) { clearTimeout( badgeObserver._timer ); badgeObserver._timer = setTimeout( labelCiteBadges, 120 ); }
+			var relevant = mutations.some( function ( mut ) {
+				return ! ( mut.target.classList && (
+					mut.target.classList.contains( 'ck-cite-badge' ) ||
+					mut.target.classList.contains( 'ck-fn-badge'   )
+				) );
+			} );
+			if ( relevant ) {
+				clearTimeout( badgeObserver._timer );
+				badgeObserver._timer = setTimeout( labelBadges, 120 );
+			}
 		} );
 		badgeObserver.observe( root, { childList: true, subtree: true, characterData: true } );
 	}
@@ -160,10 +252,19 @@ wp.domReady( function () {
 	var iconCite = el( 'svg', { width: 20, height: 20, viewBox: '0 0 26 16', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' },
 		el( 'text', { x: '1', y: '13', fontFamily: 'Georgia,serif', fontSize: '12', fontWeight: '700', fill: 'currentColor' }, '[1]' )
 	);
-	var iconTooltip = el( 'svg', { width: 20, height: 20, viewBox: '0 0 20 20', fill: 'currentColor', xmlns: 'http://www.w3.org/2000/svg' },
-		el( 'rect', { x: '9', y: '2', width: '2', height: '16', rx: '1' } ),
-		el( 'rect', { x: '4', y: '7', width: '12', height: '2', rx: '1' } )
+	var iconTooltip = el( 'svg', { width: 20, height: 20, viewBox: '0 0 26 16', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' },
+		el( 'text', { x: '1', y: '13', fontFamily: 'Georgia,serif', fontSize: '12', fontWeight: '700', fill: 'currentColor' }, '[t]' )
 	);
+	var iconFootnote = el( 'svg', { width: 20, height: 20, viewBox: '0 0 26 16', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' },
+		el( 'text', { x: '1', y: '13', fontFamily: 'Georgia,serif', fontSize: '12', fontWeight: '700', fill: 'currentColor' }, '[f]' )
+	);
+
+	// Style options for the tooltip picker
+	var TOOLTIP_STYLES = [
+		{ value: 'dashed', label: 'Dashed underline' },
+		{ value: 'dotted', label: 'Dotted underline' },
+		{ value: 'symbol', label: 'Symbol marker' },
+	];
 
 	// ── HOC ────────────────────────────────────────────────────────────────────
 
@@ -198,35 +299,45 @@ wp.domReady( function () {
 			// ── State ──────────────────────────────────────────────────────────
 			var showCite        = useState( false );
 			var showTooltip     = useState( false );
-			var sidebarCiteOpen = useState( false );  // controlled panel
-			var sidebarTipOpen  = useState( false );  // controlled panel
+			var showFootnote    = useState( false );
+			var sidebarCiteOpen = useState( false );
+			var sidebarTipOpen  = useState( false );
+			var sidebarFnOpen   = useState( false );
 			var isEditing       = useState( false );
-			var citeId          = useState( '' );
-			var citeAuthor      = useState( '' );
-			var citeTitle       = useState( '' );
-			var citeYear        = useState( '' );
-			var citeUrl         = useState( '' );
-			var tipText         = useState( '' );
-			var tipMarker       = useState( '\u2020' );
-			// Originals stored on badge click so doSaveTooltip can find the right span
-			var origTipMarker   = useRef( '' );
-			var origTipText     = useRef( '' );
+
+			// Citation fields
+			var citeId     = useState( '' );
+			var citeAuthor = useState( '' );
+			var citeTitle  = useState( '' );
+			var citeYear   = useState( '' );
+			var citeUrl    = useState( '' );
+
+			// Tooltip fields
+			var tipStyle      = useState( 'dashed' );  // "dashed" | "dotted" | "symbol"
+			var tipSymbol     = useState( '\u2020' );  // used when style = "symbol"
+			var tipTerm       = useState( '' );        // visible inline word (underline modes)
+			var tipDefinition = useState( '' );        // the popup content
+
+			// Footnote fields
+			var fnText = useState( '' );
+
+			// Originals for in-place edit
+			var origTipStyle  = useRef( '' );
+			var origTipKey    = useRef( '' );  // term (underline) or popup (symbol) — whichever identifies the token
+			var origFnText    = useRef( '' );
 
 			function resetCite() { citeId[1](''); citeAuthor[1](''); citeTitle[1](''); citeYear[1](''); citeUrl[1](''); }
-			function resetTip()  { tipText[1](''); tipMarker[1]('\u2020'); }
+			function resetTip()  { tipStyle[1]('dashed'); tipSymbol[1]('\u2020'); tipTerm[1](''); tipDefinition[1](''); }
+			function resetFn()   { fnText[1](''); }
 
-			// Close everything and return to clean state
-			function closeAllCite() {
-				showCite[1]( false );
-				sidebarCiteOpen[1]( false );
-				isEditing[1]( false );
-				resetCite();
-			}
-			function closeAllTip() {
-				showTooltip[1]( false );
-				sidebarTipOpen[1]( false );
-				isEditing[1]( false );
-				resetTip();
+			function closeAllCite() { showCite[1]( false );     sidebarCiteOpen[1]( false ); isEditing[1]( false ); resetCite(); }
+			function closeAllTip()  { showTooltip[1]( false );  sidebarTipOpen[1]( false );  isEditing[1]( false ); resetTip();  }
+			function closeAllFn()   { showFootnote[1]( false ); sidebarFnOpen[1]( false );   isEditing[1]( false ); resetFn();   }
+
+			function closeOthers( keep ) {
+				if ( keep !== 'cite' ) { showCite[1]( false );     sidebarCiteOpen[1]( false ); }
+				if ( keep !== 'tip'  ) { showTooltip[1]( false );  sidebarTipOpen[1]( false );  }
+				if ( keep !== 'fn'   ) { showFootnote[1]( false ); sidebarFnOpen[1]( false );   }
 			}
 
 			// ── Badge click → edit mode ────────────────────────────────────────
@@ -237,7 +348,8 @@ wp.domReady( function () {
 				function onTokenClick( e ) {
 					var citeSpan = e.target.closest( '.ck-cite-token' );
 					var tipSpan  = e.target.closest( '.ck-tip-token'  );
-					if ( ! citeSpan && ! tipSpan ) return;
+					var fnSpan   = e.target.closest( '.ck-fn-token'   );
+					if ( ! citeSpan && ! tipSpan && ! fnSpan ) return;
 
 					var blockWrapper = e.target.closest( '[data-block]' );
 					if ( ! blockWrapper || blockWrapper.getAttribute( 'data-block' ) !== clientId ) return;
@@ -245,8 +357,7 @@ wp.domReady( function () {
 					if ( citeSpan ) {
 						var id = citeSpan.getAttribute( 'data-id' ) || '';
 						isEditing[1]( true );
-						showTooltip[1]( false );
-						sidebarTipOpen[1]( false );
+						closeOthers( 'cite' );
 						showCite[1]( true );
 						sidebarCiteOpen[1]( true );
 						resetCite();
@@ -258,16 +369,42 @@ wp.domReady( function () {
 							citeYear[1](   meta.year   ? String( meta.year ) : '' );
 							citeUrl[1](    meta.url    || '' );
 						} );
-					} else {
+					} else if ( tipSpan ) {
 						isEditing[1]( true );
-						showCite[1]( false );
-						sidebarCiteOpen[1]( false );
+						closeOthers( 'tip' );
 						showTooltip[1]( true );
 						sidebarTipOpen[1]( true );
-						origTipMarker.current = tipSpan.getAttribute( 'data-marker' ) || '\u2020';
-						origTipText.current   = tipSpan.getAttribute( 'data-tip'    ) || '';
-						tipMarker[1]( origTipMarker.current );
-						tipText[1](   origTipText.current   );
+
+						// Read new attributes with backward-compat fallback
+						var styleAttr = tipSpan.getAttribute( 'data-style' ) || tipSpan.getAttribute( 'data-marker' ) || 'dashed';
+						var termAttr  = tipSpan.getAttribute( 'data-term' )  || tipSpan.getAttribute( 'data-text' ) || '';
+						var defAttr   = tipSpan.getAttribute( 'data-def'  )  || '';
+						var tipAttr   = tipSpan.getAttribute( 'data-tip'  )  || '';  // legacy: popup text
+
+						var isUnderline = ( styleAttr === 'dashed' || styleAttr === 'dotted' );
+						origTipStyle.current = styleAttr;
+
+						if ( isUnderline ) {
+							tipStyle[1]( styleAttr );
+							tipTerm[1]( termAttr || tipSpan.textContent || '' );
+							// New attr: data-def. Legacy fallback: data-tip was popup in 3.1.0
+							tipDefinition[1]( defAttr || tipAttr );
+							tipSymbol[1]( '\u2020' );
+							origTipKey.current = termAttr || tipSpan.textContent || '';
+						} else {
+							tipStyle[1]( 'symbol' );
+							tipSymbol[1]( styleAttr );
+							tipDefinition[1]( tipAttr );
+							tipTerm[1]( '' );
+							origTipKey.current = tipAttr;
+						}
+					} else {
+						isEditing[1]( true );
+						closeOthers( 'fn' );
+						showFootnote[1]( true );
+						sidebarFnOpen[1]( true );
+						origFnText.current = fnSpan.getAttribute( 'data-fn' ) || '';
+						fnText[1]( origFnText.current );
 					}
 				}
 
@@ -280,8 +417,7 @@ wp.domReady( function () {
 			function onCiteIconClick() {
 				isEditing[1]( false );
 				resetCite();
-				showTooltip[1]( false );
-				sidebarTipOpen[1]( false );
+				closeOthers( 'cite' );
 				var next = ! showCite[0];
 				showCite[1]( next );
 				sidebarCiteOpen[1]( next );
@@ -289,16 +425,25 @@ wp.domReady( function () {
 			function onTipIconClick() {
 				isEditing[1]( false );
 				resetTip();
-				showCite[1]( false );
-				sidebarCiteOpen[1]( false );
+				closeOthers( 'tip' );
+				// Pre-fill term field with current selection if user has one
+				var selected = getSelectedText();
+				if ( selected ) tipTerm[1]( selected );
 				var next = ! showTooltip[0];
 				showTooltip[1]( next );
 				sidebarTipOpen[1]( next );
 			}
+			function onFnIconClick() {
+				isEditing[1]( false );
+				resetFn();
+				closeOthers( 'fn' );
+				var next = ! showFootnote[0];
+				showFootnote[1]( next );
+				sidebarFnOpen[1]( next );
+			}
 
 			// ── Actions ────────────────────────────────────────────────────────
 
-			// Trigger a full WordPress post save after any citation/tooltip change
 			function triggerPostSave() {
 				try {
 					var dispatch = wp.data.dispatch( 'core/editor' );
@@ -310,13 +455,10 @@ wp.domReady( function () {
 
 			function doInsertCitation() {
 				var id     = citeId[0].trim() || generateId();
-				var token  = '<span class="ck-cite-token" data-id="' + id + '" contenteditable="false">[?]</span>';
+				var token  = '<span class="ck-cite-token" data-id="' + escAttr( id ) + '" contenteditable="false">[?]</span>\u200B';
 				var offset = caretOffset.current;
 				var current = String( props.attributes.content == null ? '' : props.attributes.content );
 				var newContent = offset !== null ? insertIntoHTML( current, offset, token ) : current + token;
-				// Save meta to DB first, THEN write the token into the post content.
-				// This ensures the citations table row exists before the post save fires,
-				// preventing the race condition where the post saves before the meta does.
 				saveCitationMeta( id, citeAuthor[0] || '', citeTitle[0] || '', citeYear[0] || '', citeUrl[0] || '', function () {
 					setAttributes( { content: newContent } );
 					triggerPostSave();
@@ -329,51 +471,6 @@ wp.domReady( function () {
 					triggerPostSave();
 					closeAllCite();
 				} );
-			}
-
-			function doInsertTooltip() {
-				var text = tipText[0].trim(), marker = tipMarker[0].trim() || '\u2020';
-				if ( ! text ) return;
-				var token = '<span class="ck-tip-token" data-marker="' + marker + '" data-tip="' + text.replace( /"/g, '&quot;' ) + '" contenteditable="false">' + marker + '</span>';
-				var offset = caretOffset.current;
-				var current = String( props.attributes.content == null ? '' : props.attributes.content );
-				setAttributes( { content: offset !== null ? insertIntoHTML( current, offset, token ) : current + token } );
-				closeAllTip();
-				setTimeout( triggerPostSave, 0 );
-			}
-
-			function doSaveTooltip() {
-				var newMarker = tipMarker[0].trim() || '\u2020';
-				var newText   = tipText[0].trim();
-				if ( ! newText ) return;
-
-				try {
-					var current = String( props.attributes.content == null ? '' : props.attributes.content );
-					var parser  = new DOMParser();
-					var doc     = parser.parseFromString( '<body>' + current + '</body>', 'text/html' );
-					var spans   = doc.querySelectorAll( '.ck-tip-token' );
-					var updated = false;
-
-					for ( var i = 0; i < spans.length; i++ ) {
-						var s = spans[ i ];
-						if (
-							s.getAttribute( 'data-marker' ) === origTipMarker.current &&
-							s.getAttribute( 'data-tip'    ) === origTipText.current
-						) {
-							s.setAttribute( 'data-marker', newMarker );
-							s.setAttribute( 'data-tip',    newText   );
-							updated = true;
-							break;
-						}
-					}
-
-					if ( updated ) {
-						setAttributes( { content: doc.body.innerHTML } );
-						triggerPostSave();
-					}
-				} catch ( err ) {}
-
-				closeAllTip();
 			}
 
 			function doDeleteCitation() {
@@ -393,6 +490,81 @@ wp.domReady( function () {
 				closeAllCite();
 			}
 
+			// Tooltip: build token HTML from current state
+			function buildTipToken() {
+				var style = tipStyle[0];
+
+				if ( style === 'symbol' ) {
+					var marker = tipSymbol[0].trim() || '\u2020';
+					var popup  = tipDefinition[0].trim();
+					if ( ! popup ) return null;
+					return '<span class="ck-tip-token" data-style="' + escAttr( marker )
+					     + '" data-tip="' + escAttr( popup )
+					     + '" contenteditable="false">' + escAttr( marker ) + '</span>';
+				}
+
+				// Underline modes: dashed or dotted
+				// tip attribute = visible inline term; content = popup definition
+				var term       = tipTerm[0].trim();
+				var definition = tipDefinition[0].trim();
+				if ( ! term ) return null;
+				return '<span class="ck-tip-token" data-style="' + escAttr( style )
+				     + '" data-term="' + escAttr( term )
+				     + '" data-def="'  + escAttr( definition )
+				     + '" contenteditable="false">' + escAttr( term ) + '</span>';
+			}
+
+			function doInsertTooltip() {
+				var token = buildTipToken();
+				if ( ! token ) return;
+				token += '\u200B';
+				var offset = caretOffset.current;
+				var current = String( props.attributes.content == null ? '' : props.attributes.content );
+				setAttributes( { content: offset !== null ? insertIntoHTML( current, offset, token ) : current + token } );
+				closeAllTip();
+				setTimeout( triggerPostSave, 0 );
+			}
+
+			function doSaveTooltip() {
+				var token = buildTipToken();
+				if ( ! token ) return;
+
+				try {
+					var current = String( props.attributes.content == null ? '' : props.attributes.content );
+					var parser  = new DOMParser();
+					var doc     = parser.parseFromString( '<body>' + current + '</body>', 'text/html' );
+					var spans   = doc.querySelectorAll( '.ck-tip-token' );
+					var updated = false;
+
+					for ( var i = 0; i < spans.length; i++ ) {
+						var s = spans[ i ];
+						var sStyle = s.getAttribute( 'data-style' ) || s.getAttribute( 'data-marker' ) || '';
+						// Match key: underline → term; symbol → tip
+						var sKey;
+						if ( sStyle === 'dashed' || sStyle === 'dotted' ) {
+							sKey = s.getAttribute( 'data-term' ) || s.getAttribute( 'data-text' ) || s.textContent || '';
+						} else {
+							sKey = s.getAttribute( 'data-tip' ) || '';
+						}
+						if ( sStyle === origTipStyle.current && sKey === origTipKey.current ) {
+							var tmp = doc.createElement( 'div' );
+							tmp.innerHTML = token;
+							var newSpan = tmp.firstChild;
+							s.parentNode.replaceChild( newSpan, s );
+							updated = true;
+							break;
+						}
+					}
+
+					if ( updated ) {
+						setAttributes( { content: doc.body.innerHTML } );
+						triggerPostSave();
+					}
+				} catch ( err ) {}
+
+				closeAllTip();
+			}
+
 			function doDeleteTooltip() {
 				var current = String( props.attributes.content == null ? '' : props.attributes.content );
 				var parser = new DOMParser();
@@ -400,7 +572,14 @@ wp.domReady( function () {
 				var spans = doc.querySelectorAll( '.ck-tip-token' );
 				for ( var i = 0; i < spans.length; i++ ) {
 					var s = spans[ i ];
-					if ( s.getAttribute( 'data-marker' ) === origTipMarker.current && s.getAttribute( 'data-tip' ) === origTipText.current ) {
+					var sStyle = s.getAttribute( 'data-style' ) || s.getAttribute( 'data-marker' ) || '';
+					var sKey;
+					if ( sStyle === 'dashed' || sStyle === 'dotted' ) {
+						sKey = s.getAttribute( 'data-term' ) || s.getAttribute( 'data-text' ) || s.textContent || '';
+					} else {
+						sKey = s.getAttribute( 'data-tip' ) || '';
+					}
+					if ( sStyle === origTipStyle.current && sKey === origTipKey.current ) {
 						s.parentNode.removeChild( s );
 						break;
 					}
@@ -410,113 +589,237 @@ wp.domReady( function () {
 				closeAllTip();
 			}
 
-			// ── Popover onClose (focus loss only — does NOT reset isEditing) ───
+			// Footnote actions
+			function buildFnToken( text ) {
+				return '<span class="ck-fn-token" data-fn="' + escAttr( text )
+				     + '" contenteditable="false">?</span>';
+			}
 
-			function onCitePopoverClose() {
-				showCite[1]( false );
+			function doInsertFootnote() {
+				var text = fnText[0].trim();
+				if ( ! text ) return;
+				var token = buildFnToken( text ) + '\u200B';
+				var offset = caretOffset.current;
+				var current = String( props.attributes.content == null ? '' : props.attributes.content );
+				setAttributes( { content: offset !== null ? insertIntoHTML( current, offset, token ) : current + token } );
+				closeAllFn();
+				setTimeout( triggerPostSave, 0 );
 			}
-			function onTipPopoverClose() {
-				showTooltip[1]( false );
+
+			function doSaveFootnote() {
+				var text = fnText[0].trim();
+				if ( ! text ) return;
+
+				try {
+					var current = String( props.attributes.content == null ? '' : props.attributes.content );
+					var parser  = new DOMParser();
+					var doc     = parser.parseFromString( '<body>' + current + '</body>', 'text/html' );
+					var spans   = doc.querySelectorAll( '.ck-fn-token' );
+					var updated = false;
+
+					for ( var i = 0; i < spans.length; i++ ) {
+						var s = spans[ i ];
+						if ( s.getAttribute( 'data-fn' ) === origFnText.current ) {
+							s.setAttribute( 'data-fn', text );
+							updated = true;
+							break;
+						}
+					}
+
+					if ( updated ) {
+						setAttributes( { content: doc.body.innerHTML } );
+						triggerPostSave();
+					}
+				} catch ( err ) {}
+
+				closeAllFn();
 			}
+
+			function doDeleteFootnote() {
+				var current = String( props.attributes.content == null ? '' : props.attributes.content );
+				var parser = new DOMParser();
+				var doc = parser.parseFromString( '<body>' + current + '</body>', 'text/html' );
+				var spans = doc.querySelectorAll( '.ck-fn-token' );
+				for ( var i = 0; i < spans.length; i++ ) {
+					if ( spans[ i ].getAttribute( 'data-fn' ) === origFnText.current ) {
+						spans[ i ].parentNode.removeChild( spans[ i ] );
+						break;
+					}
+				}
+				setAttributes( { content: doc.body.innerHTML } );
+				triggerPostSave();
+				closeAllFn();
+			}
+
+			// ── Popover onClose handlers ──────────────────────────────────────
+
+			function onCitePopoverClose() { showCite[1]( false ); }
+			function onTipPopoverClose()  { showTooltip[1]( false ); }
+			function onFnPopoverClose()   { showFootnote[1]( false ); }
 
 			// ── Labels ────────────────────────────────────────────────────────
-			var isEdit        = isEditing[0];
-			var citeFormTitle = isEdit ? __( 'Edit CiteKit Citation',  'reference-manager' ) : __( 'Insert CiteKit Citation', 'reference-manager' );
-			var citeBtn       = isEdit ? __( 'Save',           'reference-manager' ) : __( 'Insert',          'reference-manager' );
+			var isEdit = isEditing[0];
+
+			var citeFormTitle = isEdit ? __( 'Edit CiteKit Citation', 'reference-manager' ) : __( 'Insert CiteKit Citation', 'reference-manager' );
+			var citeBtn       = isEdit ? __( 'Save', 'reference-manager' ) : __( 'Insert', 'reference-manager' );
 			var citeOnClick   = isEdit ? doSaveCitation : doInsertCitation;
-			var tipFormTitle  = isEdit ? __( 'Edit CiteKit Tooltip',   'reference-manager' ) : __( 'Insert CiteKit Tooltip',  'reference-manager' );
-			var tipBtn        = isEdit ? __( 'Save',           'reference-manager' ) : __( 'Insert',          'reference-manager' );
+
+			var tipFormTitle  = isEdit ? __( 'Edit CiteKit Tooltip', 'reference-manager' ) : __( 'Insert CiteKit Tooltip', 'reference-manager' );
+			var tipBtn        = isEdit ? __( 'Save', 'reference-manager' ) : __( 'Insert', 'reference-manager' );
 			var tipOnClick    = isEdit ? doSaveTooltip : doInsertTooltip;
+
+			var fnFormTitle   = isEdit ? __( 'Edit Footnote', 'reference-manager' ) : __( 'Insert Footnote', 'reference-manager' );
+			var fnBtn         = isEdit ? __( 'Save', 'reference-manager' ) : __( 'Insert', 'reference-manager' );
+			var fnOnClick     = isEdit ? doSaveFootnote : doInsertFootnote;
+
+			// Build tooltip popover body conditionally based on style
+			function renderTooltipFields() {
+				var style = tipStyle[0];
+				var isSymbol = ( style === 'symbol' );
+
+				return el( Fragment, null,
+					el( SelectControl, {
+						label:   __( 'Style', 'reference-manager' ),
+						value:   style,
+						options: TOOLTIP_STYLES,
+						onChange: function ( v ) { tipStyle[1]( v ); },
+						__nextHasNoMarginBottom: true,
+					} ),
+					isSymbol
+						? el( TextControl, {
+							label:       __( 'Symbol marker', 'reference-manager' ),
+							help:        __( 'e.g. *, †, ‡, §, ¶', 'reference-manager' ),
+							placeholder: '\u2020',
+							value:       tipSymbol[0],
+							onChange:    function ( v ) { tipSymbol[1]( v.slice( 0, 10 ) ); },
+							__nextHasNoMarginBottom: true,
+						} )
+						: el( TextControl, {
+							label:       __( 'Term', 'reference-manager' ),
+							help:        __( 'The word or phrase shown underlined in the post.', 'reference-manager' ),
+							placeholder: __( 'e.g. FOSS', 'reference-manager' ),
+							value:       tipTerm[0],
+							onChange:    function ( v ) { tipTerm[1]( v ); },
+							__nextHasNoMarginBottom: true,
+						} ),
+					el( TextareaControl, {
+						label:       isSymbol ? __( 'Popup text', 'reference-manager' ) : __( 'Definition', 'reference-manager' ),
+						placeholder: isSymbol ? __( 'Aside or note shown on hover\u2026', 'reference-manager' ) : __( 'Definition or explanation shown on hover\u2026', 'reference-manager' ),
+						value:       tipDefinition[0],
+						onChange:    function ( v ) { tipDefinition[1]( v ); },
+						rows: 3,
+						__nextHasNoMarginBottom: true,
+					} )
+				);
+			}
+
+			var tipInsertDisabled = ( tipStyle[0] === 'symbol' )
+				? ! tipDefinition[0].trim()
+				: ! tipTerm[0].trim();
 
 			return el( Fragment, null,
 				el( BlockEdit, props ),
 
 				el( BlockControls, null,
 					el( ToolbarGroup, null,
-						el( ToolbarButton, { icon: iconCite,    label: citeFormTitle, isActive: showCite[0],    onClick: onCiteIconClick } ),
-						el( ToolbarButton, { icon: iconTooltip, label: tipFormTitle,  isActive: showTooltip[0], onClick: onTipIconClick  } )
+						el( ToolbarButton, { icon: iconCite,     label: citeFormTitle, isActive: showCite[0],     onClick: onCiteIconClick } ),
+						el( ToolbarButton, { icon: iconTooltip,  label: tipFormTitle,  isActive: showTooltip[0],  onClick: onTipIconClick  } ),
+						el( ToolbarButton, { icon: iconFootnote, label: fnFormTitle,   isActive: showFootnote[0], onClick: onFnIconClick   } )
 					),
 
+					// ── Citation popover ───────────────────────────────────────
 					showCite[0] && el( Popover, {
-						className:    'ck-toolbar-popover',
-						onClose:      onCitePopoverClose,
+						className: 'ck-toolbar-popover',
+						onClose: onCitePopoverClose,
 						focusOnMount: 'firstElement',
-						placement:    'bottom',
+						placement: 'bottom',
 					},
 						el( 'div', { className: 'ck-popover-inner' },
 							el( 'div', { className: 'ck-popover-title' }, citeFormTitle ),
 							el( TextControl, { label: __( 'Citation ID', 'reference-manager' ), placeholder: 'e.g. who-2024', value: citeId[0], disabled: isEdit, onChange: function ( v ) { citeId[1]( v ); }, __nextHasNoMarginBottom: true } ),
 							el( 'div', { className: 'ck-popover-row' },
 								el( TextControl, { label: __( 'Author', 'reference-manager' ), placeholder: 'Last, First', value: citeAuthor[0], onChange: function ( v ) { citeAuthor[1]( v ); }, __nextHasNoMarginBottom: true } ),
-								el( TextControl, { label: __( 'Title',  'reference-manager' ), placeholder: __( 'Source title', 'reference-manager' ), value: citeTitle[0], onChange: function ( v ) { citeTitle[1]( v ); }, __nextHasNoMarginBottom: true } )
+								el( TextControl, { label: __( 'Title', 'reference-manager' ), placeholder: __( 'Source title', 'reference-manager' ), value: citeTitle[0], onChange: function ( v ) { citeTitle[1]( v ); }, __nextHasNoMarginBottom: true } )
 							),
 							el( 'div', { className: 'ck-popover-row' },
-								el( TextControl, { label: __( 'Year', 'reference-manager' ), placeholder: '2024',           value: citeYear[0], onChange: function ( v ) { citeYear[1]( v ); }, __nextHasNoMarginBottom: true } ),
-								el( TextControl, { label: __( 'URL',  'reference-manager' ), placeholder: 'https://\u2026', value: citeUrl[0],  onChange: function ( v ) { citeUrl[1]( v );  }, __nextHasNoMarginBottom: true } )
+								el( TextControl, { label: __( 'Year', 'reference-manager' ), placeholder: '2024', value: citeYear[0], onChange: function ( v ) { citeYear[1]( v ); }, __nextHasNoMarginBottom: true } ),
+								el( TextControl, { label: __( 'URL', 'reference-manager' ), placeholder: 'https://\u2026', value: citeUrl[0], onChange: function ( v ) { citeUrl[1]( v ); }, __nextHasNoMarginBottom: true } )
 							),
 							el( 'div', { className: 'ck-popover-actions' },
 								el( Button, { variant: 'tertiary', onClick: closeAllCite }, __( 'Cancel', 'reference-manager' ) ),
 								isEdit && el( Button, { variant: 'tertiary', isDestructive: true, onClick: doDeleteCitation }, __( 'Delete', 'reference-manager' ) ),
-								el( Button, { variant: 'primary',  onClick: citeOnClick  }, citeBtn )
+								el( Button, { variant: 'primary', onClick: citeOnClick }, citeBtn )
 							)
 						)
 					),
 
+					// ── Tooltip popover ─────────────────────────────────────────
 					showTooltip[0] && el( Popover, {
-						className:    'ck-toolbar-popover',
-						onClose:      onTipPopoverClose,
+						className: 'ck-toolbar-popover',
+						onClose: onTipPopoverClose,
 						focusOnMount: 'firstElement',
-						placement:    'bottom',
+						placement: 'bottom',
 					},
 						el( 'div', { className: 'ck-popover-inner' },
 							el( 'div', { className: 'ck-popover-title' }, tipFormTitle ),
-							el( TextareaControl, { label: __( 'Tooltip text', 'reference-manager' ), placeholder: __( 'Note, definition, or aside\u2026', 'reference-manager' ), value: tipText[0], onChange: function ( v ) { tipText[1]( v ); }, rows: 3, __nextHasNoMarginBottom: true } ),
-							el( TextControl, { label: __( 'Marker symbol', 'reference-manager' ), placeholder: '\u2020', value: tipMarker[0], onChange: function ( v ) { tipMarker[1]( v.slice( 0, 10 ) ); }, __nextHasNoMarginBottom: true } ),
+							renderTooltipFields(),
 							el( 'div', { className: 'ck-popover-actions' },
-								el( Button, { variant: 'tertiary', onClick: closeAllTip  }, __( 'Cancel', 'reference-manager' ) ),
+								el( Button, { variant: 'tertiary', onClick: closeAllTip }, __( 'Cancel', 'reference-manager' ) ),
 								isEdit && el( Button, { variant: 'tertiary', isDestructive: true, onClick: doDeleteTooltip }, __( 'Delete', 'reference-manager' ) ),
-								el( Button, { variant: 'primary',  disabled: ! tipText[0].trim(), onClick: tipOnClick }, tipBtn )
+								el( Button, { variant: 'primary', disabled: tipInsertDisabled, onClick: tipOnClick }, tipBtn )
+							)
+						)
+					),
+
+					// ── Footnote popover ────────────────────────────────────────
+					showFootnote[0] && el( Popover, {
+						className: 'ck-toolbar-popover',
+						onClose: onFnPopoverClose,
+						focusOnMount: 'firstElement',
+						placement: 'bottom',
+					},
+						el( 'div', { className: 'ck-popover-inner' },
+							el( 'div', { className: 'ck-popover-title' }, fnFormTitle ),
+							el( TextareaControl, {
+								label:       __( 'Footnote text', 'reference-manager' ),
+								placeholder: __( 'Note, commentary, or aside\u2026', 'reference-manager' ),
+								help:        __( 'Shown on hover and in the Footnotes list at the end of the post.', 'reference-manager' ),
+								value:       fnText[0],
+								onChange:    function ( v ) { fnText[1]( v ); },
+								rows: 4,
+								__nextHasNoMarginBottom: true,
+							} ),
+							el( 'div', { className: 'ck-popover-actions' },
+								el( Button, { variant: 'tertiary', onClick: closeAllFn }, __( 'Cancel', 'reference-manager' ) ),
+								isEdit && el( Button, { variant: 'tertiary', isDestructive: true, onClick: doDeleteFootnote }, __( 'Delete', 'reference-manager' ) ),
+								el( Button, { variant: 'primary', disabled: ! fnText[0].trim(), onClick: fnOnClick }, fnBtn )
 							)
 						)
 					)
 				),
 
+				// ── Inspector sidebar panels ───────────────────────────────────
 				el( InspectorControls, null,
 
-					// Controlled PanelBody — can be closed programmatically on save/cancel
 					el( PanelBody, {
 						title:     citeFormTitle,
 						className: 'ck-inspector-panel',
 						opened:    sidebarCiteOpen[0],
 						onToggle:  function ( next ) {
 							sidebarCiteOpen[1]( next );
-							// When user manually collapses the panel, also close the popover
-							if ( ! next ) {
-								showCite[1]( false );
-								isEditing[1]( false );
-								resetCite();
-							}
+							if ( ! next ) { showCite[1]( false ); isEditing[1]( false ); resetCite(); }
 						},
 					},
 						el( 'div', { className: 'ck-sidebar-fields' },
 							el( TextControl, { label: __( 'Citation ID', 'reference-manager' ), placeholder: 'e.g. who-2024', value: citeId[0], disabled: isEdit, onChange: function ( v ) { citeId[1]( v ); }, __nextHasNoMarginBottom: true } ),
 							el( TextControl, { label: __( 'Author', 'reference-manager' ), placeholder: 'Last, First', value: citeAuthor[0], onChange: function ( v ) { citeAuthor[1]( v ); }, __nextHasNoMarginBottom: true } ),
-							el( TextControl, { label: __( 'Title',  'reference-manager' ), placeholder: __( 'Source title', 'reference-manager' ), value: citeTitle[0], onChange: function ( v ) { citeTitle[1]( v ); }, __nextHasNoMarginBottom: true } ),
+							el( TextControl, { label: __( 'Title', 'reference-manager' ), placeholder: __( 'Source title', 'reference-manager' ), value: citeTitle[0], onChange: function ( v ) { citeTitle[1]( v ); }, __nextHasNoMarginBottom: true } ),
 							el( 'div', { className: 'ck-sidebar-row' },
-								el( TextControl, { label: __( 'Year', 'reference-manager' ), placeholder: '2024',           value: citeYear[0], onChange: function ( v ) { citeYear[1]( v ); }, __nextHasNoMarginBottom: true } ),
-								el( TextControl, { label: __( 'URL',  'reference-manager' ), placeholder: 'https://\u2026', value: citeUrl[0],  onChange: function ( v ) { citeUrl[1]( v );  }, __nextHasNoMarginBottom: true } )
+								el( TextControl, { label: __( 'Year', 'reference-manager' ), placeholder: '2024', value: citeYear[0], onChange: function ( v ) { citeYear[1]( v ); }, __nextHasNoMarginBottom: true } ),
+								el( TextControl, { label: __( 'URL', 'reference-manager' ), placeholder: 'https://\u2026', value: citeUrl[0], onChange: function ( v ) { citeUrl[1]( v ); }, __nextHasNoMarginBottom: true } )
 							),
-							el( Button, {
-								variant: 'primary',
-								onClick: citeOnClick,
-								style:   { width: '100%', justifyContent: 'center', marginTop: '8px' },
-							}, citeBtn ),
-							isEdit && el( Button, {
-								variant:       'tertiary',
-								isDestructive: true,
-								onClick:       doDeleteCitation,
-								style:         { width: '100%', justifyContent: 'center', marginTop: '4px' },
-							}, __( 'Delete citation', 'reference-manager' ) )
+							el( Button, { variant: 'primary', onClick: citeOnClick, style: { width: '100%', justifyContent: 'center', marginTop: '8px' } }, citeBtn ),
+							isEdit && el( Button, { variant: 'tertiary', isDestructive: true, onClick: doDeleteCitation, style: { width: '100%', justifyContent: 'center', marginTop: '4px' } }, __( 'Delete citation', 'reference-manager' ) )
 						)
 					),
 
@@ -526,28 +829,37 @@ wp.domReady( function () {
 						opened:    sidebarTipOpen[0],
 						onToggle:  function ( next ) {
 							sidebarTipOpen[1]( next );
-							if ( ! next ) {
-								showTooltip[1]( false );
-								isEditing[1]( false );
-								resetTip();
-							}
+							if ( ! next ) { showTooltip[1]( false ); isEditing[1]( false ); resetTip(); }
 						},
 					},
 						el( 'div', { className: 'ck-sidebar-fields' },
-							el( TextareaControl, { label: __( 'Tooltip text', 'reference-manager' ), placeholder: __( 'Note, definition, or aside\u2026', 'reference-manager' ), value: tipText[0], onChange: function ( v ) { tipText[1]( v ); }, rows: 3, __nextHasNoMarginBottom: true } ),
-							el( TextControl, { label: __( 'Marker symbol', 'reference-manager' ), placeholder: '\u2020', value: tipMarker[0], onChange: function ( v ) { tipMarker[1]( v.slice( 0, 10 ) ); }, __nextHasNoMarginBottom: true } ),
-							el( Button, {
-								variant:  'primary',
-								disabled: ! tipText[0].trim(),
-								onClick:  tipOnClick,
-								style:    { width: '100%', justifyContent: 'center', marginTop: '8px' },
-							}, tipBtn ),
-							isEdit && el( Button, {
-								variant:       'tertiary',
-								isDestructive: true,
-								onClick:       doDeleteTooltip,
-								style:         { width: '100%', justifyContent: 'center', marginTop: '4px' },
-							}, __( 'Delete tooltip', 'reference-manager' ) )
+							renderTooltipFields(),
+							el( Button, { variant: 'primary', disabled: tipInsertDisabled, onClick: tipOnClick, style: { width: '100%', justifyContent: 'center', marginTop: '8px' } }, tipBtn ),
+							isEdit && el( Button, { variant: 'tertiary', isDestructive: true, onClick: doDeleteTooltip, style: { width: '100%', justifyContent: 'center', marginTop: '4px' } }, __( 'Delete tooltip', 'reference-manager' ) )
+						)
+					),
+
+					el( PanelBody, {
+						title:     fnFormTitle,
+						className: 'ck-inspector-panel',
+						opened:    sidebarFnOpen[0],
+						onToggle:  function ( next ) {
+							sidebarFnOpen[1]( next );
+							if ( ! next ) { showFootnote[1]( false ); isEditing[1]( false ); resetFn(); }
+						},
+					},
+						el( 'div', { className: 'ck-sidebar-fields' },
+							el( TextareaControl, {
+								label:       __( 'Footnote text', 'reference-manager' ),
+								placeholder: __( 'Note, commentary, or aside\u2026', 'reference-manager' ),
+								help:        __( 'Shown on hover and in the Footnotes list at the end of the post.', 'reference-manager' ),
+								value:       fnText[0],
+								onChange:    function ( v ) { fnText[1]( v ); },
+								rows: 4,
+								__nextHasNoMarginBottom: true,
+							} ),
+							el( Button, { variant: 'primary', disabled: ! fnText[0].trim(), onClick: fnOnClick, style: { width: '100%', justifyContent: 'center', marginTop: '8px' } }, fnBtn ),
+							isEdit && el( Button, { variant: 'tertiary', isDestructive: true, onClick: doDeleteFootnote, style: { width: '100%', justifyContent: 'center', marginTop: '4px' } }, __( 'Delete footnote', 'reference-manager' ) )
 						)
 					)
 				)

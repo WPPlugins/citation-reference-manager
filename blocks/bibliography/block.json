@@ -3,7 +3,7 @@
 	"apiVersion": 3,
 	"name": "citekit/bibliography",
 	"version": "3.0.0",
-	"title": "Bibliography (Citations, References & Footnotes)",
+	"title": "Bibliography by CiteKit",
 	"category": "citekit",
 	"icon": "list-view",
 	"description": "Add citations, references, and footnotes to your post and automatically generate a formatted bibliography. Supports APA, MLA, Chicago, Harvard, and IEEE styles.",

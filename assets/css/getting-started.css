@@ -163,7 +163,7 @@
 /* ── MOCK UI ELEMENTS ───────────────────────────────────── */
 
 .ck-mock-prose { font-size: 12px; color: #111827; line-height: 1.7; }
-.ck-mock-cite { color: #2F6FA3; font-size: 9px; vertical-align: super; font-weight: 600; font-family: monospace; }
+.ck-mock-cite { color: #2F6FA3; font-size: 11px; vertical-align: baseline; font-weight: 600; font-family: monospace; margin: 0 0.1em; }
 .ck-mock-bib {
 	background: #fff;
 	border: 1px solid #e5e7eb;
@@ -350,3 +350,160 @@
 .ck-gs-cta-btn.primary:hover { opacity: 0.9; color: #fff; }
 .ck-gs-cta-btn.ghost { background: #fff; color: #374151; border: 1px solid #d1d5db; }
 .ck-gs-cta-btn.ghost:hover { border-color: #a5b4fc; color: #2F6FA3; }
+
+
+/* ── DEFINITIONS SECTION (new in 3.1.0) ─────────────────── */
+
+.ck-gs-section-intro {
+	font-size: 14px;
+	color: #4b5563;
+	margin: -8px 0 20px;
+	max-width: 780px;
+	line-height: 1.55;
+}
+
+.ck-def-grid {
+	display: grid;
+	grid-template-columns: repeat(2, 1fr);
+	gap: 16px;
+	margin-bottom: 28px;
+}
+
+@media (max-width: 900px) {
+	.ck-def-grid { grid-template-columns: 1fr; }
+}
+
+.ck-def-card {
+	background: #fff;
+	border: 1px solid #e5e7eb;
+	border-radius: 10px;
+	padding: 20px 22px;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+}
+
+.ck-def-header {
+	display: flex;
+	align-items: center;
+	gap: 12px;
+	padding-bottom: 10px;
+	border-bottom: 1px solid #f3f4f6;
+	margin-bottom: 2px;
+}
+
+.ck-def-header h4 {
+	font-size: 17px;
+	font-weight: 700;
+	color: #111827;
+	margin: 0;
+}
+
+.ck-def-badge {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: 32px;
+	height: 28px;
+	padding: 0 8px;
+	border-radius: 6px;
+	font-family: Verdana, Georgia, serif;
+	font-size: 13px;
+	font-weight: 700;
+	line-height: 1;
+	flex-shrink: 0;
+}
+
+.ck-def-card p {
+	font-size: 13px;
+	line-height: 1.55;
+	color: #374151;
+	margin: 0;
+}
+
+.ck-def-card strong {
+	color: #111827;
+}
+
+.ck-def-example {
+	background: #f9fafb;
+	border: 1px solid #e5e7eb;
+	border-radius: 6px;
+	padding: 12px 14px;
+	margin: 4px 0;
+}
+
+.ck-def-example-label {
+	font-size: 10px;
+	font-weight: 700;
+	text-transform: uppercase;
+	letter-spacing: 0.08em;
+	color: #6b7280;
+	margin-bottom: 6px;
+}
+
+.ck-def-example-prose {
+	font-size: 13px;
+	line-height: 1.55;
+	color: #1f2937;
+}
+
+.ck-def-use {
+	padding-top: 10px;
+	border-top: 1px solid #f3f4f6;
+	font-size: 12.5px !important;
+	color: #4b5563 !important;
+}
+
+/* Decision table */
+.ck-def-decision {
+	background: #f9fafb;
+	border: 1px solid #e5e7eb;
+	border-radius: 10px;
+	padding: 20px 24px;
+	margin-bottom: 28px;
+}
+
+.ck-def-decision h4 {
+	font-size: 15px;
+	font-weight: 700;
+	color: #111827;
+	margin: 0 0 14px;
+}
+
+.ck-def-table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: 13px;
+}
+
+.ck-def-table th {
+	text-align: left;
+	font-weight: 600;
+	color: #6b7280;
+	font-size: 11px;
+	text-transform: uppercase;
+	letter-spacing: 0.06em;
+	padding: 8px 12px;
+	border-bottom: 1px solid #e5e7eb;
+}
+
+.ck-def-table td {
+	padding: 10px 12px;
+	border-bottom: 1px solid #f3f4f6;
+	color: #374151;
+	vertical-align: top;
+}
+
+.ck-def-table tr:last-child td {
+	border-bottom: none;
+}
+
+.ck-def-table td code {
+	font-size: 12px;
+	background: #fff;
+	padding: 2px 6px;
+	border: 1px solid #e5e7eb;
+	border-radius: 4px;
+	color: #1f2937;
+}

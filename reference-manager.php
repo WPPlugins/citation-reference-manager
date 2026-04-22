@@ -1,9 +1,9 @@
 <?php
 /**
- * Plugin Name:       CiteKit – Citation and Reference Manager
+ * Plugin Name:       CiteKit – Footnotes, Citations, Bibliography & References Manager
  * Plugin URI:        https://citekit.com
- * Description:       Manage references and sources in one place, with inline citations, tooltip notes, and auto-generated bibliographies (APA, MLA, Chicago, Harvard, IEEE).
- * Version:           3.0.0
+ * Description:       Manage references and sources in one place, with inline citations, footnotes, tooltip notes, and auto-generated bibliographies (APA, MLA, Chicago, Harvard, IEEE).
+ * Version:           3.1.0
  * Author:            writerspress
  * Author URI:        https://profiles.wordpress.org/writerspress/
  * Requires PHP:      7.4
@@ -22,6 +22,13 @@ final class CiteKit_Manager {
 	private string $url;
 	private string $dir;
 	private static ?self $instance = null;
+
+	/**
+	 * Per-post footnote collection.
+	 * Keyed by post ID; each entry is an ordered array of footnote text.
+	 * Populated by [footnote] shortcode, consumed by [footnotes] renderer.
+	 */
+	private array $footnotes = [];
 
 	public static function instance(): self {
 		if ( self::$instance === null ) {
@@ -72,6 +79,8 @@ final class CiteKit_Manager {
 
 		add_shortcode( 'cite',         [ $this, 'sc_cite'         ] );
 		add_shortcode( 'tooltip',      [ $this, 'sc_tooltip'      ] );
+		add_shortcode( 'footnote',     [ $this, 'sc_footnote'     ] );
+		add_shortcode( 'footnotes',    [ $this, 'sc_footnotes'    ] );
 		add_shortcode( 'bibliography', [ $this, 'sc_bibliography' ] );
 	}
 
@@ -1211,25 +1220,26 @@ final class CiteKit_Manager {
 						</div>
 					</div>
 
-					<!-- Slide 5: Tooltip -->
+					<!-- Slide 5: Tooltips & Footnotes -->
 						<div class="ck-slide" id="ck-slide-4">
 						<div class="ck-slide-content">
 							<div class="ck-slide-num">5</div>
-							<h3>Add hover tooltips with [tooltip]</h3>
-							<p>Use <code>[tooltip]…[/tooltip]</code> for inline footnotes, definitions, or asides. The optional <code>style</code> attribute sets a custom superscript symbol - defaults to <code>†</code> if omitted.</p>
-							<p>Readers hover the superscript to reveal the popup. No visual clutter until they need it.</p>
+							<h3>Add tooltips and footnotes</h3>
+							<p>Use <code>[tooltip tip="Term"]Definition[/tooltip]</code> for inline definitions. The <code>tip</code> attribute is the visible underlined term; the content between the tags is the definition shown on hover. Add <code>style="dotted"</code> for a dotted underline, or <code>style="*"</code> to render a superscript symbol instead (in which case the content becomes the popup).</p>
+							<p>For numbered footnotes, use <code>[footnote]...[/footnote]</code>. Each footnote gets an auto-numbered superscript marker with a hover popup, and <code>[footnotes]</code> (or the Footnotes by CiteKit block) at the end of the post renders the full list with back-links.</p>
 							<div class="ck-slide-code">
-								Use CiteKit to add tooltips [tooltip style="#"]A tooltip is a small popup that appears when you hover over the marker.[/tooltip] anywhere in your post.
+								The system is [tooltip tip="FOSS"]Free and Open Source Software[/tooltip], meaning anyone can contribute.[footnote]See the GNU project for the canonical FOSS definition.[/footnote]<br><br>
+								[footnotes]
 							</div>
 						</div>
 						<div class="ck-slide-visual">
-							<div class="ck-slide-visual-label">Rendered output — hover over the #</div>
+							<div class="ck-slide-visual-label">Rendered output — hover over FOSS or the footnote number</div>
 							<div class="ck-mock-prose">
-								Use CiteKit to add tooltips<span class="ck-fn" tabindex="0"><sup>#</sup><span class="ck-fn-popup">A tooltip is a small popup that appears when you hover over the marker.</span></span> anywhere in your post.
+								The system is <strong><span class="ck-fn" tabindex="0" style="border-bottom:1px dashed currentColor;cursor:help">FOSS<span class="ck-fn-popup">Free and Open Source Software</span></span></strong>, meaning anyone can contribute.<span class="ck-fn" tabindex="0"><sup>1</sup><span class="ck-fn-popup">See the GNU project for the canonical FOSS definition.</span></span>
 							</div>
 							<div class="ck-tooltip-hover-hint">
 								<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.3"/><path d="M8 7v4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="8" cy="4.8" r=".6" fill="currentColor"/></svg>
-								Hover over the # superscript above to see the popup
+								Hover over the underlined FOSS or the footnote <sup>1</sup> above
 							</div>
 						</div>
 					</div>
@@ -1255,6 +1265,113 @@ final class CiteKit_Manager {
 					</button>
 				</div>
 			</div><!-- .ck-slideshow -->
+
+			<!-- Definitions — disambiguate CiteKit's four features -->
+			<div class="ck-gs-section-title">What's the difference? Citations, tooltips, footnotes & bibliographies</div>
+			<p class="ck-gs-section-intro">CiteKit gives you four distinct tools for referencing sources and explaining terms. Each has a specific purpose and a specific visual treatment. Use this section to decide which one you need.</p>
+
+			<div class="ck-def-grid">
+
+				<!-- Citations -->
+				<div class="ck-def-card">
+					<div class="ck-def-header">
+						<div class="ck-def-badge" style="background:#dbeafe;color:#1d4ed8;">[1]</div>
+						<h4>Citations</h4>
+					</div>
+					<p class="ck-def-purpose"><strong>Purpose:</strong> Reference an external source — a book, article, study, or website you're drawing from.</p>
+					<p class="ck-def-looks"><strong>Looks like:</strong> A bracketed number <code>[1]</code>, <code>[2]</code>, <code>[3]</code> in superscript after the cited claim.</p>
+					<p class="ck-def-where"><strong>Where the content lives:</strong> In the numbered bibliography at the end of the post (via <code>[bibliography]</code> or the Bibliography by CiteKit block). Each citation links forward to its entry; the entry links back.</p>
+					<div class="ck-def-example">
+						<div class="ck-def-example-label">Example</div>
+						<div class="ck-def-example-prose">Global temperatures have risen 1.1°C since pre-industrial times<span class="ck-mock-cite">[1]</span>, with significant regional variation<span class="ck-mock-cite">[2]</span>.</div>
+					</div>
+					<p class="ck-def-use"><strong>Use when:</strong> You're citing a source so readers can verify your claims or follow the reference trail. Required for academic, journalistic, and research content.</p>
+				</div>
+
+				<!-- Tooltips -->
+				<div class="ck-def-card">
+					<div class="ck-def-header">
+						<div class="ck-def-badge" style="background:#f3e8ff;color:#7c3aed;">[t]</div>
+						<h4>Tooltips</h4>
+					</div>
+					<p class="ck-def-purpose"><strong>Purpose:</strong> Explain a term or provide supplementary context that isn't essential to the document's substance.</p>
+					<p class="ck-def-looks"><strong>Looks like:</strong> A dashed or dotted underline on an inline word or phrase (default), OR a superscript symbol like <code>*</code>, <code>†</code>, <code>‡</code>.</p>
+					<p class="ck-def-where"><strong>Where the content lives:</strong> In a hover popup only. Ephemeral — doesn't appear anywhere else on the page.</p>
+					<div class="ck-def-example">
+						<div class="ck-def-example-label">Example</div>
+						<div class="ck-def-example-prose">The project is released as <span style="border-bottom:1px dashed currentColor;cursor:help" title="Free and Open Source Software">FOSS</span><span style="font-size:0.8em;opacity:0.6"> (hover)</span>, which means anyone can inspect or modify the code.</div>
+					</div>
+					<p class="ck-def-use"><strong>Use when:</strong> You want to define a technical term, provide a translation, or add a small clarification without interrupting the reading flow. Not for citing sources — use Citations for that.</p>
+				</div>
+
+				<!-- Footnotes -->
+				<div class="ck-def-card">
+					<div class="ck-def-header">
+						<div class="ck-def-badge" style="background:#dcfce7;color:#166534;">¹</div>
+						<h4>Footnotes</h4>
+					</div>
+					<p class="ck-def-purpose"><strong>Purpose:</strong> Add authorial commentary, asides, qualifications, or expanded remarks that belong in the document's permanent record but would disrupt the main text.</p>
+					<p class="ck-def-looks"><strong>Looks like:</strong> An auto-numbered superscript marker — <sup>1</sup>, <sup>2</sup>, <sup>3</sup> — in sequential order.</p>
+					<p class="ck-def-where"><strong>Where the content lives:</strong> Both in a hover popup AND in a numbered list at the end of the post (via <code>[footnotes]</code> or the Footnotes by CiteKit block). Each marker links forward to its list entry; the entry links back.</p>
+					<div class="ck-def-example">
+						<div class="ck-def-example-label">Example</div>
+						<div class="ck-def-example-prose">The method is widely adopted in practice<sup style="color:#166534;font-weight:700">1</sup>, though academic critique continues<sup style="color:#166534;font-weight:700">2</sup>.</div>
+					</div>
+					<p class="ck-def-use"><strong>Use when:</strong> You have a commentary or qualification too substantial for a parenthetical but too tangential for the main text. The content matters and should be preserved (unlike tooltips), but it doesn't need a source citation (unlike citations).</p>
+				</div>
+
+				<!-- Bibliography -->
+				<div class="ck-def-card">
+					<div class="ck-def-header">
+						<div class="ck-def-badge" style="background:#fef3c7;color:#92400e;">📚</div>
+						<h4>Bibliography</h4>
+					</div>
+					<p class="ck-def-purpose"><strong>Purpose:</strong> The formatted list of every source cited in the post, rendered in APA, MLA, Chicago, Harvard, or IEEE style.</p>
+					<p class="ck-def-looks"><strong>Looks like:</strong> A numbered or alphabetized list under a heading like "Works Cited" or "References" at the end of the post.</p>
+					<p class="ck-def-where"><strong>Where the content lives:</strong> Rendered at the end of the post via the <code>[bibliography]</code> shortcode or the Bibliography by CiteKit block. Entries are generated automatically from <code>[cite]</code> shortcodes in the post, with author / title / year / URL metadata pulled from your Reference Library.</p>
+					<div class="ck-def-example">
+						<div class="ck-def-example-label">Example (APA)</div>
+						<div class="ck-def-example-prose" style="font-size:13px;line-height:1.5">
+							<strong>Works Cited</strong><br>
+							[1] Smith, J. (2023). <em>Climate and Health</em>. Oxford Press.<br>
+							[2] World Health Organization. (2024). <em>Antibiotic resistance report</em>.
+						</div>
+					</div>
+					<p class="ck-def-use"><strong>Use when:</strong> You have citations in the post. The bibliography is the required companion to <code>[cite]</code> — citations without a bibliography leave readers with numbers and no sources.</p>
+				</div>
+
+			</div><!-- .ck-def-grid -->
+
+			<!-- Decision guide -->
+			<div class="ck-def-decision">
+				<h4>Quick decision guide</h4>
+				<table class="ck-def-table">
+					<thead>
+						<tr>
+							<th>If you want to…</th>
+							<th>Use</th>
+						</tr>
+					</thead>
+					<tbody>
+						<tr>
+							<td>Cite a source you're referencing</td>
+							<td><code>[cite]</code> + <code>[bibliography]</code></td>
+						</tr>
+						<tr>
+							<td>Define a technical term inline</td>
+							<td><code>[tooltip tip="term"]definition[/tooltip]</code></td>
+						</tr>
+						<tr>
+							<td>Add a quick aside with a symbol marker</td>
+							<td><code>[tooltip style="*"]Aside text[/tooltip]</code></td>
+						</tr>
+						<tr>
+							<td>Add numbered authorial notes with a list at the end</td>
+							<td><code>[footnote]</code> + <code>[footnotes]</code></td>
+						</tr>
+					</tbody>
+				</table>
+			</div>
 
 			<!-- Shortcode Reference -->
 			<div class="ck-gs-section-title">Shortcode reference</div>
@@ -1285,9 +1402,24 @@ final class CiteKit_Manager {
 					<p>Supply a semicolon-separated list of entries to render a static bibliography without <code>[cite]</code> shortcodes.</p>
 				</div>
 				<div class="ck-sc-card">
-					<div class="ck-sc-card-code">[tooltip style="†"]Note here[/tooltip]</div>
-					<h4>Hover tooltip</h4>
-					<p>Wraps any text in a superscript symbol that reveals a hover popup. Use <code>style</code> to set the marker character — defaults to <code>†</code>.</p>
+					<div class="ck-sc-card-code">[tooltip tip="Term"]Definition[/tooltip]</div>
+					<h4>Inline tooltip (dashed)</h4>
+					<p>The <code>tip</code> attribute is the visible underlined term; the content between the tags is the definition shown on hover. Add <code>style="dotted"</code> for a dotted underline.</p>
+				</div>
+				<div class="ck-sc-card">
+					<div class="ck-sc-card-code">[tooltip style="*"]Aside text[/tooltip]</div>
+					<h4>Symbol-marker tooltip</h4>
+					<p>Renders a superscript symbol (<code>*</code>, <code>†</code>, <code>‡</code>, <code>§</code>, <code>¶</code>, or any short string) where the content becomes the popup.</p>
+				</div>
+				<div class="ck-sc-card">
+					<div class="ck-sc-card-code">[footnote]Note text[/footnote]</div>
+					<h4>Numbered footnote</h4>
+					<p>Inserts an auto-numbered superscript marker with a hover popup. Each footnote in the post is numbered in order of appearance.</p>
+				</div>
+				<div class="ck-sc-card">
+					<div class="ck-sc-card-code">[footnotes]</div>
+					<h4>Footnotes list</h4>
+					<p>Renders the full numbered footnote list with back-links to each marker. Place at the end of your post — or use the Footnotes block.</p>
 				</div>
 			</div>
 
@@ -1374,7 +1506,16 @@ final class CiteKit_Manager {
 					</div>
 					<div class="ck-feat-body">
 						<h4>Hover Tooltips</h4>
-						<p>The <code>[tooltip]</code> shortcode or Tooltip toolbar button adds clean hover notes with a custom superscript symbol.</p>
+						<p>The <code>[tooltip]</code> shortcode or Tooltip toolbar button adds inline definitions with dashed or dotted underlines, plus a symbol-marker mode for asides.</p>
+					</div>
+				</div>
+				<div class="ck-feat-card">
+					<div class="ck-feat-icon amber">
+						<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><text x="3" y="12" font-family="Georgia,serif" font-size="10" font-weight="700" fill="currentColor">¹²³</text><path d="M3 14.5h10" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+					</div>
+					<div class="ck-feat-body">
+						<h4>Numbered Footnotes</h4>
+						<p>The <code>[footnote]</code> shortcode or Footnote toolbar button adds auto-numbered superscript markers with hover popups and a back-linked list via <code>[footnotes]</code>.</p>
 					</div>
 				</div>
 				<div class="ck-feat-card">
@@ -1382,17 +1523,8 @@ final class CiteKit_Manager {
 						<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><rect x="1" y="2" width="14" height="12" rx="2" stroke="currentColor" stroke-width="1.4"/><path d="M4 6h4M4 9h3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M10 10l1-1.5V6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
 					</div>
 					<div class="ck-feat-body">
-						<h4>Citation Paragraph Block</h4>
-						<p>Insert inline citations at your cursor using the <code>[1]</code> toolbar button — works inside any paragraph, heading, or list block.</p>
-					</div>
-				</div>
-				<div class="ck-feat-card">
-					<div class="ck-feat-icon purple">
-						<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><rect x="1" y="2" width="14" height="12" rx="2" stroke="currentColor" stroke-width="1.4"/><path d="M4 6h8M4 9h6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><rect x="9" y="5" width="5" height="3" rx="1" fill="currentColor" opacity="0.2" stroke="currentColor" stroke-width="1"/></svg>
-					</div>
-					<div class="ck-feat-body">
-						<h4>Tooltip Paragraph Block</h4>
-						<p>Add inline hover tooltips using the <code>†</code> toolbar button — inserts at your cursor inside any paragraph block.</p>
+						<h4>Paragraph Block Toolbar</h4>
+						<p>Three inline format buttons live on the paragraph block toolbar: <code>[1]</code> Citation, <code>[t]</code> Tooltip, <code>[f]</code> Footnote. Place your cursor or select text, click the button, and insert — no separate block needed for inline markers.</p>
 					</div>
 				</div>
 				<div class="ck-feat-card">
@@ -1400,8 +1532,17 @@ final class CiteKit_Manager {
 						<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><rect x="1" y="2" width="14" height="12" rx="2" stroke="currentColor" stroke-width="1.4"/><path d="M4 6h8M4 9h8M4 12h5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
 					</div>
 					<div class="ck-feat-body">
-						<h4>Bibliography Block</h4>
-						<p>Drop in the Bibliography block to render a formatted reference list. Choose style and heading in the block sidebar.</p>
+						<h4>Bibliography by CiteKit Block</h4>
+						<p>Drop in the Bibliography by CiteKit block to render a formatted reference list. Choose style and heading in the block sidebar.</p>
+					</div>
+				</div>
+				<div class="ck-feat-card">
+					<div class="ck-feat-icon green">
+						<svg width="18" height="18" viewBox="0 0 16 16" fill="none"><rect x="1" y="2" width="14" height="12" rx="2" stroke="currentColor" stroke-width="1.4"/><path d="M3 6h1M3 9h1M3 12h1M6 6h7M6 9h7M6 12h5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+					</div>
+					<div class="ck-feat-body">
+						<h4>Footnotes by CiteKit Block</h4>
+						<p>Drop in the Footnotes by CiteKit block at the end of your post to render the collected numbered footnote list with back-links to each marker.</p>
 					</div>
 				</div>
 			</div>
@@ -1696,32 +1837,150 @@ final class CiteKit_Manager {
 		$a = shortcode_atts( [ 'id' => '' ], $a );
 		if ( ! $a['id'] ) return '';
 		$n = $this->citation_number( $a['id'] );
-		return '<sup class="ck-cite" id="ref-' . esc_attr( $a['id'] ) .
-		       '"><a href="#cite-' . esc_attr( $a['id'] ) . '">[' . $n . ']</a></sup>';
+		return '<span class="ck-cite" id="ref-' . esc_attr( $a['id'] ) .
+		       '"><a href="#cite-' . esc_attr( $a['id'] ) . '">[' . $n . ']</a></span>';
 	}
 
 	/**
-	 * [tooltip style="†"]Content[/tooltip]
+	 * [tooltip tip="Term"]Definition[/tooltip]
+	 * [tooltip style="dotted" tip="Term"]Definition[/tooltip]
+	 * [tooltip style="*"]Popup content[/tooltip]
 	 *
-	 * The `style` attribute sets the superscript symbol shown inline.
-	 * Any string is accepted; defaults to † if omitted.
-	 * Examples: style="*", style="‡", style="§", style="¶", style="note"
+	 * Two modes:
+	 *  - Underline mode (style="dashed" default, or "dotted"): `tip` holds
+	 *    the visible inline word (the term being defined); content between
+	 *    the tags is the definition shown on hover.
+	 *  - Symbol mode (style is any other character, e.g. "*", "†", "‡", "§"):
+	 *    the symbol renders as a superscript marker and the content between
+	 *    the tags becomes the popup. Backward compatible with pre-3.1 usage.
 	 */
 	public function sc_tooltip( $atts, string $content = '' ): string {
-		$atts = shortcode_atts( [ 'style' => '†' ], $atts );
+		$atts = shortcode_atts( [
+			'style' => 'dashed',
+			'tip'   => '',
+		], $atts );
 
-		// Sanitize the marker: strip tags, limit length to 10 chars to prevent abuse.
-		$marker = wp_strip_all_tags( $atts['style'] );
+		$style = trim( (string) $atts['style'] );
+		if ( $style === '' ) $style = 'dashed';
+
+		$is_underline = in_array( $style, [ 'dashed', 'dotted' ], true );
+
+		if ( $is_underline ) {
+			// tip = visible inline term; content = popup definition
+			$term       = trim( wp_kses_post( $atts['tip'] ) );
+			$definition = trim( wp_kses_post( $content ) );
+			if ( $term === '' ) return '';
+
+			if ( $definition === '' ) {
+				return '<span class="ck-tooltip ck-tooltip-' . esc_attr( $style ) . '">'
+				     . $term
+				     . '</span>';
+			}
+
+			return '<span class="ck-tooltip ck-tooltip-' . esc_attr( $style ) . '" tabindex="0">'
+			     . $term
+			     . '<span class="ck-tooltip-popup">' . $definition . '</span>'
+			     . '</span>';
+		}
+
+		// Symbol mode (backward compatible) — content is popup
+		$marker = wp_strip_all_tags( $style );
 		$marker = mb_substr( $marker, 0, 10 );
-		if ( $marker === '' ) $marker = '†';
+		if ( $marker === '' ) $marker = '*';
 
 		$tip = trim( wp_kses_post( $content ) );
 		if ( $tip === '' ) return '';
 
-		return '<span class="ck-footnote" tabindex="0">'
-		       . '<sup>' . esc_html( $marker ) . '</sup>'
-		       . '<span class="ck-footnote-popup">' . $tip . '</span>'
-		       . '</span>';
+		return '<span class="ck-tooltip ck-tooltip-symbol" tabindex="0">'
+		     . '<sup>' . esc_html( $marker ) . '</sup>'
+		     . '<span class="ck-tooltip-popup">' . $tip . '</span>'
+		     . '</span>';
+	}
+
+	/**
+	 * [footnote]This is a footnote.[/footnote]
+	 *
+	 * Inserts a superscript numeric marker at the shortcode position and
+	 * collects the footnote text into $this->footnotes, keyed by post ID.
+	 * The collected text is rendered by [footnotes] at the end of the post.
+	 *
+	 * Also renders a hover popup directly on the marker, so the footnote
+	 * works even if the author doesn't place [footnotes] / the Footnotes
+	 * block in the post.
+	 */
+	public function sc_footnote( $atts, string $content = '' ): string {
+		global $post;
+		if ( ! $post instanceof WP_Post ) return '';
+
+		$text = trim( wp_kses_post( $content ) );
+		if ( $text === '' ) return '';
+
+		$post_id = (int) $post->ID;
+		if ( ! isset( $this->footnotes[ $post_id ] ) ) {
+			$this->footnotes[ $post_id ] = [];
+		}
+		$this->footnotes[ $post_id ][] = $text;
+		$n = count( $this->footnotes[ $post_id ] );
+
+		return '<sup class="ck-footnote" id="fnref-' . $n . '" tabindex="0">'
+		     . '<a href="#fn-' . $n . '" class="ck-footnote-ref">' . $n . '</a>'
+		     . '<span class="ck-footnote-popup">' . $text . '</span>'
+		     . '</sup>';
+	}
+
+	/**
+	 * [footnotes]                                — auto-render collected footnotes
+	 * [footnotes]one; two; three[/footnotes]    — explicit list mode
+	 *
+	 * Auto mode: renders the footnotes collected from [footnote] shortcodes
+	 * earlier in the post, in order, with back-links to the markers.
+	 *
+	 * Explicit mode: splits content on semicolons or newlines and renders
+	 * each item as a numbered note. No back-links since there are no markers
+	 * to link to.
+	 */
+	public function sc_footnotes( $atts, ?string $content = null ): string {
+		$atts  = shortcode_atts( [ 'title' => '' ], $atts );
+		$title = trim( (string) $atts['title'] );
+
+		$heading = $title !== ''
+			? '<span class="ck-footnotes-title">' . esc_html( $title ) . '</span>'
+			: '';
+
+		// Explicit list mode
+		if ( $content !== null && trim( $content ) !== '' ) {
+			$items = array_filter( array_map( 'trim', preg_split( '/;\s*|\R/', $content ) ) );
+			if ( ! $items ) return '';
+			$out = '';
+			foreach ( $items as $i => $item ) {
+				$n = $i + 1;
+				$out .= '<li id="fn-' . $n . '">' . esc_html( $item ) . '</li>';
+			}
+			return '<div class="ck-footnotes-wrapper">'
+			     . $heading
+			     . '<ol class="ck-footnotes">' . $out . '</ol>'
+			     . '</div>';
+		}
+
+		// Auto mode — render collected footnotes for current post
+		global $post;
+		if ( ! $post instanceof WP_Post ) return '';
+		$post_id = (int) $post->ID;
+		if ( empty( $this->footnotes[ $post_id ] ) ) return '';
+
+		$out = '';
+		foreach ( $this->footnotes[ $post_id ] as $i => $text ) {
+			$n = $i + 1;
+			$out .= '<li id="fn-' . $n . '">'
+			      . $text
+			      . ' <a href="#fnref-' . $n . '" class="ck-footnote-back" aria-label="Back to reference ' . $n . '">&#8617;</a>'
+			      . '</li>';
+		}
+
+		return '<div class="ck-footnotes-wrapper">'
+		     . $heading
+		     . '<ol class="ck-footnotes">' . $out . '</ol>'
+		     . '</div>';
 	}
 
 public function sc_bibliography( array $atts, ?string $content = null ): string {

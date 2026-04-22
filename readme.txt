@@ -1,25 +1,41 @@
-=== CiteKit – Citation and Reference Manager ===
+=== CiteKit – Footnotes, Citations, Bibliography & References Manager ===
 Contributors: writerspress
 Tags: citations, footnotes, bibliography, blocks, reference manager
 Requires at least: 6.3
 Tested up to: 6.9
 Requires PHP: 7.4
-Stable tag: 3.0.0
+Stable tag: 3.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
-Add citations, footnotes, tooltips, and bibliographies to your WordPress content. Manage all your references in one place and generate automatic APA, MLA, Chicago, Harvard, and IEEE bibliographies to support E-E-A-T and content credibility.
+Add citations, numbered footnotes, tooltips, and bibliographies to your WordPress content. Manage all your references in one place and generate APA, MLA, Chicago, Harvard, and IEEE bibliographies to support your content quality and site credibility.
 
 == Description ==
 
-CiteKit makes it easy to add professional in-text footnotes & citations to your WordPress content using simple shortcodes or Gutenberg blocks. Automatically generate a bibliography at the end of any post with [bibliography] or the Bibliography block, styled in APA, MLA, Chicago, Harvard, and more.
+CiteKit is a WordPress citation and footnotes plugin that lets you add APA, MLA, Chicago, and Harvard citations, generate bibliographies, and manage references across your site.
 
-Use a custom ID like [cite id="who-2024"] to keep references memorable and reusable across your site, or let CiteKit auto-assign a unique ID. Use the Reference Library to track, audit, and manage every citation across your entire site - and check whether your source URLs are still live.
+Add structured in-text citations and footnotes using simple shortcodes like [cite] or Gutenberg blocks. Automatically generate a formatted bibliography at the end of any post using [bibliography] or the Bibliography by CiteKit block.
+
+Create reusable references with custom IDs like [cite id="who-2024"], or let CiteKit assign them automatically. Citations are linked to your bibliography with numbered markers ([1], [2], etc.) for a clean, academic-style experience.
+
+Use the built-in Reference Library to track, audit, and manage all citations and references across your site. Monitor link status, keep sources up to date, and maintain a consistent, credible content structure.
+
+Perfect for bloggers, publishers, and content creators who want a complete citation, footnotes, and bibliography system inside WordPress.
+
+
+== Related Citation Tools ==
+
+- [Bibliography Generator](https://citekit.com/bibliography-generator/)
+- [Cite a Book in APA](https://citekit.com/cite-book-apa/)
+- [Cite a YouTube Video in MLA](https://citekit.com/cite-youtube-mla/)
+- [Cite a Journal in Harvard](https://citekit.com/cite-journal-harvard/)
+- [Cite a Website in MLA](https://citekit.com/cite-website-mla/)
+- [Cite a Report in IEEE](https://citekit.com/cite-report-ieee/)
+
 
 == Features ==
 
-
-**Inline Citation & Tooltip Formats in Block Editor:** Use the CiteKit Citation and CiteKit Tooltip buttons on the block toolbar to insert and manage inline citations and hover tooltips directly within any paragraph, heading, list, or quote block. Click an existing inline citation or tooltip badge to open that reference for editing, or place your cursor and click the toolbar button to insert a new one — no separate block needed.
+**Inline Citation, Tooltip & Footnote Formats in Block Editor:** Use the CiteKit Citation, Tooltip, and Footnote buttons on the block toolbar to insert and manage inline citations, hover tooltips, and numbered footnotes directly within any paragraph, heading, list, or quote block. Click an existing inline badge to open it for editing, or place your cursor and click the toolbar button to insert a new one — no separate block needed for the inline markers.
 
 **Inline [cite] Shortcode with Auto-ID**
 Insert citations directly into post content using [cite]. Unique IDs are automatically assigned on first save, or set a custom human-readable ID with [cite id="who-2024"].
@@ -28,18 +44,19 @@ Insert citations directly into post content using [cite]. Unique IDs are automat
 A dedicated metabox in the post and page editor shows every citation in the current post. Fill in author, title, year, and URL without leaving the editor. Fields save instantly via AJAX and metadata is shared across all posts that reference the same ID.
 
 **Bibliography Block & Shortcode**
-Insert a formatted, backlinked bibliography anywhere in your content using the native CiteKit Bibliography block or the [bibliography] shortcode. Entries are ordered by appearance in the post, each with a back-reference to its inline citation, and style and heading are configurable per block or per shortcode.
+Insert a formatted, backlinked bibliography anywhere in your content using the native Bibliography by CiteKit block or the [bibliography] shortcode. Entries are ordered by appearance in the post, each with a back-reference to its inline citation, and style and heading are configurable per block or per shortcode.
 
 **Manual Bibliography Composition**
 Create a standalone bibliography with [bibliography title="References"] Source 1 ; Source 2 [/bibliography] — ideal for static lists or non-[cite] workflows.
 
+**Numbered Footnotes with Hover + List**
+Add true footnotes with [footnote]...[/footnote] or the Footnote toolbar button. Each footnote is auto-numbered in order of appearance and renders as a superscript marker with a hover popup. Add [footnotes] or the Footnotes by CiteKit block at the end of your post to render the full numbered list with back-links to each marker. Explicit list mode also supported: [footnotes]Note one; Note two; Note three[/footnotes].
 
 **Reference Library**
-A central admin page listing every citation used across your site. Citations appear in the library the moment they are inserted into any post or page. See which posts use each reference, sort and filter by status, and manage everything from one place. 
+A central admin page listing every citation used across your site. Citations appear in the library the moment they are inserted into any post or page. See which posts use each reference, sort and filter by status, and manage everything from one place.
 
 **Link Health Checker**
 Check whether your source URLs are still reachable. Each reference is marked Live, Broken, or Unchecked. Results are saved per citation so you can spot dead links before your readers do.
-
 
 **Multiple Citation Style Support**
 Output in APA, MLA, Chicago (Author-Date and Notes-Bibliography), Harvard, or IEEE using [bibliography style="apa|mla|chicago-ad|chicago-nb|harvard|ieee"].
@@ -48,7 +65,8 @@ Output in APA, MLA, Chicago (Author-Date and Notes-Bibliography), Harvard, or IE
 Set your preferred citation style and bibliography heading once in Settings → CiteKit. All [bibliography] shortcodes and Bibliography blocks site-wide use this default unless overridden per post.
 
 **Tooltip-Style Inline Notes**
-Add lightweight footnotes, definitions, or asides with [tooltip]...[/tooltip] or the Tooltip block. Renders as a clean superscript that reveals a hover popup — no visual clutter until the reader needs it. Use the optional style attribute to set a custom superscript symbol: [tooltip style="*"]...[/tooltip]. Defaults to † if omitted. Supported markers include †, *, ‡, §, ¶, or any short string such as "note".
+Add inline definitions and asides with [tooltip]...[/tooltip] or the Tooltip toolbar button. For underline-style tooltips, the `tip` attribute holds the visible inline term and the content between the tags holds the definition shown on hover — e.g. [tooltip tip="FOSS"]Free and Open Source Software[/tooltip]. Default style is dashed; use style="dotted" for a dotted underline. For superscript-symbol markers, use style="*" (or †, ‡, §, ¶, or any short string) where the shortcode content becomes the popup: [tooltip style="*"]Aside text here[/tooltip].
+
 
 == Installation ==
 
@@ -70,24 +88,30 @@ Add lightweight footnotes, definitions, or asides with [tooltip]...[/tooltip] or
 2. Activate from the Plugins screen in your WordPress dashboard
 
 = Post-Installation Setup =
-After activation, go to **CiteKit Library → Getting Started** for a step-by-step walkthrough. Then:
+After activation, go to **CiteKit Library → Getting Started** for a step-by-step walkthrough plus a visual guide explaining the difference between citations, tooltips, footnotes, and bibliographies. Then:
 
 1. Open any post or page in the block editor and click the CiteKit Citation button on the paragraph block toolbar to insert your first inline citation — fill in the ID, author, title, year, and URL in the block options panel
-2. To add a hover tooltip, click the CiteKit Tooltip button on the toolbar, enter your note text and choose a marker symbol
-3. Click any existing citation or tooltip badge in the editor to re-open its details for editing at any time
-4. The CiteBox metabox below the editor shows every citation in the current post — you can fill in or update reference details there too
-5. Add a Bibliography block or [bibliography] shortcode at the end of your post to automatically render a formatted, backlinked reference list
-6. Visit **CiteKit Library** to see, audit, and manage all citations across your entire site
-7. Go to **CiteKit Library → Settings** to set your preferred default bibliography style and heading
+2. To add a hover tooltip, click the CiteKit Tooltip button on the toolbar, choose a style (dashed, dotted, or symbol), then enter the term and definition
+3. To add a numbered footnote, click the CiteKit Footnote button on the toolbar and enter your footnote text — it will appear as a superscript marker and in the footnote list at the end of the post
+4. Click any existing citation, tooltip, or footnote badge in the editor to re-open its details for editing at any time
+5. The CiteBox metabox below the editor shows every citation in the current post — you can fill in or update reference details there too
+6. Add a Bibliography by CiteKit block or [bibliography] shortcode at the end of your post to automatically render a formatted, backlinked reference list
+7. Add a Footnotes by CiteKit block or [footnotes] shortcode to render the collected footnote list
+8. Visit **CiteKit Library** to see, audit, and manage all citations across your entire site
+9. Go to **CiteKit Library → Settings** to set your preferred default bibliography style and heading
 
 
 == CiteKit Blocks & Formats ==
 
-**Bibliography Block** — available in the CiteKit category in the block inserter. Renders a formatted, backlinked bibliography for the current post. Configure citation style and heading in the block sidebar.
+**Bibliography by CiteKit** — available in the CiteKit category in the block inserter. Renders a formatted, backlinked bibliography for the current post. Configure citation style and heading in the block sidebar.
+
+**Footnotes by CiteKit** — available in the CiteKit category in the block inserter. Renders the numbered footnote list collected from [footnote] shortcodes or CiteKit Footnote toolbar tokens earlier in the post. Place at the end of your post. Configure heading in the block sidebar. Distinct from WordPress core's built-in Footnotes block (added in WP 6.3) — CiteKit's version adds hover popups on markers, explicit list mode, custom heading, and integration with the rest of the CiteKit system.
 
 **Citation Format** — the CiteKit Citation button on the block toolbar. Click an existing citation badge to open its reference details for editing, or place your cursor and click the button to insert a new one. Enter the citation ID and reference details in the block options panel.
 
-**Tooltip Format** — the CiteKit Tooltip button on the block toolbar. Click an existing tooltip badge to edit its text and marker symbol, or place your cursor and click the button to insert a new one. Enter your note text and choose a marker symbol.
+**Tooltip Format** — the CiteKit Tooltip button on the block toolbar. Choose a style (dashed underline, dotted underline, or symbol marker), enter the Term (the visible inline word) and the Definition (shown on hover). Click an existing tooltip badge to edit.
+
+**Footnote Format** — the CiteKit Footnote button on the block toolbar. Enter your footnote text; a superscript number is inserted at the cursor and the text appears both on hover and in the Footnotes list at the end of the post. Click an existing footnote badge to edit.
 
 
 == CiteKit Shortcodes ==
@@ -106,8 +130,16 @@ After activation, go to **CiteKit Library → Getting Started** for a step-by-st
 
 = Tooltips =
 
-* [tooltip]Note text here[/tooltip] — Inline hover tooltip with default † superscript
-* [tooltip style="*"]Note text here[/tooltip] — Tooltip with custom superscript symbol
+* [tooltip tip="Term"]Definition[/tooltip] — Dashed underline tooltip (default): `tip` is the visible term, content is the popup definition
+* [tooltip style="dotted" tip="Term"]Definition[/tooltip] — Dotted underline variant
+* [tooltip style="*"]Popup content[/tooltip] — Symbol-marker tooltip (also: †, ‡, §, ¶, or any short string) — content becomes the popup
+
+= Footnotes =
+
+* [footnote]Note text[/footnote] — Numbered superscript footnote with hover popup; numbered in order of appearance per post
+* [footnotes] — Render the full numbered footnote list at this position (usually end of post)
+* [footnotes title="Notes"] — Render the list with a custom heading
+* [footnotes]Note one; Note two; Note three[/footnotes] — Render an explicit numbered list without using [footnote] markers
 
 Supported bibliography styles: apa, mla, chicago-ad, chicago-nb, harvard, ieee
 
@@ -122,15 +154,23 @@ When you write [cite id="who-2024"], CiteKit uses that string as the citation's 
 = Can the same citation ID be used in multiple posts? =
 Yes. Two posts using [cite id="who-2024"] both point to the same reference record. Editing the metadata in either post's CiteBox updates the shared record everywhere.
 
-= What tooltip superscript symbols can I use? =
-Any short string works: standard symbols such as †, *, ‡, §, ¶, or a word like "note". Set it with [tooltip style="‡"]...[/tooltip]. If no style is specified, † is used by default.
+= What styles can tooltips use? =
+Three styles are supported. `style="dashed"` (default) and `style="dotted"` render with the `tip` attribute as the visible underlined term and the content between the tags as the definition shown on hover — e.g. `[tooltip tip="FOSS"]Free and Open Source Software[/tooltip]`. Any other string (such as `*`, `†`, `‡`, `§`, `¶`, or `note`) is treated as a symbol marker, rendered as a superscript where the shortcode content becomes the popup — e.g. `[tooltip style="*"]Popup aside[/tooltip]`.
 
+= What is the difference between a tooltip and a footnote? =
+Tooltips are inline definitions or explanations that appear on hover only — supplementary aids that aren't part of the document's permanent record. Footnotes are numbered notes that appear both on hover AND in a full list at the end of the post via `[footnotes]` or the Footnotes by CiteKit block — they're part of the article's substantive content. Citations, by contrast, are numbered references to external sources that link to the bibliography. The **Getting Started page** inside your CiteKit admin includes a "What's the difference?" section that explains each feature side-by-side with examples.
+
+= How are footnotes numbered? =
+Footnotes are auto-numbered in order of appearance within each post, starting from 1. Numbering is per-post — each post has its own footnote sequence. Footnotes are distinct from citations: citations use bracketed baseline markers like [1], footnotes use superscript numbers like ¹.
+
+= What's the difference between the Footnotes by CiteKit block and WordPress's built-in Footnotes block? =
+WordPress added a native Footnotes block in core 6.3. It provides basic numbered footnotes at the bottom of the post with inline markers. The Footnotes by CiteKit block adds several features on top: hover popups on markers (so readers can preview without scrolling), an explicit list mode via `[footnotes]one; two; three[/footnotes]`, custom heading control, integration with CiteKit's citation and bibliography system, and a consistent visual style shared with the rest of the plugin's features. You can use either — CiteKit's does more, WordPress core's is minimal.
 
 = Is this a replacement for Zotero or EndNote? =
 No. CiteKit is optimised for WordPress publishing workflows, not full academic reference management.
 
 = Does this work with the block editor? =
-Yes. CiteKit provides a Bibliography block and two inline RichText formats (Citation and Tooltip) that appear as toolbar buttons on paragraphs, headings, list items, and quote blocks. Shortcodes continue to work in both the classic editor and the block editor.
+Yes. CiteKit provides a Bibliography by CiteKit block, a Footnotes by CiteKit block, and three inline RichText formats (Citation, Tooltip, and Footnote) that appear as toolbar buttons on paragraphs, headings, list items, and quote blocks. Shortcodes continue to work in both the classic editor and the block editor.
 
 = Does CiteKit support custom post types? =
 Posts and pages are supported in the free version. Custom post type support is available in CiteKit Pro.
@@ -140,6 +180,16 @@ The block sidebar lets you enter a citation ID and reference details directly. A
 
 
 == Changelog ==
+
+= 3.1.0 =
+* New: Numbered footnote feature — `[footnote]...[/footnote]` shortcode and Footnote toolbar format. Each footnote is auto-numbered in order of appearance and renders as a superscript marker with hover popup.
+* New: `[footnotes]` shortcode and Footnotes by CiteKit block — renders the full numbered list at the end of the post with back-links to each marker. Explicit list mode also supported: `[footnotes]one; two; three[/footnotes]`.
+* New: Tooltip dashed/dotted underline styles. `[tooltip tip="Term"]Definition[/tooltip]` renders the `tip` attribute as the visible inline term (dashed underline by default; dotted available via `style="dotted"`) and the content between the tags as the definition shown on hover. Symbol-marker mode (`style="*"`, `†`, etc.) remains fully supported and backward compatible — in symbol mode the shortcode content continues to serve as the popup.
+* New: "Footnotes by CiteKit" and "Bibliography by CiteKit" block names in the block inserter.
+* New: Getting Started page - side-by-side feature cards explaining citations, tooltips, footnotes, and bibliographies, with a decision guide for which to use.
+* Improved: Inline citation markers now render at baseline text level (e.g. [1]) instead of superscript, matching IEEE convention and creating clear visual hierarchy with footnote markers (which remain superscript). This makes citations and footnotes instantly distinguishable at a glance.
+* Improved: Editor caret behavior after inserting a citation, tooltip, or footnote - a zero-width space is now appended so the cursor lands cleanly after the inserted token instead of getting stuck.
+
 
 = 3.0.0 =
 * New: Bibliography block — render a formatted bibliography directly from the block editor with style and heading controls in the sidebar.
@@ -168,4 +218,3 @@ The block sidebar lets you enter a citation ID and reference details directly. A
 * Post-level citation editor (metabox).
 * Citation Library in admin sidebar.
 * APA, MLA, Chicago, Harvard, IEEE citation style support.
-
