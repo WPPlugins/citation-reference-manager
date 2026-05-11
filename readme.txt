@@ -4,7 +4,7 @@ Tags: citations, footnotes, bibliography, blocks, reference manager
 Requires at least: 6.3
 Tested up to: 6.9
 Requires PHP: 7.4
-Stable tag: 3.1.0
+Stable tag: 3.1.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -25,13 +25,14 @@ Perfect for bloggers, publishers, and content creators who want a complete citat
 
 == Related Citation Tools ==
 
+- [Citation Schema Generator](https://citekit.com/citation-schema-generator/)
+- [Citation Link Checker](https://citekit.com/citation-link-checker/)
 - [Bibliography Generator](https://citekit.com/bibliography-generator/)
 - [Cite a Book in APA](https://citekit.com/cite-book-apa/)
 - [Cite a YouTube Video in MLA](https://citekit.com/cite-youtube-mla/)
 - [Cite a Journal in Harvard](https://citekit.com/cite-journal-harvard/)
 - [Cite a Website in MLA](https://citekit.com/cite-website-mla/)
 - [Cite a Report in IEEE](https://citekit.com/cite-report-ieee/)
-
 
 == Features ==
 
@@ -180,6 +181,11 @@ The block sidebar lets you enter a citation ID and reference details directly. A
 
 
 == Changelog ==
+
+= 3.1.1 =
+* New: Added "Create Example Post" option to the Getting Started page to help users quickly test citations, tooltips, footnotes, and bibliographies.
+* Improved: Minor Getting Started onboarding flow enhancements.
+
 
 = 3.1.0 =
 * New: Numbered footnote feature — `[footnote]...[/footnote]` shortcode and Footnote toolbar format. Each footnote is auto-numbered in order of appearance and renders as a superscript marker with hover popup.

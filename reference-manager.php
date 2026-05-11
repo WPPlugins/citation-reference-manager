@@ -7,7 +7,7 @@
  * Author:            writerspress
  * Author URI:        https://profiles.wordpress.org/writerspress/
  * Requires PHP:      7.4
- * Text Domain:       reference-manager
+ * Text Domain:       citation-reference-manager
  * License:           GPLv2 or later
  * License URI:       https://www.gnu.org/licenses/gpl-2.0.html
  */
@@ -50,12 +50,10 @@ final class CiteKit_Manager {
 		add_action( 'add_meta_boxes', [ $this, 'add_meta_box' ] );
 		add_action( 'save_post',      [ $this, 'save_meta_box' ], 50 );
 
-		// Keep post_count accurate when posts are deleted or trashed
 		add_action( 'delete_post',    [ $this, 'on_post_deleted' ] );
 		add_action( 'trash_post',     [ $this, 'on_post_deleted' ] );
 		add_action( 'untrash_post',   [ $this, 'on_post_untrashed' ] );
 
-		// AJAX — library page
 		add_action( 'wp_ajax_citekit_used_in',          [ $this, 'ajax_used_in'          ] );
 		add_action( 'wp_ajax_citekit_check_links',      [ $this, 'ajax_check_links'      ] );
 		add_action( 'wp_ajax_citekit_add_reference',    [ $this, 'ajax_add_reference'    ] );
@@ -64,17 +62,20 @@ final class CiteKit_Manager {
 		add_action( 'wp_ajax_citekit_check_links_batch',   [ $this, 'ajax_check_links_batch'   ] );
 		add_action( 'wp_ajax_citekit_recalculate_counts',  [ $this, 'ajax_recalculate_counts'  ] );
 
-		// AJAX — post editor
+		add_action( 'admin_post_citekit_create_example_post', [ $this, 'create_example_post' ] );
+		
 		add_action( 'wp_ajax_citekit_remove_cite', [ $this, 'ajax_remove_cite' ] );
 		add_action( 'wp_ajax_citekit_save_row',    [ $this, 'ajax_save_row'    ] );
 		add_action( 'wp_ajax_citekit_save_citation', [ $this, 'ajax_save_citation' ] );
 		add_action( 'wp_ajax_citekit_get_citation',  [ $this, 'ajax_get_citation'  ] );
 
+		add_action( 'admin_init', [ $this, 'activation_redirect' ] );
+		
+		
 		add_action( 'admin_menu',    [ $this, 'add_library_menu'   ] );
 		add_action( 'admin_init',    [ $this, 'register_settings'  ] );
 		add_action( 'admin_init',    [ $this, 'maybe_upgrade_db'   ] );
 
-		// Plugin action links
 		add_filter( 'plugin_action_links_' . plugin_basename( __FILE__ ), [ $this, 'plugin_action_links' ] );
 
 		add_shortcode( 'cite',         [ $this, 'sc_cite'         ] );
@@ -84,9 +85,6 @@ final class CiteKit_Manager {
 		add_shortcode( 'bibliography', [ $this, 'sc_bibliography' ] );
 	}
 
-	// ─────────────────────────────────────────────────────────────────────────
-	// PLUGIN ACTION LINKS
-	// ─────────────────────────────────────────────────────────────────────────
 
 	public function plugin_action_links( array $links ): array {
 		$custom = [
@@ -96,16 +94,27 @@ final class CiteKit_Manager {
 		return array_merge( $custom, $links );
 	}
 
-	// ─────────────────────────────────────────────────────────────────────────
-	// ACTIVATION
-	// ─────────────────────────────────────────────────────────────────────────
 
 	private const DB_VERSION = '2.2';
 
 	public function activate(): void {
 		$this->maybe_upgrade_db();
+    	add_option( 'citekit_do_activation_redirect', true );
 	}
 
+	public function activation_redirect(): void {
+    if ( ! get_option( 'citekit_do_activation_redirect' ) ) {
+        return;
+    }
+    delete_option( 'citekit_do_activation_redirect' );
+    if ( isset( $_GET['activate-multi'] ) ) {
+        return;
+    }
+    wp_safe_redirect( admin_url( 'admin.php?page=citekit-getting-started' ) );
+    exit;
+}
+	
+	
 	public function maybe_upgrade_db(): void {
 		if ( get_option( 'citekit_db_version' ) === self::DB_VERSION ) return;
 		$this->create_table();
@@ -750,6 +759,57 @@ final class CiteKit_Manager {
 		wp_send_json_success();
 	}
 
+public function create_example_post(): void {
+    check_admin_referer( 'citekit_create_example_post' );
+    if ( ! current_user_can( 'publish_posts' ) ) {
+        wp_die( esc_html__( 'Sorry, you do not have permission to do this.', 'citation-reference-manager' ) );
+    }
+
+    $uuid_who   = wp_generate_uuid4();
+    $uuid_smith = wp_generate_uuid4();
+
+    $content  = "This is an example post created by CiteKit to demonstrate citations, bibliographies, tooltips, and footnotes.\n\n";
+    $content .= "According to a 2024 WHO report, global antibiotic resistance has reached a critical threshold[cite id=\"{$uuid_who}\"]. ";
+    $content .= "A separate analysis by Smith et al.[cite id=\"{$uuid_smith}\"] corroborates these findings.\n\n";
+    $content .= "The research uses [tooltip tip=\"PCR\"]Polymerase Chain Reaction[/tooltip] methods throughout. ";
+    $content .= "Some findings remain contested.[footnote]See the supplementary materials for the full methodology debate.[/footnote]\n\n";
+    $content .= "[bibliography title=\"References\"]\n\n";
+    $content .= "[footnotes]";
+
+    $post_id = wp_insert_post( [
+        'post_title'   => 'CiteKit Example Post',
+        'post_content' => $content,
+        'post_status'  => 'draft',
+        'post_type'    => 'post',
+    ] );
+
+    if ( ! $post_id || is_wp_error( $post_id ) ) {
+        wp_safe_redirect( admin_url( 'admin.php?page=citekit-getting-started&citekit_error=example_failed' ) );
+        exit;
+    }
+
+    global $wpdb;
+    $table = $wpdb->prefix . self::TABLE;
+
+    $wpdb->insert( $table, [
+        'uuid'   => $uuid_who,
+        'author' => 'World Health Organization',
+        'title'  => 'Global Antimicrobial Resistance Report',
+        'year'   => '2024',
+        'url'    => 'https://www.who.int/',
+    ] );
+
+    $wpdb->insert( $table, [
+        'uuid'   => $uuid_smith,
+        'author' => 'Smith, J.',
+        'title'  => 'Climate and Health',
+        'year'   => '2023',
+        'url'    => 'https://example.com/',
+    ] );
+
+    wp_safe_redirect( get_edit_post_link( $post_id, 'raw' ) );
+    exit;
+}	
 	public function ajax_remove_from_post(): void {
 		check_ajax_referer( 'citekit_lib_nonce', 'nonce' );
 		if ( ! current_user_can( 'manage_options' ) ) wp_send_json_error();
@@ -918,9 +978,6 @@ final class CiteKit_Manager {
 		] );
 	}
 
-	// ─────────────────────────────────────────────────────────────────────────
-	// ADMIN MENU
-	// ─────────────────────────────────────────────────────────────────────────
 
 	public function add_library_menu(): void {
 		add_menu_page(
@@ -1074,16 +1131,12 @@ final class CiteKit_Manager {
 		<?php
 	}
 
-	// ─────────────────────────────────────────────────────────────────────────
-	// GETTING STARTED PAGE
-	// ─────────────────────────────────────────────────────────────────────────
+
 
 	public function render_getting_started_page(): void {
 		?>
 
 		<div class="ck-gs-wrap">
-
-			<!-- Hero -->
 			<div class="ck-gs-hero">
 				<div class="ck-gs-hero-left">
 					<div class="ck-gs-hero-badge">
@@ -1097,6 +1150,10 @@ final class CiteKit_Manager {
 							<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M2 3h12M2 8h12M2 13h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
 							Open Library
 						</a>
+						<a href="<?php echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=citekit_create_example_post' ), 'citekit_create_example_post' ) ); ?>" class="ck-gs-hero-btn primary">
+							<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M2 4h12M2 8h8M2 12h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+							Create Example Post
+						</a>
 						<a href="<?php echo esc_url( admin_url( 'admin.php?page=citekit-settings' ) ); ?>" class="ck-gs-hero-btn ghost">
 							<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="2.5" stroke="currentColor" stroke-width="1.5"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3.1 3.1l1.4 1.4M11.5 11.5l1.4 1.4M3.1 12.9l1.4-1.4M11.5 4.5l1.4-1.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
 							Settings
@@ -1106,7 +1163,6 @@ final class CiteKit_Manager {
 				<div class="ck-gs-hero-icon">📚</div>
 			</div>
 
-			<!-- Interactive Slideshow -->
 			<div class="ck-gs-section-title">Step-by-step walkthrough</div>
 			<div class="ck-slideshow">
 				<div class="ck-slides" id="ckSlides">
@@ -1452,6 +1508,9 @@ final class CiteKit_Manager {
 				</div>
 			</div>
 
+			
+
+			
 			<!-- Features -->
 			<div class="ck-gs-section-title">All features</div>
 			<div class="ck-feat-grid">
@@ -1547,23 +1606,72 @@ final class CiteKit_Manager {
 				</div>
 			</div>
 
-			<!-- CTA -->
-			<div class="ck-gs-cta">
-				<div>
-					<h3>Ready to start citing?</h3>
-					<p>Open any post, drop in a <code>[cite]</code> shortcode, and add <code>[bibliography]</code> at the end. Done.</p>
-				</div>
-				<div class="ck-gs-cta-btns">
-					<a href="<?php echo esc_url( admin_url( 'post-new.php' ) ); ?>" class="ck-gs-cta-btn primary">
-						<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M8 2v12M2 8h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-						New Post
-					</a>
-					<a href="<?php echo esc_url( admin_url( 'admin.php?page=citekit-library' ) ); ?>" class="ck-gs-cta-btn ghost">
-						View Library
-					</a>
-				</div>
-			</div>
+<!-- CTA -->
+<div class="ck-gs-cta">
+    <div>
+        <h3>Ready to start citing?</h3>
+        <p>Open any post, drop in a <code>[cite]</code> shortcode, and add <code>[bibliography]</code> at the end. Done.</p>
+    </div>
+    <div class="ck-gs-cta-btns">
+        <a href="<?php echo esc_url( admin_url( 'post-new.php' ) ); ?>" class="ck-gs-cta-btn primary">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M8 2v12M2 8h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            New Post
+        </a>
+        <a href="<?php echo esc_url( admin_url( 'admin.php?page=citekit-library' ) ); ?>" class="ck-gs-cta-btn ghost">
+            View Library
+        </a>
+    </div>
+</div>
 
+			
+				<!-- CiteKit.com Tools -->
+<div class="ck-gs-section-title">More tools on CiteKit.com</div>
+<p class="ck-gs-section-intro">The plugin handles citations inside WordPress. These free tools on CiteKit.com handle everything else — generating citations from URLs, building reference sets, and creating structured schema for your articles.</p>
+
+<div class="ck-feat-grid">
+    <div class="ck-feat-card">
+        <div class="ck-feat-icon blue">
+            <svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M10 2H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V5l-3-3z" stroke="currentColor" stroke-width="1.4"/><path d="M9 2v3h3M5 9h6M5 12h4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+        </div>
+        <div class="ck-feat-body">
+            <h4><a href="https://citekit.com/citation-generator/" target="_blank" rel="noopener noreferrer">Citation Generator</a></h4>
+            <p>Generate a formatted citation from a URL, DOI, ISBN, or PubMed ID. Supports APA, MLA, Chicago, Harvard, and IEEE. Copy directly into your CiteBox.</p>
+        </div>
+    </div>
+    <div class="ck-feat-card">
+        <div class="ck-feat-icon purple">
+            <svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M2 3h12M2 8h12M2 13h8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        </div>
+        <div class="ck-feat-body">
+            <h4><a href="https://citekit.com/reference-library/" target="_blank" rel="noopener noreferrer">Reference Library</a></h4>
+            <p>Save sources into reusable reference sets you can reload, share, or bring into any post. Useful for topic clusters and recurring research.</p>
+        </div>
+    </div>
+    <div class="ck-feat-card">
+        <div class="ck-feat-icon teal">
+            <svg width="18" height="18" viewBox="0 0 16 16" fill="none"><rect x="2" y="3" width="12" height="10" rx="2" stroke="currentColor" stroke-width="1.4"/><path d="M5 7h6M5 10h4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        </div>
+        <div class="ck-feat-body">
+            <h4><a href="https://citekit.com/bibliography-generator/" target="_blank" rel="noopener noreferrer">Bibliography Generator</a></h4>
+            <p>Turn a reference set into a formatted bibliography outside of WordPress. Export or copy in any style — useful before you have the plugin set up.</p>
+        </div>
+    </div>
+    <div class="ck-feat-card">
+        <div class="ck-feat-icon amber">
+            <svg width="18" height="18" viewBox="0 0 16 16" fill="none"><path d="M3 4h10M3 8h7M3 12h9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+        </div>
+        <div class="ck-feat-body">
+            <h4><a href="https://citekit.com/citation-schema-generator/" target="_blank" rel="noopener noreferrer">Citation Schema Tool</a></h4>
+            <p>Generate JSON-LD structured data for your article's sources. Adds machine-readable citation markup that search engines can interpret.</p>
+        </div>
+    </div>
+</div>		
+			
+			
+			
+			
+			
+			
 		</div><!-- .ck-gs-wrap -->
 
 		<?php
@@ -1609,12 +1717,7 @@ final class CiteKit_Manager {
 				<div class="ck-page-header-left">
 					<h1 class="ck-page-title">Your CiteKit Reference Library</h1>
 				</div>
-				<div class="ck-page-header-right">
-					<button class="ck-btn ck-btn-ghost" id="ck-recalculate">
-						<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M13 3a6 6 0 0 0-10.4 3M3 13a6 6 0 0 0 10.4-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M13 1v2H11M3 15v-2h2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
-						Recalculate counts
-					</button>
-				</div>
+				
 			</div>
 
 			<div class="ck-metrics">
@@ -1777,7 +1880,7 @@ final class CiteKit_Manager {
 							<td>
 								<?php if ( $post_count > 0 ) : ?>
 									<button class="ck-used-in-btn" data-uuid="<?php echo esc_attr( $r->uuid ); ?>">
-										<?php echo esc_html( $post_count . ' ' . _n( 'post', 'posts', $post_count, 'reference-manager' ) ); ?>
+										<?php echo esc_html( $post_count . ' ' . _n( 'post', 'posts', $post_count, 'citation-reference-manager' ) ); ?>
 									</button>
 								<?php else : ?>
 									<span class="ck-used-none">—</span>
