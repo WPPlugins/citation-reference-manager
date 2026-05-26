@@ -3,7 +3,7 @@
  * Plugin Name:       CiteKit – Footnotes, Tooltips, Citations, Bibliography & References Manage
  * Plugin URI:        https://citekit.com
  * Description:       Manage references and sources in one place, with inline citations, footnotes, tooltip notes, and auto-generated bibliographies (APA, MLA, Chicago, Harvard, IEEE).
- * Version:           3.2.0
+ * Version:           3.2.1
  * Author:            writerspress
  * Author URI:        https://profiles.wordpress.org/writerspress/
  * Requires PHP:      7.4
@@ -2548,27 +2548,90 @@ public function sc_bibliography( array $atts, ?string $content = null ): string 
 	 * First author inverted (Last, First) in MLA / Chicago / APA / Harvard.
 	 * IEEE uses "F. Last" throughout.
 	 */
-	private function format_authors( string $raw, string $style ): string {
+private function format_authors( string $raw, string $style ): string {
 		$raw = trim( $raw );
 		if ( $raw === '' ) return '';
-
 		$parts = array_filter( array_map( 'trim', preg_split( '/\s*;\s*/', $raw ) ) );
 		if ( ! $parts ) return '';
 
+		// IEEE: "F. M. Last" for every author.
 		if ( $style === 'ieee' ) {
 			$formatted = array_map( [ $this, 'author_to_initials_first' ], $parts );
 			return $this->join_authors_oxford( array_map( 'esc_html', $formatted ), 'ieee' );
 		}
 
-		// Other styles: first author "Last, First", subsequent "First Last".
-		$first = $this->normalize_last_first( array_shift( $parts ) );
+		// APA: "Last, F. M." for every author. Organizational names pass
+		// through unchanged.
+		if ( $style === 'apa' ) {
+			$formatted = array_map( [ $this, 'author_to_initials_last' ], $parts );
+			return $this->join_authors_oxford( array_map( 'esc_html', $formatted ), 'apa' );
+		}
 
+		// MLA, Chicago, Harvard: first author "Last, First", subsequent
+		// "First Last", full names throughout.
+		$first = $this->normalize_last_first( array_shift( $parts ) );
 		if ( ! $parts ) {
 			return esc_html( $first );
 		}
-
 		$rest = array_map( [ $this, 'normalize_first_last' ], $parts );
 		return $this->join_authors_oxford( array_map( 'esc_html', array_merge( [ $first ], $rest ) ), $style );
+	}
+
+	/**
+	 * Format a single author as "Last, F. M." — APA convention. Accepts
+	 * input in either "Last, First Middle" or "First Middle Last" form.
+	 * Organizational authors (detected by looks_like_organization) pass
+	 * through unchanged.
+	 */
+	private function author_to_initials_last( string $name ): string {
+		$name = trim( $name );
+		if ( $name === '' ) return '';
+		if ( $this->looks_like_organization( $name ) ) return $name;
+
+		if ( strpos( $name, ',' ) !== false ) {
+			$parts = array_map( 'trim', explode( ',', $name, 2 ) );
+			$last  = $parts[0];
+			$rest  = $parts[1] ?? '';
+		} else {
+			$bits = preg_split( '/\s+/', $name );
+			if ( count( $bits ) < 2 ) return $name; // single token; treat as-is
+			$last = array_pop( $bits );
+			$rest = implode( ' ', $bits );
+		}
+
+		$initials = '';
+		foreach ( preg_split( '/\s+/', $rest ) as $b ) {
+			if ( $b === '' ) continue;
+			$initials .= mb_strtoupper( mb_substr( $b, 0, 1 ) ) . '. ';
+		}
+		$initials = trim( $initials );
+
+		return $initials !== '' ? $last . ', ' . $initials : $last;
+	}
+
+	/**
+	 * Heuristic — does this author look like an organisation rather than
+	 * a person? Used so "World Health Organization" doesn't become
+	 * "Organization, W. H." under APA/IEEE rendering.
+	 */
+	private function looks_like_organization( string $name ): bool {
+		// Personal names almost always come in "Last, First" form for
+		// citations. If there's a comma, treat as a person.
+		if ( strpos( $name, ',' ) !== false ) return false;
+
+		$org_markers = [
+			'Organization', 'Organisation', 'Association', 'University',
+			'College', 'Institute', 'Foundation', 'Government',
+			'Department', 'Ministry', 'Agency', 'Bureau', 'Commission',
+			'Committee', 'Council', 'Society', 'Center', 'Centre',
+			'Group', 'Office', 'Authority', 'Board', 'Service', 'Trust',
+			'Inc.', 'Inc', 'Ltd.', 'Ltd', 'LLC', 'Corp.', 'Corp',
+			'Co.', 'GmbH', 'plc',
+		];
+		foreach ( $org_markers as $w ) {
+			if ( stripos( $name, $w ) !== false ) return true;
+		}
+		return false;
 	}
 
 	private function normalize_last_first( string $name ): string {
@@ -2610,6 +2673,13 @@ public function sc_bibliography( array $atts, ?string $content = null ): string 
 		return trim( $initials . $last );
 	}
 
+
+private function author_period( string $author ): string {
+    if ( $author === '' ) return '';
+    $trimmed = rtrim( $author );
+    return substr( $trimmed, -1 ) === '.' ? $trimmed . ' ' : $trimmed . '. ';
+}
+	
 	private function join_authors_oxford( array $names, string $style ): string {
 		$n = count( $names );
 		if ( $n === 0 ) return '';
@@ -2629,7 +2699,7 @@ public function sc_bibliography( array $atts, ?string $content = null ): string 
 		$title = esc_html( $r->title );
 		$year  = $r->year ? '(' . esc_html( $r->year ) . ')' : '(n.d.)';
 		$out   = '';
-		if ( $author !== '' ) $out .= $author . '. ';
+		if ( $author !== '' ) $out .= $this->author_period( $author );
 		$out .= $year . '. ';
 
 		switch ( $type ) {

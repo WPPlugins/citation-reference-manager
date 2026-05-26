@@ -4,7 +4,7 @@ Tags: citations, footnotes, bibliography, tooltips, blocks
 Requires at least: 6.3
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 3.2.0
+Stable tag: 3.2.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -180,6 +180,12 @@ The block sidebar lets you enter a citation ID and reference details directly. A
 
 
 == Changelog ==
+= 3.2.1 =
+* Improved: APA author rendering now uses initials (Brown, B.) rather than full first names, matching APA 7th edition convention.
+* Improved: Organizational authors (World Health Organization, Stanford University, etc.) are now detected and passed through unchanged rather than being mangled into initial form.
+* Fixed: Double period after author initials in APA, MLA, and Chicago bibliography entries.
+
+
 = 3.2.0 =
 * New: You can now tell CiteKit what kind of source each citation is — a
   journal article, a book, a chapter, a report, a news article, a thesis,
