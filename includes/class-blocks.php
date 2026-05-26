@@ -274,25 +274,40 @@ final class CiteKit_Blocks {
 		] );
 	}
 
-	public function rest_get_references( WP_REST_Request $request ): WP_REST_Response {
+public function rest_get_references( WP_REST_Request $request ): WP_REST_Response {
 		global $wpdb;
 		$t = $wpdb->prefix . 'citekit_citations';
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		$rows = $wpdb->get_results(
-			"SELECT uuid, author, title, year, url FROM `$t` ORDER BY author, title",
+			"SELECT uuid, author, title, year, url,
+			        source_type, journal, volume, issue, pages,
+			        publisher, place, edition, doi
+			 FROM `$t` ORDER BY author, title",
 			ARRAY_A
 		);
 
 		$data = array_map( function ( $r ) {
 			return [
-				'uuid'   => $r['uuid'],
-				'author' => $r['author'],
-				'title'  => $r['title'],
-				'year'   => $r['year'],
-				'url'    => $r['url'],
+				'uuid'        => $r['uuid'],
+				'author'      => (string) ( $r['author']      ?? '' ),
+				'title'       => (string) ( $r['title']       ?? '' ),
+				'year'        => (string) ( $r['year']        ?? '' ),
+				'url'         => (string) ( $r['url']         ?? '' ),
+				'source_type' => $r['source_type'] !== null && $r['source_type'] !== ''
+				                 ? (string) $r['source_type']
+				                 : 'webpage',
+				'journal'     => (string) ( $r['journal']     ?? '' ),
+				'volume'      => (string) ( $r['volume']      ?? '' ),
+				'issue'       => (string) ( $r['issue']       ?? '' ),
+				'pages'       => (string) ( $r['pages']       ?? '' ),
+				'publisher'   => (string) ( $r['publisher']   ?? '' ),
+				'place'       => (string) ( $r['place']       ?? '' ),
+				'edition'     => (string) ( $r['edition']     ?? '' ),
+				'doi'         => (string) ( $r['doi']         ?? '' ),
 			];
 		}, $rows ?: [] );
 
 		return new WP_REST_Response( $data, 200 );
 	}
 }
+

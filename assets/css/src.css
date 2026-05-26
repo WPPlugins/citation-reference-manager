@@ -1009,3 +1009,52 @@
 .ck-instr-body { transition: none; }
 .ck-chevron { transition: transform .25s cubic-bezier(.4,0,.2,1); }
 .ck-chevron.ck-open { transform: rotate(180deg); }
+
+
+
+/*
+ * CiteKit v3.2.0 — CiteBox "More fields" disclosure styles.
+ * Append to assets/css/src.css.
+ */
+
+tr.citebox-more > td {
+	background: #fafbfc;
+	border-top: 1px dashed #e1e5ea;
+	padding: 14px 16px 18px;
+}
+
+.ck-more-fields {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+	gap: 10px 16px;
+}
+
+.ck-more-fields .ck-field-group {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.ck-more-fields .ck-field-group--full {
+	grid-column: 1 / -1;
+}
+
+.ck-more-fields .ck-field-group label {
+	font-size: 11px;
+	font-weight: 600;
+	color: #4b5563;
+	text-transform: uppercase;
+	letter-spacing: .03em;
+}
+
+.ck-more-fields .ck-field-group input,
+.ck-more-fields .ck-field-group select {
+	width: 100%;
+	box-sizing: border-box;
+}
+
+.ck-toggle-more[aria-expanded="true"] {
+	background: #e8f0fe;
+	border-color: #2F6FA3;
+	color: #2F6FA3;
+}

@@ -195,11 +195,45 @@ wp.domReady( function () {
 		} ).then( function ( r ) { return r.json(); } ).then( function ( d ) { cb( d ); } ).catch( function () { cb( null ); } );
 	}
 
-	function saveCitationMeta( uuid, author, title, year, url, cb ) {
+/**
+	 * Save a citation's metadata. The `extras` arg is optional — when omitted
+	 * (e.g. the toolbar popover call site, which only manages the four basic
+	 * fields), the server-side IF(... != '', ..., col) preservation logic
+	 * leaves any stored extras untouched.
+	 *
+	 * extras: { source_type, journal, volume, issue, pages, publisher, place, edition, doi }
+	 */
+	function saveCitationMeta( uuid, author, title, year, url, cb, extras ) {
+		extras = extras || {};
+		var payload = {
+			action: 'citekit_save_citation',
+			uuid:   uuid,
+			author: author || '',
+			title:  title  || '',
+			year:   year   || '',
+			url:    url    || '',
+		};
+		// Only include extras that were actually provided, so we don't blank
+		// out stored data when the popover saves a 4-field update.
+		[ 'source_type', 'journal', 'volume', 'issue', 'pages',
+		  'publisher', 'place', 'edition', 'doi' ].forEach( function ( k ) {
+			if ( extras[ k ] !== undefined ) payload[ k ] = extras[ k ] || '';
+		} );
+
 		if ( metaCache ) {
-			metaCache[ uuid ] = { uuid: uuid, author: author || '', title: title || '', year: year || '', url: url || '' };
+			// Widen the cached row so the next click-to-edit shows fresh data
+			// without re-fetching. Preserves any keys not in this update.
+			var prev = metaCache[ uuid ] || {};
+			metaCache[ uuid ] = Object.assign( { uuid: uuid }, prev, {
+				author: payload.author, title: payload.title, year: payload.year, url: payload.url,
+			} );
+			[ 'source_type', 'journal', 'volume', 'issue', 'pages',
+			  'publisher', 'place', 'edition', 'doi' ].forEach( function ( k ) {
+				if ( extras[ k ] !== undefined ) metaCache[ uuid ][ k ] = extras[ k ] || '';
+			} );
 		}
-		ajaxPost( { action: 'citekit_save_citation', uuid: uuid, author: author || '', title: title || '', year: year || '', url: url || '' }, function ( d ) { cb( d && d.success ); } );
+
+		ajaxPost( payload, function ( d ) { cb( d && d.success ); } );
 	}
 
 	// ── Badge labelling (for accessibility / saved content correctness) ────────
@@ -306,11 +340,23 @@ wp.domReady( function () {
 			var isEditing       = useState( false );
 
 			// Citation fields
+// Citation fields — base
 			var citeId     = useState( '' );
 			var citeAuthor = useState( '' );
 			var citeTitle  = useState( '' );
 			var citeYear   = useState( '' );
 			var citeUrl    = useState( '' );
+
+			// Citation fields — v3.2 extras (sidebar-only; popover stays compact)
+			var citeSourceType = useState( 'webpage' );
+			var citeJournal    = useState( '' );
+			var citeVolume     = useState( '' );
+			var citeIssue      = useState( '' );
+			var citePages      = useState( '' );
+			var citePublisher  = useState( '' );
+			var citePlace      = useState( '' );
+			var citeEdition    = useState( '' );
+			var citeDoi        = useState( '' );
 
 			// Tooltip fields
 			var tipStyle      = useState( 'dashed' );  // "dashed" | "dotted" | "symbol"
@@ -326,8 +372,12 @@ wp.domReady( function () {
 			var origTipKey    = useRef( '' );  // term (underline) or popup (symbol) — whichever identifies the token
 			var origFnText    = useRef( '' );
 
-			function resetCite() { citeId[1](''); citeAuthor[1](''); citeTitle[1](''); citeYear[1](''); citeUrl[1](''); }
-			function resetTip()  { tipStyle[1]('dashed'); tipSymbol[1]('\u2020'); tipTerm[1](''); tipDefinition[1](''); }
+function resetCite() {
+				citeId[1]('');     citeAuthor[1](''); citeTitle[1]('');  citeYear[1](''); citeUrl[1]('');
+				citeSourceType[1]( 'webpage' );
+				citeJournal[1]('');    citeVolume[1](''); citeIssue[1]('');  citePages[1]('');
+				citePublisher[1](''); citePlace[1]('');  citeEdition[1](''); citeDoi[1]('');
+			}			function resetTip()  { tipStyle[1]('dashed'); tipSymbol[1]('\u2020'); tipTerm[1](''); tipDefinition[1](''); }
 			function resetFn()   { fnText[1](''); }
 
 			function closeAllCite() { showCite[1]( false );     sidebarCiteOpen[1]( false ); isEditing[1]( false ); resetCite(); }
@@ -354,7 +404,7 @@ wp.domReady( function () {
 					var blockWrapper = e.target.closest( '[data-block]' );
 					if ( ! blockWrapper || blockWrapper.getAttribute( 'data-block' ) !== clientId ) return;
 
-					if ( citeSpan ) {
+if ( citeSpan ) {
 						var id = citeSpan.getAttribute( 'data-id' ) || '';
 						isEditing[1]( true );
 						closeOthers( 'cite' );
@@ -364,10 +414,19 @@ wp.domReady( function () {
 						citeId[1]( id );
 						fetchCitationMeta( id, function ( meta ) {
 							if ( ! meta ) return;
-							citeAuthor[1]( meta.author || '' );
-							citeTitle[1](  meta.title  || '' );
-							citeYear[1](   meta.year   ? String( meta.year ) : '' );
-							citeUrl[1](    meta.url    || '' );
+							citeAuthor[1](     meta.author     || '' );
+							citeTitle[1](      meta.title      || '' );
+							citeYear[1](       meta.year       ? String( meta.year ) : '' );
+							citeUrl[1](        meta.url        || '' );
+							citeSourceType[1]( meta.source_type || 'webpage' );
+							citeJournal[1](    meta.journal    || '' );
+							citeVolume[1](     meta.volume     || '' );
+							citeIssue[1](      meta.issue      || '' );
+							citePages[1](      meta.pages      || '' );
+							citePublisher[1](  meta.publisher  || '' );
+							citePlace[1](      meta.place      || '' );
+							citeEdition[1](    meta.edition    || '' );
+							citeDoi[1](        meta.doi        || '' );
 						} );
 					} else if ( tipSpan ) {
 						isEditing[1]( true );
@@ -453,26 +512,43 @@ wp.domReady( function () {
 				} catch ( e ) {}
 			}
 
+	// Build the extras object from current state. Always passed when
+			// saving from the sidebar (which exposes all fields).
+			function currentCiteExtras() {
+				return {
+					source_type: citeSourceType[0] || 'webpage',
+					journal:     citeJournal[0]    || '',
+					volume:      citeVolume[0]     || '',
+					issue:       citeIssue[0]      || '',
+					pages:       citePages[0]      || '',
+					publisher:   citePublisher[0]  || '',
+					place:       citePlace[0]      || '',
+					edition:     citeEdition[0]    || '',
+					doi:         citeDoi[0]        || '',
+				};
+			}
+
 			function doInsertCitation() {
 				var id     = citeId[0].trim() || generateId();
 				var token  = '<span class="ck-cite-token" data-id="' + escAttr( id ) + '" contenteditable="false">[?]</span>\u200B';
 				var offset = caretOffset.current;
 				var current = String( props.attributes.content == null ? '' : props.attributes.content );
 				var newContent = offset !== null ? insertIntoHTML( current, offset, token ) : current + token;
-				saveCitationMeta( id, citeAuthor[0] || '', citeTitle[0] || '', citeYear[0] || '', citeUrl[0] || '', function () {
-					setAttributes( { content: newContent } );
-					triggerPostSave();
-				} );
+				saveCitationMeta(
+					id, citeAuthor[0] || '', citeTitle[0] || '', citeYear[0] || '', citeUrl[0] || '',
+					function () { setAttributes( { content: newContent } ); triggerPostSave(); },
+					currentCiteExtras()
+				);
 				closeAllCite();
 			}
 
 			function doSaveCitation() {
-				saveCitationMeta( citeId[0], citeAuthor[0], citeTitle[0], citeYear[0], citeUrl[0], function () {
-					triggerPostSave();
-					closeAllCite();
-				} );
+				saveCitationMeta(
+					citeId[0], citeAuthor[0], citeTitle[0], citeYear[0], citeUrl[0],
+					function () { triggerPostSave(); closeAllCite(); },
+					currentCiteExtras()
+				);
 			}
-
 			function doDeleteCitation() {
 				var id = citeId[0];
 				var current = String( props.attributes.content == null ? '' : props.attributes.content );
@@ -801,7 +877,7 @@ wp.domReady( function () {
 				// ── Inspector sidebar panels ───────────────────────────────────
 				el( InspectorControls, null,
 
-					el( PanelBody, {
+el( PanelBody, {
 						title:     citeFormTitle,
 						className: 'ck-inspector-panel',
 						opened:    sidebarCiteOpen[0],
@@ -812,12 +888,102 @@ wp.domReady( function () {
 					},
 						el( 'div', { className: 'ck-sidebar-fields' },
 							el( TextControl, { label: __( 'Citation ID', 'reference-manager' ), placeholder: 'e.g. who-2024', value: citeId[0], disabled: isEdit, onChange: function ( v ) { citeId[1]( v ); }, __nextHasNoMarginBottom: true } ),
-							el( TextControl, { label: __( 'Author', 'reference-manager' ), placeholder: 'Last, First', value: citeAuthor[0], onChange: function ( v ) { citeAuthor[1]( v ); }, __nextHasNoMarginBottom: true } ),
+
+							el( SelectControl, {
+								label:    __( 'Source type', 'reference-manager' ),
+								value:    citeSourceType[0],
+								options: [
+									{ label: __( 'Web page',        'reference-manager' ), value: 'webpage' },
+									{ label: __( 'Journal article', 'reference-manager' ), value: 'journal-article' },
+									{ label: __( 'Book',            'reference-manager' ), value: 'book' },
+									{ label: __( 'Book chapter',    'reference-manager' ), value: 'chapter' },
+									{ label: __( 'Report',          'reference-manager' ), value: 'report' },
+									{ label: __( 'News article',    'reference-manager' ), value: 'news' },
+									{ label: __( 'Thesis',          'reference-manager' ), value: 'thesis' },
+								],
+								onChange: function ( v ) {
+									// Clear fields not used by the new type.
+									// Keeps the stored row coherent — a Book has no business
+									// having a stale volume value sitting on it.
+									var fieldsByType = {
+										'webpage':         [],
+										'journal-article': [ 'journal', 'volume', 'issue', 'pages', 'doi' ],
+										'book':            [ 'publisher', 'place', 'edition' ],
+										'chapter':         [ 'journal', 'publisher', 'place', 'pages', 'edition' ],
+										'report':          [ 'publisher', 'place' ],
+										'news':            [ 'journal' ],
+										'thesis':          [ 'publisher', 'place' ],
+									};
+									var keep = fieldsByType[ v ] || [];
+									if ( keep.indexOf( 'journal'   ) === -1 ) citeJournal[1]( '' );
+									if ( keep.indexOf( 'volume'    ) === -1 ) citeVolume[1]( '' );
+									if ( keep.indexOf( 'issue'     ) === -1 ) citeIssue[1]( '' );
+									if ( keep.indexOf( 'pages'     ) === -1 ) citePages[1]( '' );
+									if ( keep.indexOf( 'publisher' ) === -1 ) citePublisher[1]( '' );
+									if ( keep.indexOf( 'place'     ) === -1 ) citePlace[1]( '' );
+									if ( keep.indexOf( 'edition'   ) === -1 ) citeEdition[1]( '' );
+									if ( keep.indexOf( 'doi'       ) === -1 ) citeDoi[1]( '' );
+									citeSourceType[1]( v );
+								},
+								__nextHasNoMarginBottom: true,
+							} ),
+
+							el( TextControl, { label: __( 'Author(s)', 'reference-manager' ), placeholder: __( 'Smith, J.; Doe, A.', 'reference-manager' ), value: citeAuthor[0], onChange: function ( v ) { citeAuthor[1]( v ); }, __nextHasNoMarginBottom: true } ),
 							el( TextControl, { label: __( 'Title', 'reference-manager' ), placeholder: __( 'Source title', 'reference-manager' ), value: citeTitle[0], onChange: function ( v ) { citeTitle[1]( v ); }, __nextHasNoMarginBottom: true } ),
 							el( 'div', { className: 'ck-sidebar-row' },
 								el( TextControl, { label: __( 'Year', 'reference-manager' ), placeholder: '2024', value: citeYear[0], onChange: function ( v ) { citeYear[1]( v ); }, __nextHasNoMarginBottom: true } ),
 								el( TextControl, { label: __( 'URL', 'reference-manager' ), placeholder: 'https://\u2026', value: citeUrl[0], onChange: function ( v ) { citeUrl[1]( v ); }, __nextHasNoMarginBottom: true } )
 							),
+
+							// Type-specific extras. Each control renders only when relevant.
+							( citeSourceType[0] === 'journal-article' || citeSourceType[0] === 'chapter' || citeSourceType[0] === 'news' ) && el( TextControl, {
+								label: citeSourceType[0] === 'news'
+									? __( 'Newspaper', 'reference-manager' )
+									: citeSourceType[0] === 'chapter'
+										? __( 'Book title', 'reference-manager' )
+										: __( 'Journal', 'reference-manager' ),
+								value: citeJournal[0],
+								onChange: function ( v ) { citeJournal[1]( v ); },
+								__nextHasNoMarginBottom: true,
+							} ),
+							citeSourceType[0] === 'journal-article' && el( 'div', { className: 'ck-sidebar-row' },
+								el( TextControl, { label: __( 'Volume', 'reference-manager' ), value: citeVolume[0], onChange: function ( v ) { citeVolume[1]( v ); }, __nextHasNoMarginBottom: true } ),
+								el( TextControl, { label: __( 'Issue', 'reference-manager' ),  value: citeIssue[0],  onChange: function ( v ) { citeIssue[1]( v ); },  __nextHasNoMarginBottom: true } )
+							),
+							( citeSourceType[0] === 'journal-article' || citeSourceType[0] === 'chapter' ) && el( TextControl, {
+								label: __( 'Pages', 'reference-manager' ),
+								placeholder: '45-60',
+								value: citePages[0],
+								onChange: function ( v ) { citePages[1]( v ); },
+								__nextHasNoMarginBottom: true,
+							} ),
+							citeSourceType[0] === 'journal-article' && el( TextControl, {
+								label: __( 'DOI', 'reference-manager' ),
+								placeholder: '10.1000/example',
+								value: citeDoi[0],
+								onChange: function ( v ) { citeDoi[1]( v ); },
+								__nextHasNoMarginBottom: true,
+							} ),
+							( citeSourceType[0] === 'book' || citeSourceType[0] === 'chapter' || citeSourceType[0] === 'report' || citeSourceType[0] === 'thesis' ) && el( TextControl, {
+								label: __( 'Publisher', 'reference-manager' ),
+								value: citePublisher[0],
+								onChange: function ( v ) { citePublisher[1]( v ); },
+								__nextHasNoMarginBottom: true,
+							} ),
+							( citeSourceType[0] === 'book' || citeSourceType[0] === 'chapter' || citeSourceType[0] === 'report' || citeSourceType[0] === 'thesis' ) && el( TextControl, {
+								label: __( 'Place', 'reference-manager' ),
+								value: citePlace[0],
+								onChange: function ( v ) { citePlace[1]( v ); },
+								__nextHasNoMarginBottom: true,
+							} ),
+							( citeSourceType[0] === 'book' || citeSourceType[0] === 'chapter' ) && el( TextControl, {
+								label: __( 'Edition', 'reference-manager' ),
+								placeholder: '2nd',
+								value: citeEdition[0],
+								onChange: function ( v ) { citeEdition[1]( v ); },
+								__nextHasNoMarginBottom: true,
+							} ),
+
 							el( Button, { variant: 'primary', onClick: citeOnClick, style: { width: '100%', justifyContent: 'center', marginTop: '8px' } }, citeBtn ),
 							isEdit && el( Button, { variant: 'tertiary', isDestructive: true, onClick: doDeleteCitation, style: { width: '100%', justifyContent: 'center', marginTop: '4px' } }, __( 'Delete citation', 'reference-manager' ) )
 						)
@@ -872,3 +1038,4 @@ wp.domReady( function () {
 	wp.domReady( function () { startBadgeObserver(); } );
 
 } );
+

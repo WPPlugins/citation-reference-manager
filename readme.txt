@@ -1,10 +1,10 @@
-=== CiteKit – Footnotes, Citations, Bibliography & References Manager ===
+=== CiteKit – Footnotes, Tooltips, Citations, Bibliography & References Manager ===
 Contributors: writerspress
-Tags: citations, footnotes, bibliography, blocks, reference manager
+Tags: citations, footnotes, bibliography, tooltips, blocks
 Requires at least: 6.3
-Tested up to: 6.9
+Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 3.1.1
+Stable tag: 3.2.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -25,14 +25,13 @@ Perfect for bloggers, publishers, and content creators who want a complete citat
 
 == Related Citation Tools ==
 
-- [Citation Schema Generator](https://citekit.com/citation-schema-generator/)
-- [Citation Link Checker](https://citekit.com/citation-link-checker/)
 - [Bibliography Generator](https://citekit.com/bibliography-generator/)
 - [Cite a Book in APA](https://citekit.com/cite-book-apa/)
 - [Cite a YouTube Video in MLA](https://citekit.com/cite-youtube-mla/)
 - [Cite a Journal in Harvard](https://citekit.com/cite-journal-harvard/)
 - [Cite a Website in MLA](https://citekit.com/cite-website-mla/)
 - [Cite a Report in IEEE](https://citekit.com/cite-report-ieee/)
+
 
 == Features ==
 
@@ -181,12 +180,29 @@ The block sidebar lets you enter a citation ID and reference details directly. A
 
 
 == Changelog ==
-
-= 3.1.1 =
-* New: Added "Create Example Post" option to the Getting Started page to help users quickly test citations, tooltips, footnotes, and bibliographies.
-* Improved: Minor Getting Started onboarding flow enhancements.
-
-
+= 3.2.0 =
+* New: You can now tell CiteKit what kind of source each citation is — a
+  journal article, a book, a chapter, a report, a news article, a thesis,
+  or a plain web page. Each type asks for the fields that actually matter
+  for it.
+* New: Lots more fields are available where they make sense — Journal,
+  Volume, Issue, Pages, Publisher, Place, Edition, and DOI. You'll find
+  them under "More fields" in CiteBox, and in the block editor sidebar.
+* New: Multiple authors are supported. Enter them as "Smith, Jane; Doe,
+  John" and each style handles the names the way it's supposed to.
+* Improved: Bibliographies now render properly per source type. A journal
+  article in Chicago, MLA, APA, Harvard, or IEEE actually looks like a
+  journal article — with volume, issue, pages, and DOI when you've filled
+  them in. Books show publisher and edition. Chapters, reports, news, and
+  theses each get the treatment they should.
+* Improved: The six built-in styles have been cleaned up across the board
+  — punctuation, field order, italics — to match what each style guide
+  actually calls for.
+* Improved: The block editor sidebar panel now has the full set of fields.
+  The toolbar popover stays small for quick inserts.
+* Existing citations carry over automatically. Anything from before 3.2.0
+  starts out as a web page and you can change it whenever you like.
+  
 = 3.1.0 =
 * New: Numbered footnote feature — `[footnote]...[/footnote]` shortcode and Footnote toolbar format. Each footnote is auto-numbered in order of appearance and renders as a superscript marker with hover popup.
 * New: `[footnotes]` shortcode and Footnotes by CiteKit block — renders the full numbered list at the end of the post with back-links to each marker. Explicit list mode also supported: `[footnotes]one; two; three[/footnotes]`.
@@ -224,3 +240,4 @@ The block sidebar lets you enter a citation ID and reference details directly. A
 * Post-level citation editor (metabox).
 * Citation Library in admin sidebar.
 * APA, MLA, Chicago, Harvard, IEEE citation style support.
+

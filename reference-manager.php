@@ -1,9 +1,9 @@
 <?php
 /**
- * Plugin Name:       CiteKit – Footnotes, Citations, Bibliography & References Manager
+ * Plugin Name:       CiteKit – Footnotes, Tooltips, Citations, Bibliography & References Manage
  * Plugin URI:        https://citekit.com
  * Description:       Manage references and sources in one place, with inline citations, footnotes, tooltip notes, and auto-generated bibliographies (APA, MLA, Chicago, Harvard, IEEE).
- * Version:           3.1.0
+ * Version:           3.2.0
  * Author:            writerspress
  * Author URI:        https://profiles.wordpress.org/writerspress/
  * Requires PHP:      7.4
@@ -18,6 +18,10 @@ final class CiteKit_Manager {
 
 	private const TABLE  = 'citekit_citations';
 	private const STYLES = [ 'apa', 'mla', 'chicago-ad', 'chicago-nb', 'harvard', 'ieee' ];
+	private const SOURCE_TYPES = [
+		'webpage', 'journal-article', 'book', 'chapter',
+		'report', 'news', 'thesis',
+	];
 
 	private string $url;
 	private string $dir;
@@ -86,6 +90,35 @@ final class CiteKit_Manager {
 	}
 
 
+	
+	/**
+	 * Human-readable labels for each source type. In a method so they
+	 * can be translated through __() at call time.
+	 */
+	private function source_type_labels(): array {
+		return [
+			'webpage'         => __( 'Web page',        'citation-reference-manager' ),
+			'journal-article' => __( 'Journal article', 'citation-reference-manager' ),
+			'book'            => __( 'Book',            'citation-reference-manager' ),
+			'chapter'         => __( 'Book chapter',    'citation-reference-manager' ),
+			'report'          => __( 'Report',          'citation-reference-manager' ),
+			'news'            => __( 'News article',    'citation-reference-manager' ),
+			'thesis'          => __( 'Thesis',          'citation-reference-manager' ),
+		];
+	}
+
+	private function source_type_fields(): array {
+		return [
+			'webpage'         => [],
+			'journal-article' => [ 'journal', 'volume', 'issue', 'pages', 'doi' ],
+			'book'            => [ 'publisher', 'place', 'edition' ],
+			'chapter'         => [ 'journal', 'publisher', 'place', 'pages', 'edition' ],
+			'report'          => [ 'publisher', 'place' ],
+			'news'            => [ 'journal' ],
+			'thesis'          => [ 'publisher', 'place' ],
+		];
+	}
+	
 	public function plugin_action_links( array $links ): array {
 		$custom = [
 			'<a href="' . admin_url( 'admin.php?page=citekit-getting-started' ) . '">Getting Started</a>',
@@ -95,7 +128,7 @@ final class CiteKit_Manager {
 	}
 
 
-	private const DB_VERSION = '2.2';
+	private const DB_VERSION = '3.2';
 
 	public function activate(): void {
 		$this->maybe_upgrade_db();
@@ -121,19 +154,28 @@ final class CiteKit_Manager {
 		update_option( 'citekit_db_version', self::DB_VERSION );
 	}
 
-	public function create_table(): void {
+public function create_table(): void {
 		global $wpdb;
 		$t = $wpdb->prefix . self::TABLE;
 
 		$sql = "CREATE TABLE `$t` (
 			uuid            CHAR(36)      PRIMARY KEY,
+			source_type     VARCHAR(32)   NOT NULL DEFAULT 'webpage',
 			author          VARCHAR(255)  DEFAULT '',
 			title           TEXT,
 			year            VARCHAR(10)   DEFAULT '',
 			url             TEXT,
 			link_status     VARCHAR(10)   DEFAULT '',
 			link_checked_at DATETIME      DEFAULT NULL,
-			post_count      SMALLINT      NOT NULL DEFAULT 0
+			post_count      SMALLINT      NOT NULL DEFAULT 0,
+			journal         VARCHAR(500)  DEFAULT NULL,
+			volume          VARCHAR(50)   DEFAULT NULL,
+			issue           VARCHAR(50)   DEFAULT NULL,
+			pages           VARCHAR(50)   DEFAULT NULL,
+			publisher       VARCHAR(500)  DEFAULT NULL,
+			place           VARCHAR(255)  DEFAULT NULL,
+			edition         VARCHAR(50)   DEFAULT NULL,
+			doi             VARCHAR(255)  DEFAULT NULL
 		) {$wpdb->get_charset_collate()};";
 
 		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
@@ -142,20 +184,44 @@ final class CiteKit_Manager {
 		$table_exists = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $t ) );
 		if ( ! $table_exists ) return;
 
+		// Explicit migration. dbDelta is unreliable for adding new columns
+		// to tables created by older versions, especially with mixed TEXT
+		// and VARCHAR defaults, so we walk the column list by hand.
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		$cols = $wpdb->get_col( "SHOW COLUMNS FROM `$t`" );
-		if ( ! in_array( 'link_status', $cols, true ) ) {
+
+		$to_add = [
+			'link_status'     => "VARCHAR(10) DEFAULT ''",
+			'link_checked_at' => "DATETIME DEFAULT NULL",
+			'post_count'      => "SMALLINT NOT NULL DEFAULT 0",
+			'source_type'     => "VARCHAR(32) NOT NULL DEFAULT 'webpage'",
+			'journal'         => "VARCHAR(500) DEFAULT NULL",
+			'volume'          => "VARCHAR(50) DEFAULT NULL",
+			'issue'           => "VARCHAR(50) DEFAULT NULL",
+			'pages'           => "VARCHAR(50) DEFAULT NULL",
+			'publisher'       => "VARCHAR(500) DEFAULT NULL",
+			'place'           => "VARCHAR(255) DEFAULT NULL",
+			'edition'         => "VARCHAR(50) DEFAULT NULL",
+			'doi'             => "VARCHAR(255) DEFAULT NULL",
+		];
+
+		$needs_recount = false;
+		foreach ( $to_add as $col => $def ) {
+			if ( in_array( $col, $cols, true ) ) continue;
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.DirectDatabaseQuery.SchemaChange,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-			$wpdb->query( "ALTER TABLE `$t` ADD COLUMN link_status VARCHAR(10) DEFAULT ''" );
+			$wpdb->query( "ALTER TABLE `$t` ADD COLUMN `$col` $def" );
+			if ( $col === 'post_count' ) $needs_recount = true;
 		}
-		if ( ! in_array( 'link_checked_at', $cols, true ) ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.DirectDatabaseQuery.SchemaChange,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-			$wpdb->query( "ALTER TABLE `$t` ADD COLUMN link_checked_at DATETIME DEFAULT NULL" );
-		}
-		if ( ! in_array( 'post_count', $cols, true ) ) {
-			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.DirectDatabaseQuery.SchemaChange,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-			$wpdb->query( "ALTER TABLE `$t` ADD COLUMN post_count SMALLINT NOT NULL DEFAULT 0" );
-			$this->recalculate_all_post_counts();
+
+		// Only run recount if a table that already had data is being
+		// retrofitted with post_count. Fresh tables are empty so this
+		// would just be wasted work.
+		if ( $needs_recount ) {
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			$row_count = (int) $wpdb->get_var( "SELECT COUNT(*) FROM `$t`" );
+			if ( $row_count > 0 ) {
+				$this->recalculate_all_post_counts();
+			}
 		}
 	}
 
@@ -373,7 +439,7 @@ final class CiteKit_Manager {
 			return; // localize already done — skip the shared localize below
 		}
 
-		// ── Shared localize for editor + getting-started ──────────────────────
+// ── Shared localize for editor + getting-started ──────────────────────
 		wp_localize_script( 'citekit-admin', 'citekitAjax', [
 			'ajax_url'          => admin_url( 'admin-ajax.php' ),
 			'nonce'             => wp_create_nonce( 'citekit_lib_nonce' ),
@@ -383,6 +449,17 @@ final class CiteKit_Manager {
 			'post_id'           => $post_id,
 			'existingIds'       => [],
 		] );
+
+		// Source-type → fields map for CiteBox. Injected here (during the
+		// normal enqueue cycle) rather than inside render_meta_box, because
+		// metaboxes render after admin_enqueue_scripts has already fired.
+		if ( $is_editor ) {
+			wp_add_inline_script(
+				'citekit-admin',
+				'window.citekitSourceTypeFields = ' . wp_json_encode( $this->source_type_fields() ) . ';',
+				'before'
+			);
+		}
 	}
 
 	// ─────────────────────────────────────────────────────────────────────────
@@ -459,10 +536,10 @@ final class CiteKit_Manager {
 		add_meta_box( 'citekit_citations', 'CiteBox', [ $this, 'render_meta_box' ], [ 'post', 'page' ] );
 	}
 
-	public function render_meta_box( WP_Post $post ): void {
+public function render_meta_box( WP_Post $post ): void {
 		$ids = $this->extract_ids( $post->post_content );
 		if ( ! $ids ) {
-			echo '<p>No <code>[cite]</code> shortcodes found in this post.</p>';
+			echo '<p>' . esc_html__( 'No [cite] shortcodes found in this post.', 'citation-reference-manager' ) . '</p>';
 			return;
 		}
 
@@ -470,82 +547,224 @@ final class CiteKit_Manager {
 		$t = $wpdb->prefix . self::TABLE;
 		wp_nonce_field( 'citekit_box_nonce', 'citekit_box_nonce' );
 
-		echo '<table class="widefat striped citebox">
-			<thead><tr>
-				<th style="width:100px">ID</th>
-				<th>Author</th><th>Title</th>
-				<th style="width:80px">Year</th><th>URL</th>
-				<th style="width:90px">Actions</th>
-			</tr></thead><tbody>';
+		$type_labels  = $this->source_type_labels();
+		$type_fields  = $this->source_type_fields();
+		$extra_labels = [
+			'journal'   => __( 'Journal / Container', 'citation-reference-manager' ),
+			'volume'    => __( 'Volume',              'citation-reference-manager' ),
+			'issue'     => __( 'Issue',               'citation-reference-manager' ),
+			'pages'     => __( 'Pages',               'citation-reference-manager' ),
+			'publisher' => __( 'Publisher',           'citation-reference-manager' ),
+			'place'     => __( 'Place',               'citation-reference-manager' ),
+			'edition'   => __( 'Edition',             'citation-reference-manager' ),
+			'doi'       => __( 'DOI',                 'citation-reference-manager' ),
+		];
+
+		echo '<table class="widefat striped citebox"><thead><tr>'
+			. '<th style="width:100px">' . esc_html__( 'ID', 'citation-reference-manager' ) . '</th>'
+			. '<th>' . esc_html__( 'Author(s)', 'citation-reference-manager' ) . '</th>'
+			. '<th>' . esc_html__( 'Title', 'citation-reference-manager' ) . '</th>'
+			. '<th style="width:80px">' . esc_html__( 'Year', 'citation-reference-manager' ) . '</th>'
+			. '<th>' . esc_html__( 'URL', 'citation-reference-manager' ) . '</th>'
+			. '<th style="width:160px">' . esc_html__( 'Actions', 'citation-reference-manager' ) . '</th>'
+			. '</tr></thead><tbody>';
 
 		foreach ( $ids as $u ) {
 			$r = $wpdb->get_row( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-				"SELECT * FROM `$t` WHERE uuid=%s", $u ) )
-			     ?: (object)[ 'author' => '', 'title' => '', 'year' => '', 'url' => '' ];
+				"SELECT * FROM `$t` WHERE uuid=%s", $u ) );
 
-			$short = strlen( $u ) > 13 ? substr( $u, 0, 8 ) . '…' : $u;
+			// Default object so first-time citations render cleanly.
+			if ( ! $r ) {
+				$r = (object) [
+					'author' => '', 'title' => '', 'year' => '', 'url' => '',
+					'source_type' => 'webpage',
+					'journal' => '', 'volume' => '', 'issue' => '', 'pages' => '',
+					'publisher' => '', 'place' => '', 'edition' => '', 'doi' => '',
+				];
+			}
 
+			$short        = strlen( $u ) > 13 ? substr( $u, 0, 8 ) . '…' : $u;
+			$current_type = $r->source_type ?: 'webpage';
+
+			// Main row
 			printf(
 				'<tr class="citebox" data-uuid="%1$s">
 				   <td><span class="ck-ref-id" title="%1$s">%6$s</span></td>
-				   <td><input name="ck_author[%1$s]" value="%2$s" class="regular-text"></td>
+				   <td><input name="ck_author[%1$s]" value="%2$s" class="regular-text" placeholder="%7$s"></td>
 				   <td><input name="ck_title[%1$s]"  value="%3$s" class="regular-text"></td>
 				   <td><input name="ck_year[%1$s]"   value="%4$s" style="width:70px"></td>
 				   <td><input name="ck_url[%1$s]"    value="%5$s" class="regular-text"></td>
-				   <td><button type="button" class="button ck-remove" data-uuid="%1$s">Remove</button></td>
+				   <td>
+				     <button type="button" class="button ck-toggle-more" data-uuid="%1$s" aria-expanded="false">%8$s</button>
+				     <button type="button" class="button ck-remove" data-uuid="%1$s">%9$s</button>
+				     <input type="hidden" name="ck_more_touched[%1$s]" value="0" class="ck-more-touched">
+				   </td>
 				 </tr>',
-				esc_attr( $u ), esc_attr( $r->author ), esc_attr( $r->title ),
-				esc_attr( $r->year ), esc_attr( $r->url ), esc_html( $short )
+				esc_attr( $u ),
+				esc_attr( $r->author ),
+				esc_attr( $r->title ),
+				esc_attr( $r->year ),
+				esc_attr( $r->url ),
+				esc_html( $short ),
+				esc_attr__( 'Smith, J.; Doe, A.', 'citation-reference-manager' ),
+				esc_html__( 'More fields', 'citation-reference-manager' ),
+				esc_html__( 'Remove', 'citation-reference-manager' )
 			);
+
+			// Hidden "more fields" row, collapsed by default.
+			echo '<tr class="citebox-more" data-uuid="' . esc_attr( $u ) . '" hidden>';
+			echo '<td colspan="6"><div class="ck-more-fields">';
+
+			// Source type selector (always full width)
+			echo '<div class="ck-field-group ck-field-group--full">';
+			echo '<label>' . esc_html__( 'Source type', 'citation-reference-manager' ) . '</label>';
+			echo '<select name="ck_source_type[' . esc_attr( $u ) . ']" class="ck-source-type" data-uuid="' . esc_attr( $u ) . '">';
+			foreach ( $type_labels as $val => $label ) {
+				printf(
+					'<option value="%s"%s>%s</option>',
+					esc_attr( $val ),
+					selected( $current_type, $val, false ),
+					esc_html( $label )
+				);
+			}
+			echo '</select>';
+			echo '</div>';
+
+			// Optional fields. All rendered, but hidden by default unless
+			// the current source type uses them. JS shows/hides on change.
+			foreach ( $extra_labels as $field => $label ) {
+				$used_in = [];
+				foreach ( $type_fields as $type => $fields ) {
+					if ( in_array( $field, $fields, true ) ) $used_in[] = $type;
+				}
+				$visible = in_array( $current_type, $used_in, true );
+
+				printf(
+					'<div class="ck-field-group ck-field-%s" data-used-in="%s" %s>'
+					. '<label>%s</label>'
+					. '<input name="ck_%s[%s]" value="%s" class="regular-text">'
+					. '</div>',
+					esc_attr( $field ),
+					esc_attr( implode( ',', $used_in ) ),
+					$visible ? '' : 'hidden',
+					esc_html( $label ),
+					esc_attr( $field ),
+					esc_attr( $u ),
+					esc_attr( $r->{$field} ?? '' )
+				);
+			}
+
+			echo '</div></td></tr>';
 		}
 
 		echo '</tbody></table>';
 	}
 
-	public function save_meta_box( int $post_id ): void {
+public function save_meta_box( int $post_id ): void {
 		if (
 			empty( $_POST['citekit_box_nonce'] ) ||
 			! wp_verify_nonce( sanitize_text_field( wp_unslash( $_POST['citekit_box_nonce'] ) ), 'citekit_box_nonce' ) ||
 			! current_user_can( 'edit_post', $post_id )
 		) { return; }
 
+		// Base four fields (unchanged behaviour)
 		$authors = isset( $_POST['ck_author'] ) ? array_map( 'sanitize_text_field', wp_unslash( $_POST['ck_author'] ) ) : [];
 		$titles  = isset( $_POST['ck_title']  ) ? array_map( 'sanitize_text_field', wp_unslash( $_POST['ck_title']  ) ) : [];
 		$years   = isset( $_POST['ck_year']   ) ? array_map( 'sanitize_text_field', wp_unslash( $_POST['ck_year']   ) ) : [];
 		$urls    = isset( $_POST['ck_url']    ) ? array_map( 'esc_url_raw',         wp_unslash( $_POST['ck_url']    ) ) : [];
+
+		// New v3.2.0 fields
+		$types      = isset( $_POST['ck_source_type'] ) ? array_map( 'sanitize_text_field', wp_unslash( $_POST['ck_source_type'] ) ) : [];
+		$journals   = isset( $_POST['ck_journal']     ) ? array_map( 'sanitize_text_field', wp_unslash( $_POST['ck_journal']     ) ) : [];
+		$volumes    = isset( $_POST['ck_volume']      ) ? array_map( 'sanitize_text_field', wp_unslash( $_POST['ck_volume']      ) ) : [];
+		$issues     = isset( $_POST['ck_issue']       ) ? array_map( 'sanitize_text_field', wp_unslash( $_POST['ck_issue']       ) ) : [];
+		$pages_in   = isset( $_POST['ck_pages']       ) ? array_map( 'sanitize_text_field', wp_unslash( $_POST['ck_pages']       ) ) : [];
+		$publishers = isset( $_POST['ck_publisher']   ) ? array_map( 'sanitize_text_field', wp_unslash( $_POST['ck_publisher']   ) ) : [];
+		$places     = isset( $_POST['ck_place']       ) ? array_map( 'sanitize_text_field', wp_unslash( $_POST['ck_place']       ) ) : [];
+		$editions   = isset( $_POST['ck_edition']     ) ? array_map( 'sanitize_text_field', wp_unslash( $_POST['ck_edition']     ) ) : [];
+		$dois       = isset( $_POST['ck_doi']         ) ? array_map( 'sanitize_text_field', wp_unslash( $_POST['ck_doi']         ) ) : [];
 
 		global $wpdb;
 		$t    = $wpdb->prefix . self::TABLE;
 		$post = get_post( $post_id );
 		$ids  = $this->extract_ids( $post->post_content );
 
+// "Touched" flags — only present rows where the user actually
+		// interacted with the More Fields disclosure get their source_type
+		// and 8 extras written. Otherwise we'd overwrite values the sidebar
+		// just saved via AJAX (since save_meta_box runs after sidebar save).
+		$touched = isset( $_POST['ck_more_touched'] ) && is_array( $_POST['ck_more_touched'] )
+			? array_map( 'sanitize_text_field', wp_unslash( $_POST['ck_more_touched'] ) )
+			: [];
+
 		foreach ( $ids as $u ) {
-			$author = sanitize_text_field( $authors[ $u ] ?? '' );
-			$title  = sanitize_text_field( $titles[ $u ]  ?? '' );
-			$year   = sanitize_text_field( $years[ $u ]   ?? '' );
-			$url    = esc_url_raw(         $urls[ $u ]    ?? '' );
+			$row_touched = isset( $touched[ $u ] ) && $touched[ $u ] === '1';
+
+			// Base four fields always save (unchanged behaviour).
+			$data = [
+				'author' => sanitize_text_field( $authors[ $u ] ?? '' ),
+				'title'  => sanitize_text_field( $titles[ $u ]  ?? '' ),
+				'year'   => sanitize_text_field( $years[ $u ]   ?? '' ),
+				'url'    => esc_url_raw(         $urls[ $u ]    ?? '' ),
+			];
+
+			// Extras only save if the user touched the More Fields disclosure
+			// for this row. Otherwise we leave source_type and extras alone
+			// (the sidebar may have written them moments ago).
+			if ( $row_touched ) {
+				$type = sanitize_text_field( $types[ $u ] ?? 'webpage' );
+				if ( ! in_array( $type, self::SOURCE_TYPES, true ) ) $type = 'webpage';
+
+				$data['source_type'] = $type;
+				$data['journal']     = sanitize_text_field( $journals[ $u ]   ?? '' );
+				$data['volume']      = sanitize_text_field( $volumes[ $u ]    ?? '' );
+				$data['issue']       = sanitize_text_field( $issues[ $u ]     ?? '' );
+				$data['pages']       = sanitize_text_field( $pages_in[ $u ]   ?? '' );
+				$data['publisher']   = sanitize_text_field( $publishers[ $u ] ?? '' );
+				$data['place']       = sanitize_text_field( $places[ $u ]     ?? '' );
+				$data['edition']     = sanitize_text_field( $editions[ $u ]   ?? '' );
+				$data['doi']         = sanitize_text_field( $dois[ $u ]       ?? '' );
+			}
+
+			// Build INSERT ... ON DUPLICATE KEY UPDATE. We preserve existing
+			// non-empty values when the form submits empties (legacy
+			// behaviour), except source_type which always overwrites because
+			// it's driven by an explicit dropdown — but source_type is only
+			// in $data when $row_touched is true.
+			$cols         = array_keys( $data );
+			$placeholders = implode( ', ', array_fill( 0, count( $cols ) + 1, '%s' ) );
+			$col_list     = '`' . implode( '`, `', array_merge( [ 'uuid' ], $cols ) ) . '`';
+
+			$updates     = [];
+			$update_args = [];
+			foreach ( $data as $col => $val ) {
+				if ( $col === 'source_type' ) {
+					$updates[]     = "`$col` = %s";
+					$update_args[] = $val;
+				} else {
+					$updates[]     = "`$col` = IF(%s != '', %s, `$col`)";
+					$update_args[] = $val;
+					$update_args[] = $val;
+				}
+			}
+
+			$sql  = "INSERT INTO `$t` ($col_list) VALUES ($placeholders) "
+			      . "ON DUPLICATE KEY UPDATE " . implode( ', ', $updates );
+			$args = array_merge( [ $u ], array_values( $data ), $update_args );
 
 			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-			$wpdb->query( $wpdb->prepare(
-				"INSERT INTO `$t` (uuid, author, title, year, url)
-				 VALUES (%s, %s, %s, %s, %s)
-				 ON DUPLICATE KEY UPDATE
-				   author = IF(%s != '', %s, author),
-				   title  = IF(%s != '', %s, title),
-				   year   = IF(%s != '', %s, year),
-				   url    = IF(%s != '', %s, url)",
-				$u, $author, $title, $year, $url,
-				$author, $author,
-				$title,  $title,
-				$year,   $year,
-				$url,    $url
-			) );
+			$wpdb->query( $wpdb->prepare( $sql, $args ) );
 		}
 	}
 
-	// ─────────────────────────────────────────────────────────────────────────
-	// AJAX — post editor
-	// ─────────────────────────────────────────────────────────────────────────
+		
+	
+	
+	
+	
+	
+	
+	
 
 	public function ajax_remove_cite(): void {
 		check_ajax_referer( 'citekit_box_nonce', 'nonce' );
@@ -611,7 +830,7 @@ final class CiteKit_Manager {
 	/**
 	 * Block editor: fetch citation metadata by UUID for click-to-edit.
 	 */
-	public function ajax_get_citation(): void {
+public function ajax_get_citation(): void {
 		check_ajax_referer( 'citekit_box_nonce', 'nonce' );
 		if ( ! current_user_can( 'edit_posts' ) ) wp_send_json_error();
 
@@ -621,21 +840,32 @@ final class CiteKit_Manager {
 		global $wpdb;
 		$t = $wpdb->prefix . self::TABLE;
 		$row = $wpdb->get_row( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-			"SELECT uuid, author, title, year, url FROM `$t` WHERE uuid = %s",
+			"SELECT uuid, author, title, year, url, source_type, journal, volume, issue, pages, publisher, place, edition, doi
+			 FROM `$t` WHERE uuid = %s",
 			$uuid
 		), ARRAY_A );
 
+		$empty = [
+			'author' => '', 'title' => '', 'year' => '', 'url' => '',
+			'source_type' => 'webpage',
+			'journal' => '', 'volume' => '', 'issue' => '', 'pages' => '',
+			'publisher' => '', 'place' => '', 'edition' => '', 'doi' => '',
+		];
+
 		if ( ! $row ) {
-			wp_send_json_success( [ 'author' => '', 'title' => '', 'year' => '', 'url' => '' ] );
+			wp_send_json_success( $empty );
 			return;
 		}
 
-		wp_send_json_success( [
-			'author' => $row['author'] ?? '',
-			'title'  => $row['title']  ?? '',
-			'year'   => $row['year']   ?? '',
-			'url'    => $row['url']    ?? '',
-		] );
+		// Normalise nulls → empty strings; preserve source_type default.
+		$out = [];
+		foreach ( $empty as $k => $default ) {
+			$out[ $k ] = $row[ $k ] !== null ? (string) $row[ $k ] : $default;
+		}
+		// source_type must never be empty.
+		if ( $out['source_type'] === '' ) $out['source_type'] = 'webpage';
+
+		wp_send_json_success( $out );
 	}
 
 	/**
@@ -643,34 +873,68 @@ final class CiteKit_Manager {
 	 * Uses INSERT ... ON DUPLICATE KEY UPDATE so it works whether the
 	 * row already exists (re-editing) or is brand new.
 	 */
-	public function ajax_save_citation(): void {
+public function ajax_save_citation(): void {
 		check_ajax_referer( 'citekit_box_nonce', 'nonce' );
 		if ( ! current_user_can( 'edit_posts' ) ) wp_send_json_error();
 
-		$uuid   = sanitize_text_field( wp_unslash( $_POST['uuid']   ?? '' ) );
-		$author = sanitize_text_field( wp_unslash( $_POST['author'] ?? '' ) );
-		$title  = sanitize_text_field( wp_unslash( $_POST['title']  ?? '' ) );
-		$year   = sanitize_text_field( wp_unslash( $_POST['year']   ?? '' ) );
-		$url    = esc_url_raw(         wp_unslash( $_POST['url']    ?? '' ) );
-
+		$uuid = sanitize_text_field( wp_unslash( $_POST['uuid'] ?? '' ) );
 		if ( ! $uuid ) wp_send_json_error( 'Missing UUID.' );
+
+		// Backward compatible: if a caller (toolbar popover) only sends the
+		// four basics, the extras default to empty strings and the IF()
+		// preservation logic below leaves stored values untouched.
+		$type = sanitize_text_field( wp_unslash( $_POST['source_type'] ?? 'webpage' ) );
+		if ( ! in_array( $type, self::SOURCE_TYPES, true ) ) $type = 'webpage';
+
+		$data = [
+			'author'      => sanitize_text_field( wp_unslash( $_POST['author']    ?? '' ) ),
+			'title'       => sanitize_text_field( wp_unslash( $_POST['title']     ?? '' ) ),
+			'year'        => sanitize_text_field( wp_unslash( $_POST['year']      ?? '' ) ),
+			'url'         => esc_url_raw(         wp_unslash( $_POST['url']       ?? '' ) ),
+			'source_type' => $type,
+			'journal'     => sanitize_text_field( wp_unslash( $_POST['journal']   ?? '' ) ),
+			'volume'      => sanitize_text_field( wp_unslash( $_POST['volume']    ?? '' ) ),
+			'issue'       => sanitize_text_field( wp_unslash( $_POST['issue']     ?? '' ) ),
+			'pages'       => sanitize_text_field( wp_unslash( $_POST['pages']     ?? '' ) ),
+			'publisher'   => sanitize_text_field( wp_unslash( $_POST['publisher'] ?? '' ) ),
+			'place'       => sanitize_text_field( wp_unslash( $_POST['place']     ?? '' ) ),
+			'edition'     => sanitize_text_field( wp_unslash( $_POST['edition']   ?? '' ) ),
+			'doi'         => sanitize_text_field( wp_unslash( $_POST['doi']       ?? '' ) ),
+		];
+
+		// If source_type wasn't explicitly sent (e.g. legacy popover save),
+		// don't overwrite the stored one — leave it alone.
+		$type_was_sent = isset( $_POST['source_type'] );
 
 		global $wpdb;
 		$t = $wpdb->prefix . self::TABLE;
-		$wpdb->query( $wpdb->prepare( // phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-			"INSERT INTO `$t` (uuid, author, title, year, url)
-			 VALUES (%s, %s, %s, %s, %s)
-			 ON DUPLICATE KEY UPDATE
-			   author = IF(%s != '', %s, author),
-			   title  = IF(%s != '', %s, title),
-			   year   = IF(%s != '', %s, year),
-			   url    = IF(%s != '', %s, url)",
-			$uuid, $author, $title, $year, $url,
-			$author, $author,
-			$title,  $title,
-			$year,   $year,
-			$url,    $url
-		) );
+
+		$cols         = array_keys( $data );
+		$placeholders = implode( ', ', array_fill( 0, count( $cols ) + 1, '%s' ) );
+		$col_list     = '`' . implode( '`, `', array_merge( [ 'uuid' ], $cols ) ) . '`';
+
+		$updates     = [];
+		$update_args = [];
+		foreach ( $data as $col => $val ) {
+			if ( $col === 'source_type' ) {
+				if ( $type_was_sent ) {
+					$updates[]     = "`$col` = %s";
+					$update_args[] = $val;
+				}
+				// else: omit from UPDATE clause entirely
+			} else {
+				$updates[]     = "`$col` = IF(%s != '', %s, `$col`)";
+				$update_args[] = $val;
+				$update_args[] = $val;
+			}
+		}
+
+		$sql  = "INSERT INTO `$t` ($col_list) VALUES ($placeholders) "
+		      . "ON DUPLICATE KEY UPDATE " . implode( ', ', $updates );
+		$args = array_merge( [ $uuid ], array_values( $data ), $update_args );
+
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$wpdb->query( $wpdb->prepare( $sql, $args ) );
 
 		wp_send_json_success();
 	}
@@ -1028,12 +1292,13 @@ public function create_example_post(): void {
 
 	public function register_settings(): void {
 		register_setting( 'citekit_settings', 'citekit_bib_style', [
-			'type'              => 'string',
-			'sanitize_callback' => function( $val ) {
-				return in_array( $val, self::STYLES, true ) ? $val : 'apa';
-			},
-			'default' => 'apa',
-		] );
+					'type'              => 'string',
+					'sanitize_callback' => function( $val ) {
+						$allowed = apply_filters( 'citekit_allowed_styles', self::STYLES );
+						return in_array( $val, $allowed, true ) ? $val : 'apa';
+					},
+					'default' => 'apa',
+				] );
 		register_setting( 'citekit_settings', 'citekit_bib_title', [
 			'type'              => 'string',
 			'sanitize_callback' => 'sanitize_text_field',
@@ -2090,7 +2355,14 @@ public function sc_bibliography( array $atts, ?string $content = null ): string 
 	$default_style = get_option( 'citekit_bib_style', 'apa' );
 	$default_title = get_option( 'citekit_bib_title', 'Works Cited' );
 	$atts  = shortcode_atts( [ 'style' => $default_style, 'title' => $default_title ], $atts );
-	$style = in_array( strtolower( $atts['style'] ), self::STYLES, true ) ? strtolower( $atts['style'] ) : $default_style;
+	/**
+	 * Filter the list of allowed bibliography styles. CiteKit Pro hooks
+	 * this to register user-defined styles from the citation style builder.
+	 *
+	 * @param string[] $styles Array of style keys.
+	 */
+	$allowed = apply_filters( 'citekit_allowed_styles', self::STYLES );
+	$style   = in_array( strtolower( $atts['style'] ), $allowed, true ) ? strtolower( $atts['style'] ) : $default_style;
 	$title = trim( $atts['title'] );
 	$powered_by = '<div style="margin-top:12px;padding-top:10px;border-top:1px solid #f3f4f6;text-align:right"><a href="https://citekit.com" target="_blank" rel="noopener" style="font-size:11px;color:#9ca3af;text-decoration:none">Powered by CiteKit</a></div>';
 	if ( $content !== null && trim( $content ) !== '' ) {
@@ -2224,19 +2496,411 @@ public function sc_bibliography( array $atts, ?string $content = null ): string 
 		return strlen( $display ) > $max ? substr( $display, 0, $max ) . '…' : $display;
 	}
 
-	private function format_entry( stdClass $r, string $s, string $uuid = '' ): string {
-		$back = $uuid ? ' <a href="#ref-' . esc_attr( $uuid ) . '">↩︎</a>' : '';
+	/**
+	 * Render a single bibliography entry, per style and per source type.
+	 *
+	 * Authors are stored as a delimited string ("Smith, Jane; Doe, John")
+	 * and reformatted at render time per the conventions of each style.
+	 * The optional fields (journal, volume, issue, pages, publisher, place,
+	 * edition, DOI) are only emitted when filled in, so a citation with
+	 * only the four base fields still renders cleanly as a webpage.
+	 */
+	private function format_entry( stdClass $r, string $style, string $uuid = '' ): string {
+		$type = isset( $r->source_type ) && $r->source_type ? $r->source_type : 'webpage';
+
+		$back = $uuid ? ' <a class="ref-back" href="#ref-' . esc_attr( $uuid ) . '">↩︎</a>' : '';
 		$link = $r->url
 			? '<div class="ref-links"><a class="ref-link" href="' . esc_url( $r->url ) . '">' . esc_html( $r->url ) . '</a>' . $back . '</div>'
 			: $back;
-		switch ( $s ) {
-			case 'mla':        return esc_html( $r->author ) . '. "' . esc_html( $r->title ) . '." ' . esc_html( $r->year ) . '. ' . $link;
-			case 'chicago-ad': return esc_html( $r->author ) . '. ' . esc_html( $r->year ) . '. "' . esc_html( $r->title ) . '." ' . $link;
-			case 'chicago-nb': return esc_html( $r->author ) . ', "' . esc_html( $r->title ) . '" (' . esc_html( $r->year ) . '), ' . $link . '.';
-			case 'harvard':    return esc_html( $r->author ) . ' (' . esc_html( $r->year ) . ') ' . esc_html( $r->title ) . '. Available at: ' . $link;
-			case 'ieee':       return esc_html( $r->author ) . ', "' . esc_html( $r->title ) . '," ' . $link . ', ' . esc_html( $r->year ) . '.';
-			default:           return esc_html( $r->author ) . '. (' . esc_html( $r->year ) . '). <em>' . esc_html( $r->title ) . '.</em> ' . $link;
+
+		$author = $this->format_authors( (string) ( $r->author ?? '' ), $style );
+
+		$out = '';
+		switch ( $style ) {
+			case 'apa':        $out = $this->fmt_apa(        $r, $type, $author, $link ); break;
+			case 'mla':        $out = $this->fmt_mla(        $r, $type, $author, $link ); break;
+			case 'chicago-ad': $out = $this->fmt_chicago_ad( $r, $type, $author, $link ); break;
+			case 'chicago-nb': $out = $this->fmt_chicago_nb( $r, $type, $author, $link ); break;
+			case 'harvard':    $out = $this->fmt_harvard(    $r, $type, $author, $link ); break;
+			case 'ieee':       $out = $this->fmt_ieee(       $r, $type, $author, $link ); break;
+			default:           $out = $this->fmt_apa(        $r, $type, $author, $link );
 		}
+
+		$out = '<span class="ck-bib-entry ck-bib-' . esc_attr( $style ) . ' ck-bib-type-' . esc_attr( $type ) . '">' . $out . '</span>';
+
+		/**
+		 * Filter the fully-rendered bibliography entry HTML.
+		 *
+		 * CiteKit Pro hooks this to inject user-defined templates from the
+		 * citation style builder. Themes can also use it to override the
+		 * default rendering entirely.
+		 *
+		 * @param string   $out   Rendered HTML.
+		 * @param stdClass $r     Reference row from the citations table.
+		 * @param string   $style Style key (apa, mla, chicago-ad, …).
+		 * @param string   $uuid  Citation UUID.
+		 */
+		return apply_filters( 'citekit_format_entry', $out, $r, $style, $uuid );
+	}
+
+	/**
+	 * "Smith, Jane; Doe, John" → style-appropriate author string.
+	 * First author inverted (Last, First) in MLA / Chicago / APA / Harvard.
+	 * IEEE uses "F. Last" throughout.
+	 */
+	private function format_authors( string $raw, string $style ): string {
+		$raw = trim( $raw );
+		if ( $raw === '' ) return '';
+
+		$parts = array_filter( array_map( 'trim', preg_split( '/\s*;\s*/', $raw ) ) );
+		if ( ! $parts ) return '';
+
+		if ( $style === 'ieee' ) {
+			$formatted = array_map( [ $this, 'author_to_initials_first' ], $parts );
+			return $this->join_authors_oxford( array_map( 'esc_html', $formatted ), 'ieee' );
+		}
+
+		// Other styles: first author "Last, First", subsequent "First Last".
+		$first = $this->normalize_last_first( array_shift( $parts ) );
+
+		if ( ! $parts ) {
+			return esc_html( $first );
+		}
+
+		$rest = array_map( [ $this, 'normalize_first_last' ], $parts );
+		return $this->join_authors_oxford( array_map( 'esc_html', array_merge( [ $first ], $rest ) ), $style );
+	}
+
+	private function normalize_last_first( string $name ): string {
+		$name = trim( $name );
+		if ( $name === '' ) return '';
+		if ( strpos( $name, ',' ) !== false ) return $name;
+		$bits = preg_split( '/\s+/', $name );
+		if ( count( $bits ) < 2 ) return $name;
+		$last = array_pop( $bits );
+		return $last . ', ' . implode( ' ', $bits );
+	}
+
+	private function normalize_first_last( string $name ): string {
+		$name = trim( $name );
+		if ( $name === '' ) return '';
+		if ( strpos( $name, ',' ) === false ) return $name;
+		$parts = array_map( 'trim', explode( ',', $name, 2 ) );
+		if ( count( $parts ) !== 2 || $parts[1] === '' ) return $parts[0];
+		return $parts[1] . ' ' . $parts[0];
+	}
+
+	private function author_to_initials_first( string $name ): string {
+		$name = trim( $name );
+		if ( $name === '' ) return '';
+		if ( strpos( $name, ',' ) !== false ) {
+			$parts = array_map( 'trim', explode( ',', $name, 2 ) );
+			$last  = $parts[0];
+			$rest  = $parts[1] ?? '';
+		} else {
+			$bits = preg_split( '/\s+/', $name );
+			$last = array_pop( $bits );
+			$rest = implode( ' ', $bits );
+		}
+		$initials = '';
+		foreach ( preg_split( '/\s+/', $rest ) as $b ) {
+			if ( $b === '' ) continue;
+			$initials .= mb_strtoupper( mb_substr( $b, 0, 1 ) ) . '. ';
+		}
+		return trim( $initials . $last );
+	}
+
+	private function join_authors_oxford( array $names, string $style ): string {
+		$n = count( $names );
+		if ( $n === 0 ) return '';
+		if ( $n === 1 ) return $names[0];
+		if ( $n === 2 ) {
+			$conj = ( $style === 'apa' ) ? ' &amp; ' : ' and ';
+			return $names[0] . $conj . $names[1];
+		}
+		$last = array_pop( $names );
+		$conj = ( $style === 'apa' ) ? ', &amp; ' : ', and ';
+		return implode( ', ', $names ) . $conj . $last;
+	}
+
+	// ── Per-style renderers. Each branches on source type. ─────────────────
+
+	private function fmt_apa( stdClass $r, string $type, string $author, string $link ): string {
+		$title = esc_html( $r->title );
+		$year  = $r->year ? '(' . esc_html( $r->year ) . ')' : '(n.d.)';
+		$out   = '';
+		if ( $author !== '' ) $out .= $author . '. ';
+		$out .= $year . '. ';
+
+		switch ( $type ) {
+			case 'journal-article':
+				$out .= $title . '. ';
+				if ( $r->journal ) $out .= '<em>' . esc_html( $r->journal ) . '</em>';
+				if ( $r->volume )  $out .= ', <em>' . esc_html( $r->volume ) . '</em>';
+				if ( $r->issue )   $out .= '(' . esc_html( $r->issue ) . ')';
+				if ( $r->pages )   $out .= ', ' . esc_html( $r->pages );
+				$out .= '. ';
+				if ( $r->doi ) $out .= 'https://doi.org/' . esc_html( $r->doi ) . ' ';
+				$out .= $link;
+				break;
+			case 'book':
+				$out .= '<em>' . $title . '</em>';
+				if ( $r->edition ) $out .= ' (' . esc_html( $r->edition ) . ' ed.)';
+				$out .= '. ';
+				if ( $r->place )     $out .= esc_html( $r->place ) . ': ';
+				if ( $r->publisher ) $out .= esc_html( $r->publisher ) . '. ';
+				$out .= $link;
+				break;
+			case 'chapter':
+				$out .= $title . '. In ';
+				if ( $r->journal ) $out .= '<em>' . esc_html( $r->journal ) . '</em>';
+				if ( $r->pages )   $out .= ' (pp. ' . esc_html( $r->pages ) . ')';
+				$out .= '. ';
+				if ( $r->place )     $out .= esc_html( $r->place ) . ': ';
+				if ( $r->publisher ) $out .= esc_html( $r->publisher ) . '. ';
+				$out .= $link;
+				break;
+			case 'report':
+			case 'thesis':
+				$out .= '<em>' . $title . '</em>. ';
+				if ( $r->publisher ) $out .= esc_html( $r->publisher ) . '. ';
+				$out .= $link;
+				break;
+			case 'news':
+				$out .= $title . '. ';
+				if ( $r->journal ) $out .= '<em>' . esc_html( $r->journal ) . '</em>. ';
+				$out .= $link;
+				break;
+			default: // webpage
+				$out .= '<em>' . $title . '</em>. ' . $link;
+		}
+		return $out;
+	}
+
+	private function fmt_mla( stdClass $r, string $type, string $author, string $link ): string {
+		$title = esc_html( $r->title );
+		$year  = esc_html( $r->year );
+		$out   = '';
+		if ( $author !== '' ) $out .= $author . '. ';
+
+		switch ( $type ) {
+			case 'journal-article':
+				$out .= '&ldquo;' . $title . '.&rdquo; ';
+				if ( $r->journal ) $out .= '<em>' . esc_html( $r->journal ) . '</em>';
+				if ( $r->volume )  $out .= ', vol. ' . esc_html( $r->volume );
+				if ( $r->issue )   $out .= ', no. ' . esc_html( $r->issue );
+				if ( $year )       $out .= ', ' . $year;
+				if ( $r->pages )   $out .= ', pp. ' . esc_html( $r->pages );
+				$out .= '. ' . $link;
+				break;
+			case 'book':
+				$out .= '<em>' . $title . '</em>. ';
+				if ( $r->edition )   $out .= esc_html( $r->edition ) . ' ed., ';
+				if ( $r->publisher ) $out .= esc_html( $r->publisher );
+				if ( $year )         $out .= ', ' . $year;
+				$out .= '. ' . $link;
+				break;
+			case 'chapter':
+				$out .= '&ldquo;' . $title . '.&rdquo; ';
+				if ( $r->journal )   $out .= '<em>' . esc_html( $r->journal ) . '</em>, ';
+				if ( $r->publisher ) $out .= esc_html( $r->publisher );
+				if ( $year )         $out .= ', ' . $year;
+				if ( $r->pages )     $out .= ', pp. ' . esc_html( $r->pages );
+				$out .= '. ' . $link;
+				break;
+			case 'news':
+				$out .= '&ldquo;' . $title . '.&rdquo; ';
+				if ( $r->journal ) $out .= '<em>' . esc_html( $r->journal ) . '</em>';
+				if ( $year )       $out .= ', ' . $year;
+				$out .= '. ' . $link;
+				break;
+			case 'report':
+			case 'thesis':
+				$out .= '<em>' . $title . '</em>. ';
+				if ( $r->publisher ) $out .= esc_html( $r->publisher ) . ', ';
+				if ( $year )         $out .= $year . '. ';
+				$out .= $link;
+				break;
+			default: // webpage
+				$out .= '&ldquo;' . $title . '.&rdquo; ';
+				if ( $year ) $out .= $year . ', ';
+				$out .= $link;
+		}
+		return $out;
+	}
+
+	private function fmt_chicago_ad( stdClass $r, string $type, string $author, string $link ): string {
+		$title = esc_html( $r->title );
+		$year  = esc_html( $r->year );
+		$out   = '';
+		if ( $author !== '' ) $out .= $author . '. ';
+		if ( $year )          $out .= $year . '. ';
+
+		switch ( $type ) {
+			case 'journal-article':
+				$out .= '&ldquo;' . $title . '.&rdquo; ';
+				if ( $r->journal ) $out .= '<em>' . esc_html( $r->journal ) . '</em>';
+				if ( $r->volume )  $out .= ' ' . esc_html( $r->volume );
+				if ( $r->issue )   $out .= ', no. ' . esc_html( $r->issue );
+				if ( $r->pages )   $out .= ': ' . esc_html( $r->pages );
+				$out .= '. ';
+				if ( $r->doi ) $out .= 'https://doi.org/' . esc_html( $r->doi ) . '. ';
+				$out .= $link;
+				break;
+			case 'book':
+				$out .= '<em>' . $title . '</em>. ';
+				if ( $r->edition )   $out .= esc_html( $r->edition ) . ' ed. ';
+				if ( $r->place )     $out .= esc_html( $r->place ) . ': ';
+				if ( $r->publisher ) $out .= esc_html( $r->publisher ) . '. ';
+				$out .= $link;
+				break;
+			case 'chapter':
+				$out .= '&ldquo;' . $title . '.&rdquo; In ';
+				if ( $r->journal ) $out .= '<em>' . esc_html( $r->journal ) . '</em>';
+				if ( $r->pages )   $out .= ', ' . esc_html( $r->pages );
+				$out .= '. ';
+				if ( $r->place )     $out .= esc_html( $r->place ) . ': ';
+				if ( $r->publisher ) $out .= esc_html( $r->publisher ) . '. ';
+				$out .= $link;
+				break;
+			default: // webpage / news / report / thesis
+				$out .= '&ldquo;' . $title . '.&rdquo; ';
+				if ( $r->journal )   $out .= '<em>' . esc_html( $r->journal ) . '</em>. ';
+				if ( $r->publisher ) $out .= esc_html( $r->publisher ) . '. ';
+				$out .= $link;
+		}
+		return $out;
+	}
+
+	private function fmt_chicago_nb( stdClass $r, string $type, string $author, string $link ): string {
+		$title = esc_html( $r->title );
+		$year  = esc_html( $r->year );
+		$out   = '';
+		if ( $author !== '' ) $out .= $author . '. ';
+
+		switch ( $type ) {
+			case 'journal-article':
+				$out .= '&ldquo;' . $title . '.&rdquo; ';
+				if ( $r->journal ) $out .= '<em>' . esc_html( $r->journal ) . '</em>';
+				if ( $r->volume )  $out .= ' ' . esc_html( $r->volume );
+				if ( $r->issue )   $out .= ', no. ' . esc_html( $r->issue );
+				if ( $year )       $out .= ' (' . $year . ')';
+				if ( $r->pages )   $out .= ': ' . esc_html( $r->pages );
+				$out .= '. ';
+				if ( $r->doi ) $out .= 'https://doi.org/' . esc_html( $r->doi ) . '. ';
+				$out .= $link;
+				break;
+			case 'book':
+				$out .= '<em>' . $title . '</em>. ';
+				if ( $r->edition )   $out .= esc_html( $r->edition ) . ' ed. ';
+				if ( $r->place )     $out .= esc_html( $r->place ) . ': ';
+				if ( $r->publisher ) $out .= esc_html( $r->publisher );
+				if ( $year )         $out .= ', ' . $year;
+				$out .= '. ' . $link;
+				break;
+			case 'chapter':
+				$out .= '&ldquo;' . $title . '.&rdquo; In ';
+				if ( $r->journal ) $out .= '<em>' . esc_html( $r->journal ) . '</em>';
+				if ( $r->pages )   $out .= ', ' . esc_html( $r->pages );
+				$out .= '. ';
+				if ( $r->place )     $out .= esc_html( $r->place ) . ': ';
+				if ( $r->publisher ) $out .= esc_html( $r->publisher );
+				if ( $year )         $out .= ', ' . $year;
+				$out .= '. ' . $link;
+				break;
+			default: // webpage / news / report / thesis
+				$out .= '&ldquo;' . $title . '.&rdquo; ';
+				if ( $r->journal )   $out .= '<em>' . esc_html( $r->journal ) . '</em>. ';
+				if ( $r->publisher ) $out .= esc_html( $r->publisher ) . ', ';
+				if ( $year )         $out .= $year . '. ';
+				$out .= $link;
+		}
+		return $out;
+	}
+
+	private function fmt_harvard( stdClass $r, string $type, string $author, string $link ): string {
+		$title = esc_html( $r->title );
+		$year  = $r->year ? '(' . esc_html( $r->year ) . ')' : '(no date)';
+		$out   = '';
+		if ( $author !== '' ) $out .= $author . ' ';
+		$out .= $year . ' ';
+
+		switch ( $type ) {
+			case 'journal-article':
+				$out .= '&lsquo;' . $title . '&rsquo;, ';
+				if ( $r->journal ) $out .= '<em>' . esc_html( $r->journal ) . '</em>';
+				if ( $r->volume )  $out .= ', ' . esc_html( $r->volume );
+				if ( $r->issue )   $out .= '(' . esc_html( $r->issue ) . ')';
+				if ( $r->pages )   $out .= ', pp. ' . esc_html( $r->pages );
+				$out .= '. ';
+				if ( $r->doi ) $out .= 'doi: ' . esc_html( $r->doi ) . '. ';
+				$out .= $link;
+				break;
+			case 'book':
+				$out .= '<em>' . $title . '</em>. ';
+				if ( $r->edition )   $out .= esc_html( $r->edition ) . ' edn. ';
+				if ( $r->place )     $out .= esc_html( $r->place ) . ': ';
+				if ( $r->publisher ) $out .= esc_html( $r->publisher ) . '. ';
+				$out .= $link;
+				break;
+			case 'chapter':
+				$out .= '&lsquo;' . $title . '&rsquo;, in ';
+				if ( $r->journal )   $out .= '<em>' . esc_html( $r->journal ) . '</em>. ';
+				if ( $r->place )     $out .= esc_html( $r->place ) . ': ';
+				if ( $r->publisher ) $out .= esc_html( $r->publisher );
+				if ( $r->pages )     $out .= ', pp. ' . esc_html( $r->pages );
+				$out .= '. ' . $link;
+				break;
+			default: // webpage / news / report / thesis
+				$out .= '&lsquo;' . $title . '&rsquo;. ';
+				if ( $r->journal )   $out .= '<em>' . esc_html( $r->journal ) . '</em>. ';
+				if ( $r->publisher ) $out .= esc_html( $r->publisher ) . '. ';
+				$out .= 'Available at: ' . $link;
+		}
+		return $out;
+	}
+
+	private function fmt_ieee( stdClass $r, string $type, string $author, string $link ): string {
+		$title = esc_html( $r->title );
+		$year  = esc_html( $r->year );
+		$out   = '';
+		if ( $author !== '' ) $out .= $author . ', ';
+
+		switch ( $type ) {
+			case 'journal-article':
+				$out .= '&ldquo;' . $title . ',&rdquo; ';
+				if ( $r->journal ) $out .= '<em>' . esc_html( $r->journal ) . '</em>';
+				if ( $r->volume )  $out .= ', vol. ' . esc_html( $r->volume );
+				if ( $r->issue )   $out .= ', no. ' . esc_html( $r->issue );
+				if ( $r->pages )   $out .= ', pp. ' . esc_html( $r->pages );
+				if ( $year )       $out .= ', ' . $year;
+				$out .= '. ';
+				if ( $r->doi ) $out .= 'doi: ' . esc_html( $r->doi ) . '. ';
+				$out .= $link;
+				break;
+			case 'book':
+				$out .= '<em>' . $title . '</em>, ';
+				if ( $r->edition )   $out .= esc_html( $r->edition ) . ' ed. ';
+				if ( $r->place )     $out .= esc_html( $r->place ) . ': ';
+				if ( $r->publisher ) $out .= esc_html( $r->publisher );
+				if ( $year )         $out .= ', ' . $year;
+				$out .= '. ' . $link;
+				break;
+			case 'chapter':
+				$out .= '&ldquo;' . $title . ',&rdquo; in ';
+				if ( $r->journal )   $out .= '<em>' . esc_html( $r->journal ) . '</em>. ';
+				if ( $r->place )     $out .= esc_html( $r->place ) . ': ';
+				if ( $r->publisher ) $out .= esc_html( $r->publisher );
+				if ( $year )         $out .= ', ' . $year;
+				if ( $r->pages )     $out .= ', pp. ' . esc_html( $r->pages );
+				$out .= '. ' . $link;
+				break;
+			default: // webpage / news / report / thesis
+				$out .= '&ldquo;' . $title . ',&rdquo; ';
+				if ( $year ) $out .= $year . '. ';
+				$out .= '[Online]. Available: ' . $link;
+		}
+		return $out;
 	}
 }
 
@@ -2249,3 +2913,4 @@ new CiteKit_Blocks(
 	plugin_dir_url( __FILE__ ),
 	plugin_dir_path( __FILE__ )
 );
+
