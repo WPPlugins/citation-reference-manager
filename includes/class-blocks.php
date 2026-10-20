@@ -174,7 +174,7 @@ final class CiteKit_Blocks {
 		wp_localize_script( 'citekit-formats', 'citekitAjax', [
 			'ajax_url'          => admin_url( 'admin-ajax.php' ),
 			'citekit_box_nonce' => wp_create_nonce( 'citekit_box_nonce' ),
-			'premium'           => (bool) apply_filters( 'citekit_is_premium', false ),
+			'premium'           => CiteKit_Manager::licensed(),
 			'bibTitle'          => $this->manager->site_heading( $this->manager->default_style() ),
 		] );
 		// Source types, their fields and labels for the citation form.
@@ -186,7 +186,7 @@ final class CiteKit_Blocks {
 			'before'
 		);
 
-		if ( (bool) apply_filters( 'citekit_is_premium', false ) ) {
+		if ( CiteKit_Manager::licensed() ) {
 		wp_enqueue_script(
 			'citekit-doc-panel',
 			$this->url . 'assets/js/document-panel.js',
@@ -341,7 +341,7 @@ final class CiteKit_Blocks {
 			'methods'             => 'GET',
 			'callback'            => [ $this, 'rest_get_references' ],
 			'permission_callback' => function () {
-				return current_user_can( 'edit_posts' ) && (bool) apply_filters( 'citekit_is_premium', false );
+				return current_user_can( 'edit_posts' ) && CiteKit_Manager::licensed();
 			},
 			'args' => [
 				'search' => [ 'type' => 'string',  'sanitize_callback' => 'sanitize_text_field' ],

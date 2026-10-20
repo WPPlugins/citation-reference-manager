@@ -143,3 +143,8 @@ select.ck-as-inp{height:34px}
 }
 .ck-export-pop button:hover{background:#f0f0f1}
 .ck-as-drawer textarea.ck-as-inp{resize:vertical;min-height:120px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
+
+.ck-as-drawer textarea.ck-as-paste{min-height:104px;font-family:inherit;font-size:13.5px;line-height:1.5}
+.ck-as-paste-foot{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-top:8px}
+.ck-as-paste-foot .ck-as-hint{margin:0;font-size:13px;color:#3c434a}
+.ck-as-paste-foot .ck-as-btn{flex:none}

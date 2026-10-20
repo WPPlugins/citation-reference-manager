@@ -766,15 +766,15 @@ body.citekit-admin .wrap input[type="radio"]:focus-visible {
   text-overflow: ellipsis;
 }
 
+.ck-post-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 3px; }
+
 .ck-post-status {
-  font-size: 11px;
+  font-size: 12px;
   background: var(--ck-surface);
-  border: 1px solid var(--ck-border);
-  color: var(--ck-text-3);
-  padding: 1px 6px;
+  border: 1px solid var(--ck-border-2, #c3c4c7);
+  color: var(--ck-text-1);
+  padding: 1px 7px;
   border-radius: var(--ck-radius-md);
-  text-transform: capitalize;
-  margin-left: 6px;
 }
 
 .ck-post-edit {
@@ -1594,3 +1594,5 @@ body.citekit-admin .wrap a.ck-btn:not(.ck-btn-primary):hover {
 	#citekit_citations .ck-who { grid-template-columns: 1fr; }
 	#citekit_citations .ck-seg { justify-self: start; }
 }
+
+.ck-l2-cards .ck-card-act[hidden] { display: none; }

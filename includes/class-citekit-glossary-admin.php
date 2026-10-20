@@ -715,10 +715,12 @@ final class CiteKit_Glossary_Admin {
 		$this->guard( 'citekit_glossary_sync_now' );
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
 		$id  = (int) ( $_GET['id'] ?? 0 );
-		$res    = class_exists( 'CiteKit_Glossary_Sync' ) ? CiteKit_Glossary_Sync::run( $id, true ) : new WP_Error( 'citekit_no_sync', 'Google Sheets sync is a Premium feature.' );
+		$res    = class_exists( 'CiteKit_Glossary_Sync' ) ? CiteKit_Glossary_Sync::run( $id, true ) : [ 'status' => 'error', 'message' => 'Google Sheets sync is a Premium feature.' ];
 		$status = (string) ( $res['status'] ?? '' );
 
-		if ( 'error' === $status ) {
+		if ( 'busy' === $status ) {
+			$this->notice( 'error', (string) ( $res['message'] ?? 'This glossary is already syncing. Try again in a minute.' ) );
+		} elseif ( 'error' === $status ) {
 			$msg = (string) ( $res['message'] ?? 'The sync failed.' );
 			foreach ( array_slice( (array) ( $res['rejected'] ?? [] ), 0, 3 ) as $r ) {
 				$line = is_array( $r ) ? (string) ( $r['message'] ?? '' ) : (string) $r;

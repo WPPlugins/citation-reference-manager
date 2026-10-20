@@ -83,11 +83,11 @@
 
 	$( document ).on( 'click', '.ck-used-in-btn', function () {
 		currentModalUuid = $( this ).data( 'uuid' );
-		openPostsModal( currentModalUuid, $( this ).closest( 'tr' ) );
+		openPostsModal( currentModalUuid, $( '#ckBody .ck-li' ).filter( function () { return $( this ).attr( 'data-uuid' ) === String( currentModalUuid ); } ).first() );
 	} );
 
 	function openPostsModal( uuid, $tableRow ) {
-		var title = $tableRow ? ( $tableRow.data( 'title' ) || '' ) : '';
+		var title = $tableRow && $tableRow.length ? ( $tableRow.attr( 'data-title' ) || 'Untitled reference' ) : '';
 		$( '#ckPostsRefBar' ).html(
 			'<svg width="12" height="12" viewBox="0 0 16 16" fill="none" style="flex-shrink:0"><rect x="2" y="2" width="12" height="12" rx="2" stroke="currentColor" stroke-width="1.3"/><path d="M5 6h6M5 8.5h4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>' +
 			'<span><strong>' + esc( title ) + '</strong>&ensp;&middot;&ensp;<code class="ck-ref-id-sm">' + esc( uuid ) + '</code></span>'
@@ -106,7 +106,9 @@
 				return;
 			}
 			var items = posts.map( function ( p ) {
-				var badge = p.status !== 'publish' ? ' <span class="ck-post-status">' + esc( p.status ) + '</span>' : '';
+				var badge = ( p.label ? '<span class="ck-post-status">' + esc( p.label ) + '</span>' : '' )
+					+ ( p.type ? '<span class="ck-post-status">' + esc( p.type ) + '</span>' : '' );
+				if ( badge ) badge = '<span class="ck-post-badges">' + badge + '</span>';
 				return '<div class="ck-post-row" data-post-id="' + p.id + '">' +
 					'<div style="min-width:0"><span class="ck-post-title">' + esc( p.title ) + '</span>' + badge + '</div>' +
 					'<div class="ck-post-row-actions">' +
@@ -159,12 +161,20 @@
 				}, 300 );
 			} else {
 				var remaining = $( '#ckPostsList .ck-post-row' ).length - 1;
-				var $tableRow = $( '#ckBody .ck-li[data-uuid="' + uuid + '"]' );
+				var $tableRow = $( '#ckBody .ck-li' ).filter( function () { return $( this ).attr( 'data-uuid' ) === String( uuid ); } );
+				var count     = resp.data && typeof resp.data.count === 'number' ? resp.data.count : 0;
+				$tableRow.attr( 'data-posts', count ).attr( 'data-unused', count ? '0' : '1' );
 				if ( remaining > 0 ) {
-					$tableRow.find( '.ck-used-in-btn' ).text( remaining + ' ' + ( remaining === 1 ? 'post' : 'posts' ) );
+					if ( ! count ) {
+						$tableRow.attr( 'data-status', 'unused' );
+						$tableRow.find( '.ck-status-cell' ).html( '<span class="ck-sc"><i class="ck-dot ck-dot--idle"></i>Not published</span>' );
+					} else if ( $tableRow.attr( 'data-status' ) === 'live' ) {
+						$tableRow.find( '.ck-status-cell' ).html( '<span class="ck-sc"><i class="ck-dot ck-dot--ok"></i>' + count + ( count === 1 ? ' post' : ' posts' ) + '</span>' );
+					}
 					$( '#ckPostsModalTitle' ).text( remaining + ' post' + ( remaining !== 1 ? 's' : '' ) + ' using this reference' );
+					if ( window.ckUpdateCards ) window.ckUpdateCards();
 				} else {
-					$tableRow.attr( 'data-unused', '1' ).attr( 'data-posts', '0' ).attr( 'data-status', 'unused' );
+					$tableRow.attr( 'data-unused', '1' ).attr( 'data-posts', '0' ).attr( 'data-status', 'unused' ).attr( 'data-anywhere', '0' );
 					$tableRow.find( '.ck-status-cell' ).html( '<span class="ck-sc"><i class="ck-dot ck-dot--idle"></i>Unused</span>' );
 					$tableRow.find( '.ck-li-act' ).html(
 						'<button type="button" class="ck-icn ck-trash ck-delete-btn" data-uuid="' + uuid + '" title="Delete reference"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.8 4.2h10.4M6.4 4.2V2.9h3.2v1.3M5 4.2l.6 8.4h4.8l.6-8.4M6.6 6.6v3.6M9.4 6.6v3.6"/></svg></button>'
@@ -177,61 +187,72 @@
 		.fail( function () { alert( 'Request failed.' ); $btn.prop( 'disabled', false ); } );
 	} );
 
+	// Shows a link-check result on its row.
+	function showLinkStatus( uuid, status ) {
+		var $row  = $( '#ckBody .ck-li' ).filter( function () { return $( this ).attr( 'data-uuid' ) === String( uuid ); } );
+		var $cell = $row.find( '.ck-status-cell' );
+		if ( ! $row.length ) return;
+		if ( status === 'live' ) {
+			var pc = parseInt( $row.attr( 'data-posts' ) || '0', 10 );
+			$cell.html( '<span class="ck-sc"><i class="ck-dot ck-dot--ok"></i>' + ( pc ? pc + ( pc === 1 ? ' post' : ' posts' ) : 'Link live' ) + '</span>' );
+			$row.attr( 'data-status', 'live' ).data( 'status', 'live' ).attr( 'data-link', 'live' );
+		} else if ( status === 'blocked' ) {
+			$cell.html( '<span class="ck-sc" title="The server refused an automated request. The link may still work in a browser."><i class="ck-dot ck-dot--warn"></i>Can\'t verify</span>' );
+			$row.attr( 'data-status', 'blocked' ).data( 'status', 'blocked' ).attr( 'data-link', 'blocked' );
+		} else {
+			$cell.html( '<span class="ck-sc"><i class="ck-dot ck-dot--warn"></i>Link dead</span>' );
+			$row.attr( 'data-status', 'broken' ).data( 'status', 'broken' ).attr( 'data-link', 'broken' );
+		}
+	}
+
+	// "Check links": the server works through the library a few links per request and remembers
+	// where it got to, so an interrupted check carries on from there next time.
+	var CHECK_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6.6 9.4a2.6 2.6 0 0 0 3.9.3l2-2a2.6 2.6 0 0 0-3.7-3.7l-1.1 1.1"/><path d="M9.4 6.6a2.6 2.6 0 0 0-3.9-.3l-2 2a2.6 2.6 0 0 0 3.7 3.7l1.1-1.1"/></svg> ';
 	$( '#ck-check-links' ).on( 'click', function () {
-		var $btn  = $( this );
-		var queue = [];
-		$( '#ckBody .ck-li' ).each( function () {
-			var uuid = $( this ).data( 'uuid' );
-			var url  = $( this ).data( 'url' );
-			if ( url ) queue.push( { uuid: uuid, url: url } );
-		} );
-		if ( ! queue.length ) return;
-		$btn.prop( 'disabled', true );
-		var total = queue.length, done = 0, lastDate = '';
+		var $btn = $( this );
+		if ( $btn.data( 'running' ) ) return;
+		$btn.data( 'running', true ).prop( 'disabled', true );
+		var lastDate = '', busyWaits = 0;
 
-		function updateBtn() {
-			$btn.html(
-				'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" class="ck-spin"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" stroke-dasharray="56" stroke-dashoffset="14"/></svg> Checking ' +
-				done + '\u202f/\u202f' + total + '\u2026'
-			);
+		function label( text, spin ) {
+			$btn.html( ( spin ? '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" class="ck-spin"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2" stroke-dasharray="56" stroke-dashoffset="14"/></svg> ' : CHECK_ICON ) + text );
 		}
-		updateBtn();
-
-		function checkNext() {
-			if ( ! queue.length ) {
-				$btn.prop( 'disabled', false ).html(
-					'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6.6 9.4a2.6 2.6 0 0 0 3.9.3l2-2a2.6 2.6 0 0 0-3.7-3.7l-1.1 1.1"/><path d="M9.4 6.6a2.6 2.6 0 0 0-3.9-.3l-2 2a2.6 2.6 0 0 0 3.7 3.7l1.1-1.1"/></svg> Check links'
-				);
-				if ( lastDate ) {
-					var d = new Date( lastDate.replace( ' ', 'T' ) );
-					$( '#ck-last-checked' ).text( 'Checked ' + d.toLocaleDateString( 'en-US', { month: 'short', day: 'numeric', year: 'numeric' } ) ).show();
-				}
-				applyFilters();
-				if ( window.ckUpdateCards ) window.ckUpdateCards();
-				return;
+		function finish( text, failed ) {
+			$btn.data( 'running', false ).prop( 'disabled', false );
+			label( text, false );
+			if ( lastDate ) {
+				var d = new Date( lastDate.replace( ' ', 'T' ) );
+				$( '#ck-last-checked' ).text( 'Checked ' + d.toLocaleDateString( 'en-US', { month: 'short', day: 'numeric', year: 'numeric' } ) ).show();
 			}
-			var item = queue.shift();
-			$.post( citekitAjax.ajax_url, { action: 'citekit_check_links_batch', nonce: citekitAjax.nonce, uuid: item.uuid, url: item.url } )
-			.done( function ( resp ) {
-				if ( resp.success ) {
-					var uuid   = resp.data.uuid;
-					var status = resp.data.status;
-					lastDate   = resp.data.checked_at || lastDate;
-					var $cell  = $( '.ck-status-cell[data-uuid="' + uuid + '"]' );
-					var $row   = $cell.closest( '.ck-li' );
-					if ( status === 'live' ) {
-						var pc = parseInt( $row.attr( 'data-posts' ) || '0', 10 );
-						$cell.html( '<span class="ck-sc"><i class="ck-dot ck-dot--ok"></i>' + ( pc ? pc + ( pc === 1 ? ' post' : ' posts' ) : 'Link live' ) + '</span>' );
-						$row.attr( 'data-status', 'live' ).data( 'status', 'live' ).attr( 'data-link', 'live' );
-					} else {
-						$cell.html( '<span class="ck-sc"><i class="ck-dot ck-dot--warn"></i>Link dead</span>' );
-						$row.attr( 'data-status', 'broken' ).data( 'status', 'broken' ).attr( 'data-link', status === 'blocked' ? 'blocked' : 'broken' );
-					}
-				}
-			} )
-			.always( function () { done++; updateBtn(); setTimeout( checkNext, 150 ); } );
+			applyFilters();
+			if ( window.ckUpdateCards ) window.ckUpdateCards();
+			if ( failed ) alert( failed + ( failed === 1 ? ' link was' : ' links were' ) + ' checked, but the result could not be saved. Run Check links again to retry.' );
 		}
-		checkNext();
+		label( 'Checking…', true );
+
+		( function step() {
+			$.post( citekitAjax.ajax_url, { action: 'citekit_check_links_run', nonce: citekitAjax.nonce } )
+			.done( function ( resp ) {
+				if ( ! resp || ! resp.success ) { finish( 'Resume checking', 0 ); return; }
+				var d = resp.data || {};
+				if ( d.busy ) {
+					// Another tab is checking a batch: wait, then carry on together.
+					if ( ++busyWaits > 60 ) { finish( 'Check links', 0 ); return; }
+					window.setTimeout( step, 2000 );
+					return;
+				}
+				busyWaits = 0;
+				( d.results || [] ).forEach( function ( r ) {
+					if ( r.saved ) showLinkStatus( r.uuid, r.status );
+					lastDate = r.checked_at || lastDate;
+				} );
+				var checked = Math.max( 0, ( d.total || 0 ) - ( d.remaining || 0 ) );
+				if ( d.done ) { finish( 'Check links', d.failed || 0 ); return; }
+				label( 'Checking ' + checked + '\u202f/\u202f' + d.total + '\u2026', true );
+				step();
+			} )
+			.fail( function () { finish( 'Resume checking', 0 ); } );
+		} )();
 	} );
 
 	$( '#ck-recalculate' ).on( 'click', function () {
@@ -326,6 +347,7 @@
 		var d      = $li.data();
 		var uuid   = $li.attr( 'data-uuid' );
 		var posts  = parseInt( $li.attr( 'data-posts' ) || '0', 10 );
+		var cited  = posts > 0 || $li.attr( 'data-anywhere' ) === '1';
 		var bare   = $li.attr( 'data-empty' ) === '1';
 		var title  = $li.attr( 'data-title' ) || '';
 		var url    = $li.attr( 'data-url' ) || '';
@@ -342,18 +364,20 @@
 			+ row( 'Publisher', $li.attr( 'data-publisher' ) )
 			+ ( url ? row( 'URL', '<a class="ck-dt-url" href="' + esc( tagged( url ) ) + '" target="_blank" rel="noopener">' + esc( url.replace( /^https?:\/\//, '' ) ) + '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 3.5H3.2v9.3h9.3V9.5"/><path d="M9.5 3.5h3.3v3.3M12.8 3.5 7.4 8.9"/></svg></a>', true ) : '' )
 			+ row( 'ID', '<span class="ck-ref-id">' + esc( uuid ) + '</span>', true )
-			+ row( 'Used in', posts ? posts + ( posts === 1 ? ' post' : ' posts' ) : 'Not cited yet' );
+			+ row( 'Used in', posts ? posts + ( posts === 1 ? ' published post' : ' published posts' ) : ( cited ? 'Posts that are not published' : 'Not cited yet' ) );
 
 		var note = posts
-			? '<div class="ck-dt-note">This reference is cited by <b>' + posts + ( posts === 1 ? ' post' : ' posts' ) + '</b>. Open one of them to edit its details, or to stop citing it.</div>'
-			: '<div class="ck-dt-note">Nothing cites this reference yet.</div>';
+			? '<div class="ck-dt-note">This reference is cited by <b>' + posts + ( posts === 1 ? ' published post' : ' published posts' ) + '</b>. Open one of them to edit its details, or to stop citing it.</div>'
+			: ( cited
+				? '<div class="ck-dt-note">Only drafts, scheduled or other unpublished posts cite this reference, so it isn\'t counted as used yet. It stays in your library while they cite it.</div>'
+				: '<div class="ck-dt-note">Nothing cites this reference yet.</div>' );
 
 		var check = url
 			? '<button type="button" class="ck-l2-btn ck-l2-btn--sm ck-check-one" data-uuid="' + esc( uuid ) + '" data-url="' + esc( url ) + '">Check this link</button>'
 			: '';
 
 		var acts = '<div class="ck-dt-foot">' + check
-			+ ( posts
+			+ ( cited
 				? '<button type="button" class="ck-l2-btn ck-l2-btn--key ck-used-in-btn" data-uuid="' + esc( uuid ) + '">Open a post that cites it</button>'
 				: '<button type="button" class="ck-l2-btn ck-l2-btn--danger ck-delete-btn" data-uuid="' + esc( uuid ) + '">Delete reference</button>' )
 			+ '</div>';
@@ -397,6 +421,24 @@
 	}
 
 	$( document ).on( 'click', '.ck-sg', function () { applyCardFilter( $( this ) ); } );
+
+	$( document ).on( 'click', '#ck-cleanup', function () {
+		var $btn = $( this ), n = parseInt( $btn.attr( 'data-count' ) || '0', 10 );
+		if ( ! n ) return;
+		if ( ! confirm( 'Delete ' + n + ( n === 1 ? ' reference' : ' references' ) + ' that ' + ( n === 1 ? 'has' : 'have' ) + ' no details and ' + ( n === 1 ? 'isn\'t' : 'aren\'t' ) + ' cited in any post, including drafts and scheduled posts?\n\nThis cannot be undone.' ) ) return;
+		$btn.prop( 'disabled', true );
+		$.post( citekitAjax.ajax_url, { action: 'citekit_cleanup_unused', nonce: citekitAjax.nonce } )
+		.done( function ( resp ) {
+			if ( ! resp.success ) { alert( 'Could not clean up the library.' ); return; }
+			var gone = {};
+			$.each( resp.data.removed || [], function ( i, u ) { gone[ u ] = true; } );
+			$( '#ckBody .ck-li' ).each( function () { if ( gone[ $( this ).attr( 'data-uuid' ) ] ) $( this ).remove(); } );
+			if ( $( '#ckDetail .ck-dt' ).length && ! $( '#ckBody .ck-li.is-on' ).length ) $( '#ckDetail' ).html( '' );
+			if ( window.ckUpdateCards ) window.ckUpdateCards();
+		} )
+		.fail( function () { alert( 'Request failed.' ); } )
+		.always( function () { $btn.prop( 'disabled', false ); } );
+	} );
 	$( document ).on( 'click', '#ckShowAll', function () { applyCardFilter( $( '.ck-sg[data-filter=""]' ) ); } );
 
 	// Keep the cards in step with the list after deletes, removals and link checks.
@@ -415,6 +457,8 @@
 		$( '#ck-metric-unused' ).text( fmt( n.unused ) );
 		$( '#ck-metric-links' ).text( fmt( n.links ) );
 		$( '#ck-metric-empty' ).text( fmt( n.empty ) );
+		var removable = $rows.filter( function () { return $( this ).attr( 'data-empty' ) === '1' && $( this ).attr( 'data-anywhere' ) !== '1'; } ).length;
+		$( '#ck-cleanup' ).attr( 'data-count', removable ).prop( 'hidden', ! removable ).find( 'span' ).text( 'Clean up ' + fmt( removable ) );
 		var $on = $( '.ck-sg.is-on' );
 		if ( $on.length ) applyCardFilter( $on );
 	};
@@ -425,10 +469,10 @@
 /* ---- check one reference's link ---- */
 ( function ( $ ) {
 	$( document ).on( 'click', '.ck-check-one', function () {
-		var $btn = $( this ), uuid = $btn.data( 'uuid' ), url = $btn.data( 'url' );
-		if ( ! uuid || ! url ) { return; }
+		var $btn = $( this ), uuid = $btn.data( 'uuid' );
+		if ( ! uuid ) { return; }
 		$btn.prop( 'disabled', true ).text( 'Checking…' );
-		$.post( citekitAjax.ajax_url, { action: 'citekit_check_links_batch', nonce: citekitAjax.nonce, uuid: uuid, url: url } )
+		$.post( citekitAjax.ajax_url, { action: 'citekit_check_links_batch', nonce: citekitAjax.nonce, uuid: uuid } )
 			.done( function ( resp ) {
 				if ( resp && resp.success ) {
 					var status = resp.data.status;

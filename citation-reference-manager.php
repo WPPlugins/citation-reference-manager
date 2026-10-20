@@ -4,7 +4,7 @@
  * Plugin Name:       Reference Manager for WordPress with Footnotes, Citations, Bibliographies, Tooltips and Glossary
  * Plugin URI:        https://citekit.com
  * Description:       Manage references, sources, and glossary terms in one place, with inline citations, footnotes, tooltip notes, and auto-generated bibliographies (APA, MLA, Chicago, Harvard, IEEE, Vancouver, AMA, Nature, Web-Native).
- * Version:           4.4.5
+ * Version:           4.4.6
  * Author:            writerspress
  * Author URI:        https://profiles.wordpress.org/writerspress/
  * Requires at least: 6.3
@@ -227,7 +227,22 @@ if ( function_exists( 'crm_fs' ) ) {
         private function __construct() {
             $this->url = plugin_dir_url( __FILE__ );
             $this->dir = plugin_dir_path( __FILE__ );
+            add_action( 'init', [$this, 'register_front_assets'], 20 );
             add_action( 'wp_enqueue_scripts', [$this, 'enqueue_front'] );
+            // Front-end assets load only where CiteKit output appears, however it was rendered.
+            add_filter(
+                'do_shortcode_tag',
+                [$this, 'assets_for_shortcode'],
+                10,
+                2
+            );
+            add_filter(
+                'render_block',
+                [$this, 'assets_for_block'],
+                10,
+                2
+            );
+            add_filter( 'the_content', [$this, 'assets_for_content'], 999 );
             add_action( 'init', [$this, 'register_style_meta'] );
             add_filter( 'the_content', [$this, 'merge_author_date_cites'], 99 );
             add_action( 'init', [$this, 'maybe_add_owner_column'], 5 );
@@ -257,11 +272,14 @@ if ( function_exists( 'crm_fs' ) ) {
             add_action( 'add_meta_boxes', [$this, 'add_meta_box'] );
             add_action( 'save_post', [$this, 'save_meta_box'], 50 );
             add_action( 'wp_ajax_citekit_check_citation_id', [$this, 'ajax_check_citation_id'] );
-            add_action( 'delete_post', [$this, 'on_post_deleted'] );
-            add_action( 'trash_post', [$this, 'on_post_deleted'] );
+            add_action( 'delete_post', [$this, 'remember_citations'] );
+            add_action( 'trash_post', [$this, 'remember_citations'] );
+            add_action( 'deleted_post', [$this, 'on_post_deleted'] );
+            add_action( 'trashed_post', [$this, 'on_post_trashed'] );
             add_action( 'untrash_post', [$this, 'on_post_untrashed'] );
             add_action( 'wp_ajax_citekit_used_in', [$this, 'ajax_used_in'] );
-            add_action( 'wp_ajax_citekit_check_links', [$this, 'ajax_check_links'] );
+            add_action( 'wp_ajax_citekit_cleanup_unused', [$this, 'ajax_cleanup_unused'] );
+            add_action( 'wp_ajax_citekit_check_links_run', [$this, 'ajax_check_links_run'] );
             add_action( 'wp_ajax_citekit_add_reference', [$this, 'ajax_add_reference'] );
             add_action( 'wp_ajax_citekit_delete_reference', [$this, 'ajax_delete_reference'] );
             add_action( 'wp_ajax_citekit_remove_from_post', [$this, 'ajax_remove_from_post'] );
@@ -454,7 +472,7 @@ if ( function_exists( 'crm_fs' ) ) {
                 'ajax_url'          => admin_url( 'admin-ajax.php' ),
                 'lookup_nonce'      => wp_create_nonce( CiteKit_Lookup::NONCE ),
                 'box_nonce'         => wp_create_nonce( 'citekit_box_nonce' ),
-                'premium'           => (bool) apply_filters( 'citekit_is_premium', false ),
+                'premium'           => self::licensed(),
                 'sourceTypeLabels'  => $this->source_type_labels(),
                 'sourceTypeFields'  => $this->source_type_fields(),
                 'roleLabels'        => $this->role_labels(),
@@ -539,7 +557,7 @@ if ( function_exists( 'crm_fs' ) ) {
 
         private const DB_VERSION = '4.4.2';
 
-        public const VERSION = '4.4.5';
+        public const VERSION = '4.4.6';
 
         public function activate() : void {
             $this->maybe_upgrade_db();
@@ -700,63 +718,116 @@ if ( function_exists( 'crm_fs' ) ) {
             }
         }
 
+        /** References cited anywhere (any status, any public post type), from the last recount. */
+        private array $cited_anywhere = [];
+
+        /** Published posts, on post types CiteKit is enabled for, that cite at least one reference. */
+        private int $published_citing = 0;
+
+        /**
+         * One pass over the posts that contain citations: creates entries for references cited on
+         * enabled post types, counts how many published posts cite each reference, and notes every
+         * reference cited anywhere so nothing still in use is offered for deletion.
+         */
         private function recalculate_all_post_counts() : void {
             global $wpdb;
             $t = $wpdb->prefix . self::TABLE;
-            $posts = $wpdb->get_results( "SELECT ID, post_author, post_content FROM {$wpdb->posts}\n\t\t\t  WHERE post_status NOT IN('trash','auto-draft','inherit')\n\t\t\t    AND post_type IN({$this->post_types_in_sql()})\n\t\t\t    AND ( post_content LIKE '%[cite %'\n\t\t\t       OR post_content LIKE '%ck-cite-token%'\n\t\t\t       OR post_content LIKE '%\"citationId\":%' )", ARRAY_A );
-            foreach ( $posts as $p ) {
-                $ids = $this->extract_ids( $p['post_content'] );
-                foreach ( $ids as $uuid ) {
-                    $this->insert_placeholder( (string) $uuid, (int) $p['post_author'] );
+            $enabled = $this->post_types();
+            $ids = array_map( 'intval', (array) $wpdb->get_col( "SELECT ID FROM {$wpdb->posts}\n\t\t\t  WHERE post_status NOT IN('trash','auto-draft','inherit')\n\t\t\t    AND post_type IN({$this->post_types_in_sql()})\n\t\t\t    AND ( post_content LIKE '%[cite %'\n\t\t\t       OR post_content LIKE '%ck-cite-token%'\n\t\t\t       OR post_content LIKE '%\"citationId\":%' )" ) );
+            $published = [];
+            $anywhere = [];
+            $authors = [];
+            $pub_posts = 0;
+            foreach ( array_chunk( $ids, 200 ) as $chunk ) {
+                $in = implode( ',', $chunk );
+                $posts = $wpdb->get_results( "SELECT ID, post_author, post_type, post_status, post_content FROM {$wpdb->posts} WHERE ID IN({$in})", ARRAY_A );
+                foreach ( $posts as $p ) {
+                    $cited = $this->ids_cited_in( (string) $p['post_content'] );
+                    if ( !$cited ) {
+                        continue;
+                    }
+                    $on = in_array( $p['post_type'], $enabled, true );
+                    $is_pub = $on && $p['post_status'] === 'publish';
+                    if ( $is_pub ) {
+                        $pub_posts++;
+                    }
+                    foreach ( $cited as $u ) {
+                        $anywhere[$u] = true;
+                        if ( $is_pub ) {
+                            $published[$u] = ($published[$u] ?? 0) + 1;
+                        }
+                        if ( $on && !isset( $authors[$u] ) ) {
+                            $authors[$u] = (int) $p['post_author'];
+                        }
+                    }
                 }
             }
-            $uuids = $wpdb->get_col( "SELECT uuid FROM `{$t}`" );
-            foreach ( $uuids as $uuid ) {
-                $sc_like = '%[cite id="' . $wpdb->esc_like( $uuid ) . '"%';
-                $block_like = '%"citationId":"' . $wpdb->esc_like( $uuid ) . '"%';
-                $token_like = '%data-id="' . $wpdb->esc_like( $uuid ) . '"%';
-                $count = (int) $wpdb->get_var( $wpdb->prepare(
-                    "SELECT COUNT(DISTINCT ID) FROM {$wpdb->posts}\n\t\t\t\t  WHERE post_status NOT IN('trash','auto-draft','inherit')\n\t\t\t\t    AND post_type IN({$this->post_types_in_sql()})\n\t\t\t\t    AND ( post_content LIKE %s OR post_content LIKE %s OR post_content LIKE %s )",
-                    $sc_like,
-                    $block_like,
-                    $token_like
-                ) );
-                $wpdb->update(
-                    $t,
-                    [
-                        'post_count' => $count,
-                    ],
-                    [
-                        'uuid' => $uuid,
-                    ],
-                    ['%d'],
-                    ['%s']
-                );
+            $current = [];
+            foreach ( (array) $wpdb->get_results( "SELECT uuid, post_count FROM `{$t}`", ARRAY_A ) as $r ) {
+                $current[(string) $r['uuid']] = (int) $r['post_count'];
+            }
+            foreach ( $authors as $u => $owner ) {
+                if ( !isset( $current[(string) $u] ) ) {
+                    $this->insert_placeholder( (string) $u, $owner );
+                    $current[(string) $u] = 0;
+                }
+            }
+            foreach ( $current as $u => $old ) {
+                $new = $published[$u] ?? 0;
+                if ( $new !== $old ) {
+                    $wpdb->update(
+                        $t,
+                        [
+                            'post_count' => $new,
+                        ],
+                        [
+                            'uuid' => (string) $u,
+                        ],
+                        ['%d'],
+                        ['%s']
+                    );
+                }
+            }
+            $this->cited_anywhere = $anywhere;
+            $this->published_citing = $pub_posts;
+        }
+
+        /** References a post cites, noted just before it is trashed or deleted. */
+        private array $leaving = [];
+
+        public function remember_citations( int $post_id ) : void {
+            $post = get_post( $post_id );
+            if ( $post ) {
+                $this->leaving[$post_id] = $this->ids_cited_in( (string) $post->post_content );
             }
         }
 
+        /** After a post is trashed: its references stop counting, but stay in the library so restoring it keeps them. */
+        public function on_post_trashed( int $post_id ) : void {
+            foreach ( $this->leaving[$post_id] ?? [] as $uuid ) {
+                $this->update_post_count( (string) $uuid );
+            }
+            unset($this->leaving[$post_id]);
+        }
+
+        /**
+         * After a post is deleted for good: recount its references, and remove the ones that
+         * have no details and are no longer cited anywhere. References with details stay.
+         */
         public function on_post_deleted( int $post_id ) : void {
-            $post = get_post( $post_id );
-            if ( !$post ) {
-                return;
-            }
-            $ids = $this->extract_ids( $post->post_content );
-            if ( !$ids ) {
-                return;
-            }
-            foreach ( $ids as $uuid ) {
-                $this->update_post_count( $uuid );
-            }
             global $wpdb;
             $t = $wpdb->prefix . self::TABLE;
-            foreach ( $ids as $uuid ) {
-                $count = (int) $wpdb->get_var( $wpdb->prepare( "SELECT post_count FROM `{$t}` WHERE uuid=%s", $uuid ) );
-                if ( $count === 0 ) {
+            foreach ( $this->leaving[$post_id] ?? [] as $uuid ) {
+                $uuid = (string) $uuid;
+                $this->update_post_count( $uuid );
+                $row = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM `{$t}` WHERE uuid=%s", $uuid ) );
+                if ( $row && $this->is_bare_reference( $row ) && !$this->uuid_in_use( $uuid ) ) {
                     $wpdb->delete( $t, [
                         'uuid' => $uuid,
                     ], ['%s'] );
                 }
             }
+            unset($this->leaving[$post_id]);
         }
 
         public function on_post_untrashed( int $post_id ) : void {
@@ -768,10 +839,11 @@ if ( function_exists( 'crm_fs' ) ) {
             if ( !$ids ) {
                 return;
             }
-            global $wpdb;
-            $t = $wpdb->prefix . self::TABLE;
+            $enabled = in_array( $post->post_type, $this->post_types(), true );
             foreach ( $ids as $uuid ) {
-                $this->insert_placeholder( (string) $uuid, (int) $post->post_author );
+                if ( $enabled ) {
+                    $this->insert_placeholder( (string) $uuid, (int) $post->post_author );
+                }
                 $this->update_post_count( $uuid );
             }
         }
@@ -794,7 +866,7 @@ if ( function_exists( 'crm_fs' ) ) {
                 }
             }
             $total = count( $rows );
-            $posts_with_cites = (int) $wpdb->get_var( "SELECT COUNT(DISTINCT ID) FROM {$wpdb->posts}\n\t\t\t  WHERE post_status='publish'\n\t\t\t    AND ( post_content LIKE '%[cite %'\n\t\t\t       OR post_content LIKE '%wp:citekit/cite%'\n\t\t\t       OR post_content LIKE '%ck-cite-token%' )" );
+            $posts_with_cites = $this->published_citing;
             wp_send_json_success( [
                 'counts'           => $map,
                 'total'            => $total,
@@ -803,20 +875,87 @@ if ( function_exists( 'crm_fs' ) ) {
             ] );
         }
 
-        public function enqueue_front() : void {
-            wp_enqueue_style(
+        private const FRONT_SHORTCODES = [
+            'cite',
+            'footnote',
+            'footnotes',
+            'bibliography',
+            'tooltip',
+            'glossary',
+            'term'
+        ];
+
+        private const FRONT_MARKERS = '/\\[(?:cite|footnotes?|bibliography|tooltip|glossary|term)\\b|wp:citekit\\/|ck-cite-token|class="[^"]*\\bck-(?:cite|footnote|tooltip|bibliography|term|glossary)/i';
+
+        /** Registered early (block themes render content before wp_head), enqueued only when needed. */
+        public function register_front_assets() : void {
+            wp_register_style(
                 'citekit-tooltip',
                 $this->url . 'assets/css/tooltip.css',
                 [],
                 filemtime( $this->dir . 'assets/css/tooltip.css' )
             );
-            wp_enqueue_script(
+            wp_register_script(
                 'citekit-tooltip',
                 $this->url . 'assets/js/tooltip.js',
                 ['jquery'],
                 filemtime( $this->dir . 'assets/js/tooltip.js' ),
                 true
             );
+        }
+
+        /** Citations, notes, bibliographies, tooltips and glossary output need these. */
+        public function front_assets() : void {
+            if ( is_admin() && !wp_doing_ajax() ) {
+                return;
+            }
+            if ( !wp_style_is( 'citekit-tooltip', 'registered' ) ) {
+                $this->register_front_assets();
+            }
+            wp_enqueue_style( 'citekit-tooltip' );
+            wp_enqueue_script( 'citekit-tooltip' );
+        }
+
+        /**
+         * In the page head: load the assets when the page being viewed contains CiteKit output, so
+         * styles arrive before the content. Anything rendered later (templates, widgets, other
+         * posts) loads them through the shortcode, block and content filters below.
+         * Sites that insert CiteKit content dynamically can load them everywhere:
+         *   add_filter( 'citekit_load_front_assets', '__return_true' );
+         */
+        public function enqueue_front() : void {
+            if ( !wp_style_is( 'citekit-tooltip', 'registered' ) ) {
+                $this->register_front_assets();
+            }
+            if ( apply_filters( 'citekit_load_front_assets', false ) ) {
+                $this->front_assets();
+                return;
+            }
+            $post = ( is_singular() ? get_queried_object() : null );
+            if ( $post instanceof WP_Post && preg_match( self::FRONT_MARKERS, (string) $post->post_content ) ) {
+                $this->front_assets();
+            }
+        }
+
+        public function assets_for_shortcode( $output, $tag ) {
+            if ( in_array( $tag, self::FRONT_SHORTCODES, true ) && '' !== (string) $output ) {
+                $this->front_assets();
+            }
+            return $output;
+        }
+
+        public function assets_for_block( $content, $block ) {
+            if ( isset( $block['blockName'] ) && is_string( $block['blockName'] ) && 0 === strpos( $block['blockName'], 'citekit/' ) && '' !== (string) $content ) {
+                $this->front_assets();
+            }
+            return $content;
+        }
+
+        public function assets_for_content( $content ) {
+            if ( is_string( $content ) && false !== strpos( $content, 'ck-' ) && preg_match( self::FRONT_MARKERS, $content ) ) {
+                $this->front_assets();
+            }
+            return $content;
         }
 
         public static function is_citekit_screen( string $hook ) : bool {
@@ -953,7 +1092,7 @@ if ( function_exists( 'crm_fs' ) ) {
                     true
                 );
                 wp_localize_script( 'citekit-add-source', 'citekitAddSource', $this->add_source_config() );
-                wp_add_inline_script( 'citekit-add-source', '( function () {' . '  document.addEventListener( "click", function ( e ) {' . '    var b = e.target.closest( "#ck-lib-add-source" ); if ( ! b ) return;' . '    e.preventDefault();' . '    if ( ! window.CiteKitAddSource ) return;' . '    window.CiteKitAddSource.open( {' . '      context: "library", title: "Add source to library",' . '      onSave: function ( f ) {' . '        window.CiteKitAddSource.saveToLibrary( f, function ( uuid ) { if ( uuid ) location.reload(); } );' . '      }' . '    } );' . '  } );' . '} )();', 'after' );
+                wp_add_inline_script( 'citekit-add-source', '( function () {' . '  document.addEventListener( "click", function ( e ) {' . '    var b = e.target.closest( "#ck-lib-add-source" ); if ( ! b ) return;' . '    e.preventDefault();' . '    if ( ! window.CiteKitAddSource ) return;' . '    window.CiteKitAddSource.open( {' . '      context: "library", title: "Add source to library",' . '      onSave: function ( f ) {' . '        window.CiteKitAddSource.saveToLibrary( f, function ( uuid, d ) { if ( uuid ) { location.reload(); return; } window.alert( ( d && d.data && d.data.message ) || "The reference could not be saved. Please try again." ); } );' . '      }' . '    } );' . '  } );' . '} )();', 'after' );
                 wp_enqueue_script(
                     'citekit-interop',
                     $this->url . 'assets/js/interop.js',
@@ -975,7 +1114,7 @@ if ( function_exists( 'crm_fs' ) ) {
                 'citekit_box_nonce' => wp_create_nonce( 'citekit_box_nonce' ),
                 'post_id'           => $post_id,
                 'existingIds'       => [],
-                'premium'           => (bool) apply_filters( 'citekit_is_premium', false ),
+                'premium'           => self::licensed(),
                 'bibTitle'          => $this->site_heading( $this->default_style() ),
             ] );
             if ( $is_editor ) {
@@ -1066,6 +1205,10 @@ if ( function_exists( 'crm_fs' ) ) {
             if ( wp_is_post_autosave( $post_id ) || wp_is_post_revision( $post_id ) ) {
                 return;
             }
+            // Citations are only processed on post types CiteKit is turned on for.
+            if ( !in_array( $post->post_type, $this->post_types(), true ) ) {
+                return;
+            }
             $changed = false;
             $restored = self::restore_mangled_cite_tags( (string) $post->post_content );
             if ( $restored['count'] ) {
@@ -1117,8 +1260,8 @@ if ( function_exists( 'crm_fs' ) ) {
             foreach ( $removed as $u ) {
                 $u = (string) $u;
                 $this->update_post_count( $u );
-                $row = $wpdb->get_row( $wpdb->prepare( "SELECT title, author, post_count FROM `{$t}` WHERE uuid = %s", $u ) );
-                if ( $row && (int) $row->post_count === 0 && trim( (string) $row->title ) === '' && trim( (string) $row->author ) === '' ) {
+                $row = $wpdb->get_row( $wpdb->prepare( "SELECT title, author FROM `{$t}` WHERE uuid = %s", $u ) );
+                if ( $row && trim( (string) $row->title ) === '' && trim( (string) $row->author ) === '' && !$this->uuid_in_use( $u ) ) {
                     $wpdb->delete( $t, [
                         'uuid' => $u,
                     ], ['%s'] );
@@ -1251,7 +1394,9 @@ if ( function_exists( 'crm_fs' ) ) {
         }
 
         private function post_types() : array {
-            $types = apply_filters( 'citekit_post_types', ['post', 'page'] );
+            $types = ['post', 'page'];
+            if ( function_exists( 'crm_fs' ) && self::licensed() ) {
+            }
             return array_values( array_unique( array_filter( array_map( 'sanitize_key', (array) $types ) ) ) );
         }
 
@@ -1378,9 +1523,22 @@ if ( function_exists( 'crm_fs' ) ) {
                 ( $owner_cols ? [get_current_user_id()] : [] ),
                 $update_args
             );
-            $wpdb->query( $wpdb->prepare( $sql, $args ) );
+            // false = the database refused the write. 0 rows is fine: nothing needed changing.
+            if ( false === $wpdb->query( $wpdb->prepare( $sql, $args ) ) ) {
+                self::log_db_failure( 'save reference ' . $uuid );
+                wp_send_json_error( [
+                    'message' => __( 'The reference could not be saved, so nothing was changed. Please try again.', 'citation-reference-manager' ),
+                ] );
+            }
             do_action( 'citekit_ref_changed', $uuid );
             wp_send_json_success();
+        }
+
+        /** Records a failed database write in the PHP error log (never in a response). */
+        public static function log_db_failure( string $what ) : void {
+            global $wpdb;
+            error_log( 'CiteKit: could not ' . $what . (( $wpdb->last_error ? ': ' . $wpdb->last_error : '' )) );
+            // phpcs:ignore WordPress.PHP.DevelopmentFunctions
         }
 
         public function ajax_used_in() : void {
@@ -1392,22 +1550,68 @@ if ( function_exists( 'crm_fs' ) ) {
             if ( !$uuid ) {
                 wp_send_json_error();
             }
+            $enabled = $this->post_types();
+            $statuses = [
+                'publish' => __( 'Published', 'citation-reference-manager' ),
+                'future'  => __( 'Scheduled', 'citation-reference-manager' ),
+                'draft'   => __( 'Draft', 'citation-reference-manager' ),
+                'pending' => __( 'Pending review', 'citation-reference-manager' ),
+                'private' => __( 'Private', 'citation-reference-manager' ),
+            ];
+            $out = [];
+            foreach ( $this->citing_posts( $uuid ) as $p ) {
+                $on = in_array( $p->post_type, $enabled, true );
+                $live = $on && $p->post_status === 'publish';
+                $type = get_post_type_object( $p->post_type );
+                $out[] = [
+                    'id'     => (int) $p->ID,
+                    'title'  => ( $p->post_title !== '' ? $p->post_title : __( '(Untitled)', 'citation-reference-manager' ) ),
+                    'status' => $p->post_status,
+                    'live'   => $live,
+                    'label'  => ( $live ? '' : $statuses[$p->post_status] ?? ucfirst( $p->post_status ) ),
+                    'type'   => ( $on ? '' : (( $type ? $type->labels->singular_name : $p->post_type )) ),
+                    'url'    => get_edit_post_link( $p->ID, 'raw' ),
+                ];
+            }
+            usort( $out, static fn( $a, $b ) => [$b['live'], $a['title']] <=> [$a['live'], $b['title']] );
+            wp_send_json_success( array_slice( $out, 0, 100 ) );
+        }
+
+        /**
+         * Clean up: delete references that have no details and are not cited in any post,
+         * whatever its status or type. Anything a draft or scheduled post cites stays.
+         */
+        public function ajax_cleanup_unused() : void {
+            check_ajax_referer( 'citekit_lib_nonce', 'nonce' );
+            if ( !current_user_can( 'manage_options' ) ) {
+                wp_send_json_error();
+            }
             global $wpdb;
-            $sc_like = '%[cite id="' . $wpdb->esc_like( $uuid ) . '"%';
-            $block_like = '%"citationId":"' . $wpdb->esc_like( $uuid ) . '"%';
-            $token_like = '%data-id="' . $wpdb->esc_like( $uuid ) . '"%';
-            $posts = $wpdb->get_results( $wpdb->prepare(
-                "SELECT ID, post_title, post_status FROM {$wpdb->posts}\n\t\t\t  WHERE post_status NOT IN('trash','auto-draft','inherit')\n\t\t\t    AND post_type IN({$this->post_types_in_sql()})\n\t\t\t    AND ( post_content LIKE %s OR post_content LIKE %s OR post_content LIKE %s )\n\t\t\t  ORDER BY post_title LIMIT 50",
-                $sc_like,
-                $block_like,
-                $token_like
-            ) );
-            wp_send_json_success( array_map( fn( $p ) => [
-                'id'     => $p->ID,
-                'title'  => ( $p->post_title ?: '(Untitled)' ),
-                'status' => $p->post_status,
-                'url'    => get_edit_post_link( $p->ID, 'raw' ),
-            ], $posts ) );
+            $t = $wpdb->prefix . self::TABLE;
+            $this->recalculate_all_post_counts();
+            $removed = [];
+            foreach ( (array) $wpdb->get_results( "SELECT * FROM `{$t}`" ) as $r ) {
+                if ( !$this->is_bare_reference( $r ) || isset( $this->cited_anywhere[(string) $r->uuid] ) ) {
+                    continue;
+                }
+                if ( $this->uuid_in_use( (string) $r->uuid ) ) {
+                    continue;
+                }
+                do_action( 'citekit_ref_deleted', (string) $r->uuid );
+                if ( $wpdb->delete( $t, [
+                    'uuid' => (string) $r->uuid,
+                ], ['%s'] ) ) {
+                    $removed[] = (string) $r->uuid;
+                }
+            }
+            wp_send_json_success( [
+                'removed' => $removed,
+            ] );
+        }
+
+        /** A reference with nothing filled in: no title, author, year or link. */
+        private function is_bare_reference( $r ) : bool {
+            return !trim( (string) ($r->title ?? '') ) && !trim( (string) ($r->author ?? '') ) && !trim( (string) ($r->year ?? '') ) && !trim( (string) ($r->url ?? '') );
         }
 
         public function ajax_add_reference() : void {
@@ -1559,16 +1763,15 @@ if ( function_exists( 'crm_fs' ) ) {
                 ] );
                 clean_post_cache( $post_id );
             }
-            if ( $remaining_uses > 0 ) {
-                global $wpdb;
-                $wpdb->query( $wpdb->prepare( "UPDATE `{$wpdb->prefix}" . self::TABLE . "` SET post_count = GREATEST(0, post_count - 1) WHERE uuid=%s", $uuid ) );
-                wp_send_json_success( [
-                    'deleted' => false,
-                ] );
-            }
             $this->update_post_count( $uuid );
             global $wpdb;
             $count = (int) $wpdb->get_var( $wpdb->prepare( "SELECT post_count FROM `{$wpdb->prefix}" . self::TABLE . "` WHERE uuid=%s", $uuid ) );
+            if ( $remaining_uses > 0 || $this->uuid_in_use( $uuid ) ) {
+                wp_send_json_success( [
+                    'deleted' => false,
+                    'count'   => $count,
+                ] );
+            }
             if ( $count === 0 ) {
                 $wpdb->delete( $wpdb->prefix . self::TABLE, [
                     'uuid' => $uuid,
@@ -1636,20 +1839,39 @@ if ( function_exists( 'crm_fs' ) ) {
             return 'broken';
         }
 
+        /** Checks one reference's stored link ("Check this link"). */
         public function ajax_check_links_batch() : void {
             check_ajax_referer( 'citekit_lib_nonce', 'nonce' );
             if ( !current_user_can( 'manage_options' ) ) {
                 wp_send_json_error();
             }
             $uuid = sanitize_text_field( wp_unslash( $_POST['uuid'] ?? '' ) );
-            $url = wp_unslash( $_POST['url'] ?? '' );
-            if ( !$uuid || !$url ) {
+            if ( !$uuid ) {
                 wp_send_json_error( 'Missing parameters.' );
             }
+            global $wpdb;
+            $t = $wpdb->prefix . self::TABLE;
+            $url = (string) $wpdb->get_var( $wpdb->prepare( "SELECT url FROM `{$t}` WHERE uuid = %s", $uuid ) );
+            if ( '' === $url ) {
+                wp_send_json_error( [
+                    'message' => __( 'This reference has no link to check.', 'citation-reference-manager' ),
+                ] );
+            }
+            $res = $this->check_and_store( $uuid, $url );
+            if ( !$res['saved'] ) {
+                wp_send_json_error( [
+                    'message' => __( 'The link was checked, but the result could not be saved. Please try again.', 'citation-reference-manager' ),
+                ] );
+            }
+            wp_send_json_success( $res );
+        }
+
+        /** Checks a link and stores the result; `saved` is false if the database refused the write. */
+        private function check_and_store( string $uuid, string $url ) : array {
+            global $wpdb;
             $status = $this->check_url_status( $url );
             $now = current_time( 'mysql' );
-            global $wpdb;
-            $wpdb->update(
+            $done = $wpdb->update(
                 $wpdb->prefix . self::TABLE,
                 [
                     'link_status'     => $status,
@@ -1661,50 +1883,144 @@ if ( function_exists( 'crm_fs' ) ) {
                 ['%s', '%s'],
                 ['%s']
             );
-            wp_send_json_success( [
+            if ( false === $done ) {
+                self::log_db_failure( 'save the link check for ' . $uuid );
+            }
+            return [
                 'uuid'       => $uuid,
                 'status'     => $status,
                 'checked_at' => $now,
-            ] );
+                'saved'      => false !== $done,
+            ];
         }
 
-        public function ajax_check_links() : void {
+        /* ------------------------------------------------------------------
+         * "Check links": one run per site, worked through a few links per
+         * request. The run is stored, so closing the page and clicking again
+         * carries on where it stopped, and a second tab joins the same run.
+         * ------------------------------------------------------------------ */
+        private const LINK_RUN = 'citekit_link_check_run';
+
+        private const LINK_STEP = 'citekit_link_check_step';
+
+        private const LINK_BATCH = 5;
+
+        private const LINK_BUDGET = 15;
+
+        // seconds of checking per request
+        private const LINK_IDLE = 600;
+
+        // a run untouched this long is finished, and a new click starts afresh
+        /** Atomic, expiring claim on one step of the run, so two tabs never check the same links at once. */
+        private function claim_link_step() : ?string {
+            global $wpdb;
+            $owner = wp_generate_uuid4();
+            $value = $owner . '|' . (time() + 90);
+            // phpcs:disable WordPress.DB.DirectDatabaseQuery
+            if ( 1 === (int) $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", self::LINK_STEP, $value ) ) ) {
+                return $owner;
+            }
+            $cur = (string) $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", self::LINK_STEP ) );
+            if ( '' !== $cur && (int) (explode( '|', $cur )[1] ?? 0) < time() && 1 === (int) $wpdb->query( $wpdb->prepare(
+                "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s",
+                $value,
+                self::LINK_STEP,
+                $cur
+            ) ) ) {
+                return $owner;
+            }
+            // phpcs:enable
+            return null;
+        }
+
+        private function release_link_step( string $owner ) : void {
+            global $wpdb;
+            $wpdb->query( $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value LIKE %s", self::LINK_STEP, $wpdb->esc_like( $owner . '|' ) . '%' ) );
+            // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+        }
+
+        public function ajax_check_links_run() : void {
             check_ajax_referer( 'citekit_lib_nonce', 'nonce' );
             if ( !current_user_can( 'manage_options' ) ) {
                 wp_send_json_error();
             }
-            global $wpdb;
-            $t = $wpdb->prefix . self::TABLE;
-            $rows = $wpdb->get_results( "SELECT uuid, url FROM `{$t}` WHERE url != '' AND url IS NOT NULL", ARRAY_A );
-            if ( empty( $rows ) ) {
+            $payload = null;
+            $owner = $this->claim_link_step();
+            if ( null === $owner ) {
+                // Another tab is checking a batch right now; this one asks again shortly.
                 wp_send_json_success( [
-                    'results'    => [],
-                    'checked_at' => '',
+                    'busy' => true,
                 ] );
             }
-            $result = [];
-            $now = current_time( 'mysql' );
-            foreach ( $rows as $row ) {
-                $uuid = $row['uuid'];
-                $url = $row['url'];
-                $result[$uuid] = $this->check_url_status( $url );
-                $wpdb->update(
-                    $t,
-                    [
-                        'link_status'     => $result[$uuid],
-                        'link_checked_at' => $now,
-                    ],
-                    [
-                        'uuid' => $uuid,
-                    ],
-                    ['%s', '%s'],
-                    ['%s']
-                );
+            try {
+                global $wpdb;
+                $t = $wpdb->prefix . self::TABLE;
+                $run = get_option( self::LINK_RUN );
+                $restart = !empty( $_POST['restart'] );
+                if ( $restart || !is_array( $run ) || time() - (int) ($run['touched'] ?? 0) > self::LINK_IDLE ) {
+                    $run = [
+                        'started' => current_time( 'mysql' ),
+                        'touched' => time(),
+                        'failed'  => [],
+                    ];
+                }
+                $failed = array_slice( array_map( 'strval', (array) ($run['failed'] ?? []) ), 0, 500 );
+                // Links not yet checked in this run, minus ones whose result couldn't be saved.
+                $where = $wpdb->prepare( "url <> '' AND url IS NOT NULL AND ( link_checked_at IS NULL OR link_checked_at < %s )", $run['started'] );
+                if ( $failed ) {
+                    $where .= ' AND uuid NOT IN (' . implode( ',', array_map( fn( $u ) => $wpdb->prepare( '%s', $u ), $failed ) ) . ')';
+                }
+                $total = (int) $wpdb->get_var( "SELECT COUNT(*) FROM `{$t}` WHERE url <> '' AND url IS NOT NULL" );
+                // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+                $results = [];
+                $deadline = microtime( true ) + self::LINK_BUDGET;
+                $wpdb->last_error = '';
+                $rows = $wpdb->get_results( "SELECT uuid, url FROM `{$t}` WHERE {$where} ORDER BY uuid ASC LIMIT " . self::LINK_BATCH, ARRAY_A );
+                // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+                if ( '' !== $wpdb->last_error || !is_array( $rows ) ) {
+                    self::log_db_failure( 'read the links to check' );
+                    $payload = null;
+                    return;
+                }
+                foreach ( $rows as $row ) {
+                    if ( $results && microtime( true ) > $deadline ) {
+                        break;
+                    }
+                    $res = $this->check_and_store( (string) $row['uuid'], (string) $row['url'] );
+                    if ( !$res['saved'] ) {
+                        $failed[] = (string) $row['uuid'];
+                    }
+                    $results[] = $res;
+                }
+                $remaining = (int) $wpdb->get_var( "SELECT COUNT(*) FROM `{$t}` WHERE " . (( $failed ? $wpdb->prepare( "url <> '' AND url IS NOT NULL AND ( link_checked_at IS NULL OR link_checked_at < %s )", $run['started'] ) . ' AND uuid NOT IN (' . implode( ',', array_map( fn( $u ) => $wpdb->prepare( '%s', $u ), $failed ) ) . ')' : $where )) );
+                // phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+                $done = 0 === $remaining;
+                if ( $done ) {
+                    delete_option( self::LINK_RUN );
+                } else {
+                    update_option( self::LINK_RUN, [
+                        'started' => $run['started'],
+                        'touched' => time(),
+                        'failed'  => $failed,
+                    ], false );
+                }
+                $payload = [
+                    'results'   => $results,
+                    'total'     => $total,
+                    'remaining' => $remaining,
+                    'failed'    => count( $failed ),
+                    'done'      => $done,
+                ];
+            } finally {
+                // wp_send_json_* exits, and exit skips finally blocks: release first, then respond.
+                $this->release_link_step( $owner );
+                if ( null === $payload ) {
+                    wp_send_json_error( [
+                        'message' => __( 'The links could not be read from the library. Please try again.', 'citation-reference-manager' ),
+                    ] );
+                }
             }
-            wp_send_json_success( [
-                'results'    => $result,
-                'checked_at' => $now,
-            ] );
+            wp_send_json_success( $payload );
         }
 
         public function add_library_menu() : void {
@@ -1797,7 +2113,18 @@ if ( function_exists( 'crm_fs' ) ) {
         }
 
         private function is_premium_active() : bool {
-            return (bool) apply_filters( 'citekit_is_premium', false );
+            return self::licensed();
+        }
+
+        /**
+         * Whether premium features are available: the premium build with an active licence.
+         * The free build always answers no.
+         */
+        public static function licensed() : bool {
+            if ( !function_exists( 'crm_fs' ) ) {
+                return false;
+            }
+            return false;
         }
 
         public function premium_menu_styles() : void {
@@ -2859,13 +3186,17 @@ if ( function_exists( 'crm_fs' ) ) {
             $this->recalculate_all_post_counts();
             $rows = $wpdb->get_results( "SELECT * FROM `{$t}` ORDER BY author, title" );
             $total_refs = count( $rows );
-            $posts_with_cites = (int) $wpdb->get_var( "SELECT COUNT(DISTINCT ID) FROM {$wpdb->posts}\n\t\t\t  WHERE post_status='publish'\n\t\t\t    AND ( post_content LIKE '%[cite %'\n\t\t\t       OR post_content LIKE '%wp:citekit/cite%'\n\t\t\t       OR post_content LIKE '%ck-cite-token%' )" );
+            $posts_with_cites = $this->published_citing;
             $unused = 0;
             $link_issues = 0;
             $incomplete = 0;
+            $removable = 0;
             foreach ( $rows as $r ) {
                 if ( (int) ($r->post_count ?? 0) === 0 ) {
                     $unused++;
+                }
+                if ( $this->is_bare_reference( $r ) && !isset( $this->cited_anywhere[(string) $r->uuid] ) ) {
+                    $removable++;
                 }
                 if ( in_array( (string) ($r->link_status ?? ''), ['broken', 'blocked'], true ) ) {
                     $link_issues++;
@@ -2936,7 +3267,7 @@ if ( function_exists( 'crm_fs' ) ) {
                     'cited',
                     __( 'Cited', 'citation-reference-manager' ),
                     max( 0, $total_refs - $unused ),
-                    __( 'used in at least one post', 'citation-reference-manager' ),
+                    __( 'used in a published post', 'citation-reference-manager' ),
                     'ck-metric-cited',
                     '<path d="M7 7h4v4c0 3-1.5 5-4 6M14 7h4v4c0 3-1.5 5-4 6"/>',
                     'is-good'
@@ -2945,7 +3276,7 @@ if ( function_exists( 'crm_fs' ) ) {
                     'unused',
                     __( 'Unused', 'citation-reference-manager' ),
                     $unused,
-                    __( 'not cited in any post', 'citation-reference-manager' ),
+                    __( 'not cited in a published post', 'citation-reference-manager' ),
                     'ck-metric-unused',
                     '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M9 12h6"/>',
                     ''
@@ -3034,6 +3365,25 @@ if ( function_exists( 'crm_fs' ) ) {
                 echo ( $is_filter ? '</button>' : '</div>' );
                 ?>
 							<?php 
+                if ( $filter === 'unused' ) {
+                    ?>
+								<button type="button" class="ck-l2-btn ck-l2-btn--sm ck-card-act" id="ck-cleanup" data-count="<?php 
+                    echo esc_attr( $removable );
+                    ?>"<?php 
+                    echo ( $removable ? '' : ' hidden' );
+                    ?>
+									title="<?php 
+                    esc_attr_e( 'Delete references that have no details and are not cited in any post, including drafts and scheduled posts', 'citation-reference-manager' );
+                    ?>">
+									<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.8 4.2h10.4M6.4 4.2V2.9h3.2v1.3M5 4.2l.6 8.4h4.8l.6-8.4"/></svg>
+									<span><?php 
+                    echo esc_html( sprintf( __( 'Clean up %s', 'citation-reference-manager' ), number_format_i18n( $removable ) ) );
+                    ?></span>
+								</button>
+							<?php 
+                }
+                ?>
+							<?php 
                 if ( $filter === 'broken' ) {
                     ?>
 								<button type="button" class="ck-l2-btn ck-l2-btn--sm ck-card-act" id="ck-check-links">
@@ -3074,6 +3424,7 @@ if ( function_exists( 'crm_fs' ) ) {
             foreach ( $rows as $r ) {
                 $post_count = (int) ($r->post_count ?? 0);
                 $in_use = $post_count > 0;
+                $cited_any = isset( $this->cited_anywhere[(string) $r->uuid] );
                 $is_empty = !$r->title && !$r->author && !$r->year && !$r->url;
                 $link_status = $r->link_status ?? '';
                 if ( !$in_use ) {
@@ -3132,6 +3483,9 @@ if ( function_exists( 'crm_fs' ) ) {
 						     data-unused="<?php 
                 echo ( $in_use ? '0' : '1' );
                 ?>"
+						     data-anywhere="<?php 
+                echo ( $cited_any ? '1' : '0' );
+                ?>"
 						     tabindex="0" role="button">
 							<div class="ck-li-main">
 								<div class="ck-li-t">
@@ -3162,7 +3516,9 @@ if ( function_exists( 'crm_fs' ) ) {
 										<?php 
                 if ( $display_status === 'unused' ) {
                     ?>
-											<span class="ck-sc"><i class="ck-dot ck-dot--idle"></i>Unused</span>
+											<span class="ck-sc"><i class="ck-dot ck-dot--idle"></i><?php 
+                    echo ( $cited_any ? esc_html__( 'Not published', 'citation-reference-manager' ) : esc_html__( 'Unused', 'citation-reference-manager' ) );
+                    ?></span>
 										<?php 
                 } elseif ( $display_status === 'live' ) {
                     ?>
@@ -3198,17 +3554,17 @@ if ( function_exists( 'crm_fs' ) ) {
 							</div>
 							<div class="ck-li-act">
 								<?php 
-                if ( $post_count > 0 ) {
+                if ( $cited_any ) {
                     ?>
 									<button type="button" class="ck-icn ck-used-in-btn" data-uuid="<?php 
                     echo esc_attr( $r->uuid );
                     ?>" title="<?php 
-                    echo esc_attr( sprintf( _n(
-                        'Used in %d post',
-                        'Used in %d posts',
+                    echo esc_attr( ( $in_use ? sprintf( _n(
+                        'Used in %d published post',
+                        'Used in %d published posts',
                         $post_count,
                         'citation-reference-manager'
-                    ), $post_count ) );
+                    ), $post_count ) : __( 'Cited only in posts that are not published', 'citation-reference-manager' ) ) );
                     ?>">
 										<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3.2h7.2l2.8 2.8v6.8H3z"/><path d="M5.2 7.6h5.6M5.2 10h3.6"/></svg>
 									</button>
@@ -4036,34 +4392,53 @@ if ( function_exists( 'crm_fs' ) ) {
             ) ) );
         }
 
-        private function uuid_in_use( string $uuid ) : bool {
-            global $wpdb;
-            $sc_like = '%[cite id="' . $wpdb->esc_like( $uuid ) . '"%';
-            $block_like = '%"citationId":"' . $wpdb->esc_like( $uuid ) . '"%';
-            $token_like = '%data-id="' . $wpdb->esc_like( $uuid ) . '"%';
-            return (bool) $wpdb->get_var( $wpdb->prepare(
-                "SELECT ID FROM {$wpdb->posts}\n\t\t\t  WHERE post_status NOT IN('trash','auto-draft','inherit')\n\t\t\t    AND post_type IN({$this->post_types_in_sql()})\n\t\t\t    AND ( post_content LIKE %s OR post_content LIKE %s OR post_content LIKE %s ) LIMIT 1",
-                $sc_like,
-                $block_like,
-                $token_like
-            ) );
+        /** Every reference a post's content cites, including grouped ones ([cite id="a" also="b,c"]). */
+        private function ids_cited_in( string $html ) : array {
+            $ids = $this->extract_ids( $html );
+            if ( stripos( $html, 'also' ) !== false && preg_match_all( '/\\[cite\\b[^\\]]*\\balso\\s*=\\s*["\']([^"\']*)["\']/i', self::strip_code_regions( $html ), $m ) ) {
+                foreach ( $m[1] as $list ) {
+                    foreach ( explode( ',', $list ) as $id ) {
+                        $id = trim( $id );
+                        if ( $id !== '' ) {
+                            $ids[] = $id;
+                        }
+                    }
+                }
+            }
+            return array_values( array_unique( $ids ) );
         }
 
+        /**
+         * Posts that cite a reference. By default any status except trash, on any public post type;
+         * with $published_only, published posts on the post types CiteKit is enabled for.
+         * Text that only mentions the ID, or shows a citation inside a code block, doesn't count.
+         */
+        private function citing_posts( string $uuid, bool $published_only = false ) : array {
+            global $wpdb;
+            $where = ( $published_only ? "post_status='publish' AND post_type IN('" . implode( "','", array_map( 'esc_sql', $this->post_types() ) ) . "')" : "post_status NOT IN('trash','auto-draft','inherit') AND post_type IN({$this->post_types_in_sql()})" );
+            $markers = "( post_content LIKE '%[cite %' OR post_content LIKE '%ck-cite-token%' OR post_content LIKE '%\"citationId\":%' )";
+            $rows = (array) $wpdb->get_results( "SELECT ID, post_title, post_status, post_type, post_content FROM {$wpdb->posts}\n\t\t\t  WHERE {$where} AND {$markers} AND " . $wpdb->prepare( 'post_content LIKE %s', '%' . $wpdb->esc_like( $uuid ) . '%' ) );
+            $out = [];
+            foreach ( $rows as $r ) {
+                if ( in_array( $uuid, $this->ids_cited_in( (string) $r->post_content ), true ) ) {
+                    unset($r->post_content);
+                    $out[] = $r;
+                }
+            }
+            return $out;
+        }
+
+        private function uuid_in_use( string $uuid ) : bool {
+            return (bool) $this->citing_posts( $uuid );
+        }
+
+        /** How many published posts cite the reference, on the post types CiteKit is enabled for. */
         private function update_post_count( string $uuid ) : void {
             global $wpdb;
-            $sc_like = '%[cite id="' . $wpdb->esc_like( $uuid ) . '"%';
-            $block_like = '%"citationId":"' . $wpdb->esc_like( $uuid ) . '"%';
-            $token_like = '%data-id="' . $wpdb->esc_like( $uuid ) . '"%';
-            $count = (int) $wpdb->get_var( $wpdb->prepare(
-                "SELECT COUNT(DISTINCT ID) FROM {$wpdb->posts}\n\t\t\t  WHERE post_status NOT IN('trash','auto-draft','inherit')\n\t\t\t    AND post_type IN({$this->post_types_in_sql()})\n\t\t\t    AND ( post_content LIKE %s OR post_content LIKE %s OR post_content LIKE %s )",
-                $sc_like,
-                $block_like,
-                $token_like
-            ) );
             $wpdb->update(
                 $wpdb->prefix . self::TABLE,
                 [
-                    'post_count' => $count,
+                    'post_count' => count( $this->citing_posts( $uuid, true ) ),
                 ],
                 [
                     'uuid' => $uuid,

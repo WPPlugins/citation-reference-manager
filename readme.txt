@@ -4,7 +4,7 @@ Tags: footnotes, citations, bibliographies, tooltips, glossary
 Requires at least: 6.3
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 4.4.5
+Stable tag: 4.4.6
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -17,8 +17,6 @@ Add sources from DOI, ISBN, PubMed, YouTube and more, then publish citations, fo
 Add and maintain sources in WordPress from DOI, ISBN, PubMed, YouTube and more, then publish citations, footnotes and bibliographies from your reference library. Add tooltips and glossaries to define and connect terminology across your content.
 
 CiteKit keeps the source information behind your published content in WordPress, so references can be checked, corrected and used to generate citations, bibliographies and citation metadata throughout the site.
-
-Unlike tools centered on footnotes, academic publication lists, or external reference libraries, CiteKit brings reference storage, source link checking, citations, bibliographies, and glossary publishing together in WordPress.
 
 **🎯 Built for content that cites its sources:**
 
@@ -55,6 +53,25 @@ Unlike tools centered on footnotes, academic publication lists, or external refe
 * **Glossary SEO** — per-term titles, meta descriptions, canonical URLs, Open Graph tags and schema.org DefinedTerm data, with sitemap entries for every term. Works with WordPress core sitemaps, Yoast SEO and Rank Math.
 * **Glossary auto-linking** — optional: switch it on and the first mention of a term in your content links to its glossary entry, skipping headings, existing links and code. Links are added as the page renders, so switching it off puts everything back.
 * **Glossary search and A–Z** — filter a long glossary as you type and jump to a letter, without leaving the page.
+
+== How CiteKit Compares ==
+
+WordPress reference tools solve different publishing problems: Zotpress connects a site to Zotero; teachPress manages academic publication records; Footnotes Made Easy focuses on footnotes and adds academic referencing in Pro. CiteKit combines a local Reference Library with citations, bibliography publishing, link checks and a glossary.
+
+| Capability | CiteKit Reference Manager | Zotpress | Footnotes Made Easy | teachPress |
+| --- | --- | --- | --- | --- |
+| Reference storage | WordPress Reference Library | Connected Zotero libraries | Citation Library (Pro) | WordPress publication database |
+| In-text citations and bibliographies | Yes | Yes | Pro | Yes |
+| Source lookup or import | URL, DOI, ISBN, PMID, title, YouTube | Zotero library | DOI and ISBN (Pro) | PubMed, Crossref, BibTeX |
+| Citation formats | 10 built-in styles | Zotero citation styles | APA, MLA, Chicago (Pro) | Publication templates |
+| BibTeX, RIS and CSL-JSON import/export | Yes, all three | Zotero-based workflow | Not listed | BibTeX import/export; RTF export |
+| Citation source link checking | Yes, on demand | Not listed | Not listed | Not listed |
+| Numbered footnotes with hover text | Yes | In-text citation hover details | Yes | Not listed |
+| Glossary pages and automatic term links | Yes | Not listed | Not listed | Not listed |
+
+**Choosing a workflow:** Use Zotpress if your sources already live in Zotero, or teachPress for academic publication-list management. Footnotes Made Easy is suited to footnote-first writing. CiteKit is designed for publishers who want to **store, check and reuse references inside WordPress**, then publish citations, footnotes, bibliographies and glossary content from one plugin.
+
+Sources: [Zotpress](https://wordpress.org/plugins/zotpress/), [Footnotes Made Easy](https://wordpress.org/plugins/footnotes-made-easy/), [teachPress](https://wordpress.org/plugins/teachpress/). Checked October 2026. "Not listed" means the capability was not described in the reviewed plugin listing; it is not a claim that the plugin cannot provide it. Pro refers to a paid edition where indicated.
 
 == ⭐ CiteKit Premium ==
 

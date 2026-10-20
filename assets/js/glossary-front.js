@@ -22,11 +22,20 @@
 		if ( ! def ) { return; }
 		clearTimeout( hideTimer );
 		var t = ensureTip();
+		// Moving straight to another term: the previous one no longer points at the tip.
+		if ( owner && owner !== a ) { owner.removeAttribute( 'aria-describedby' ); }
 		t.textContent = def;
 		t.hidden = false;
 		owner = a;
 		a.setAttribute( 'aria-describedby', 'ck-glossary-tip' );
+		place();
+	}
 
+	// Places the tip above the term (below it when there's no room), inside the viewport.
+	function place() {
+		if ( ! tip || tip.hidden || ! owner ) { return; }
+		var a = owner, t = tip;
+		if ( ! a.isConnected ) { hideNow(); return; }
 		var r = a.getBoundingClientRect();
 		var w = t.offsetWidth;
 		var left = Math.min(
@@ -38,11 +47,15 @@
 		t.style.top = ( above ? r.top + window.scrollY - t.offsetHeight - 8 : r.bottom + window.scrollY + 8 ) + 'px';
 	}
 
+	function hideNow() {
+		clearTimeout( hideTimer );
+		if ( tip ) { tip.hidden = true; }
+		if ( owner ) { owner.removeAttribute( 'aria-describedby' ); owner = null; }
+	}
+
 	function hide() {
-		hideTimer = setTimeout( function () {
-			if ( tip ) { tip.hidden = true; }
-			if ( owner ) { owner.removeAttribute( 'aria-describedby' ); owner = null; }
-		}, 120 );
+		clearTimeout( hideTimer );
+		hideTimer = setTimeout( hideNow, 120 );
 	}
 
 	function termFrom( e ) {
@@ -53,7 +66,10 @@
 	document.addEventListener( 'mouseout', function ( e ) { if ( termFrom( e ) ) { hide(); } } );
 	document.addEventListener( 'focusin', function ( e ) { var a = termFrom( e ); if ( a ) { show( a ); } } );
 	document.addEventListener( 'focusout', function ( e ) { if ( termFrom( e ) ) { hide(); } } );
-	document.addEventListener( 'keydown', function ( e ) { if ( 'Escape' === e.key && tip && ! tip.hidden ) { tip.hidden = true; } } );
+	// Escape closes the tip and clears the term's description; the link keeps focus.
+	document.addEventListener( 'keydown', function ( e ) { if ( 'Escape' === e.key && tip && ! tip.hidden ) { hideNow(); } } );
+	// The tip sits in page coordinates: re-place it when the layout changes size.
+	window.addEventListener( 'resize', function () { place(); } );
 
 	function normalize( s ) {
 		s = ( s || '' ).toLowerCase().replace( /\s+/g, ' ' ).trim();

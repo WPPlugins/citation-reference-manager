@@ -62,13 +62,175 @@ final class CiteKit_Glossary {
 	}
 
 	/** Old term addresses: [ glossary id => [ slug => term id, or 0 for a removed term ] ]. */
+	/* ------------------------------------------------------------------
+	 * Old term addresses ("slug history") for every glossary live in one
+	 * option row. Every change to it is a locked read-modify-write of that
+	 * row, so two glossaries changing at the same time can't overwrite each
+	 * other's addresses.
+	 *
+	 * Batch mode (used by the sheet sync, inside its transaction): the row is
+	 * locked when the batch opens, changes are kept in memory, written once
+	 * before COMMIT, and hooks are held back until the commit has succeeded.
+	 * ------------------------------------------------------------------ */
+	private ?array $batch = null;
+
+	private static function is_sqlite(): bool {
+		global $wpdb;
+		return ( defined( 'DB_ENGINE' ) && 'sqlite' === DB_ENGINE ) || ( class_exists( 'WP_SQLite_DB' ) && $wpdb instanceof WP_SQLite_DB );
+	}
+
+	/**
+	 * Whether every given table can roll back. Fails closed: an engine that can't be
+	 * determined counts as unsupported. SQLite is transactional throughout. Sites on an
+	 * engine CiteKit doesn't recognise can opt in with the citekit_glossary_sync_transactional
+	 * filter (arguments: false, table name, engine name or null).
+	 */
+	public static function db_transactional( array $tables ): bool {
+		global $wpdb;
+		if ( self::is_sqlite() ) return true;
+		foreach ( $tables as $t ) {
+			$wpdb->last_error = '';
+			$engine = $wpdb->get_var( $wpdb->prepare( 'SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = %s', $t ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			if ( '' !== $wpdb->last_error || null === $engine ) {
+				// Hosts that restrict information_schema still answer SHOW TABLE STATUS.
+				$wpdb->last_error = '';
+				$status = $wpdb->get_row( $wpdb->prepare( 'SHOW TABLE STATUS LIKE %s', $wpdb->esc_like( $t ) ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				$engine = ( '' === $wpdb->last_error && is_array( $status ) ) ? ( $status['Engine'] ?? null ) : null;
+			}
+			if ( null === $engine || 'innodb' !== strtolower( (string) $engine ) ) {
+				if ( ! apply_filters( 'citekit_glossary_sync_transactional', false, $t, $engine ) ) return false;
+			}
+		}
+		return true;
+	}
+
+	/** Makes sure the history row exists, so it can be locked. */
+	private function ensure_slug_row(): bool {
+		global $wpdb;
+		return false !== $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", self::OPT_SLUGS, serialize( [] ) ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+	}
+
+	/** Reads the history row straight from the database; locks it when asked. Null if the read failed. */
+	private function read_slug_row( bool $lock ): ?array {
+		global $wpdb;
+		$wpdb->last_error = '';
+		$sql = $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", self::OPT_SLUGS );
+		if ( $lock && ! self::is_sqlite() ) $sql .= ' FOR UPDATE'; // SQLite locks the whole database on write instead.
+		$raw = $wpdb->get_var( $sql ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.NotPrepared
+		if ( '' !== $wpdb->last_error ) return null;
+		if ( null === $raw ) return [];
+		$v = maybe_unserialize( $raw );
+		return is_array( $v ) ? $v : null;
+	}
+
+	private function write_slug_row( array $map ): bool {
+		global $wpdb;
+		$done = $wpdb->query( $wpdb->prepare(
+			"INSERT INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no') ON DUPLICATE KEY UPDATE option_value = VALUES(option_value)",
+			self::OPT_SLUGS, maybe_serialize( $map )
+		) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		return false !== $done;
+	}
+
+	private function forget_slug_cache(): void {
+		wp_cache_delete( self::OPT_SLUGS, 'options' );
+		wp_cache_delete( 'notoptions', 'options' );
+		wp_cache_delete( 'alloptions', 'options' );
+	}
+
+	/**
+	 * Applies $change (by reference) to the history map. In a batch it changes the batch's copy;
+	 * otherwise it locks the row, re-reads it, applies the change and writes it back in its own
+	 * transaction. Returns false when the history could not be read or saved.
+	 */
+	private function update_slug_map( callable $change ): bool {
+		if ( null !== $this->batch ) {
+			$change( $this->batch['map'] );
+			$this->batch['map_changed'] = true;
+			return true;
+		}
+		global $wpdb;
+		if ( ! $this->ensure_slug_row() ) return false;
+		$tx = self::db_transactional( [ $wpdb->options ] );
+		if ( $tx && false === $wpdb->query( 'START TRANSACTION' ) ) return false; // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		$map = $this->read_slug_row( $tx );
+		$ok  = null !== $map;
+		if ( $ok ) {
+			$change( $map );
+			$ok = $this->write_slug_row( $map );
+		}
+		if ( $tx ) {
+			$end = $wpdb->query( $ok ? 'COMMIT' : 'ROLLBACK' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+			if ( $ok && false === $end ) {
+				$wpdb->query( 'ROLLBACK' ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				$ok = false;
+			}
+		}
+		$this->forget_slug_cache();
+		return $ok;
+	}
+
+	/**
+	 * Opens a batch inside the caller's transaction: locks and reads the history row. A failed
+	 * read stops the batch — writing back a history that wasn't read would erase every
+	 * glossary's old addresses.
+	 */
+	public function begin_batch(): bool {
+		$this->batch = null;
+		if ( ! $this->ensure_slug_row() ) return false;
+		$map = $this->read_slug_row( true );
+		if ( null === $map ) return false;
+		$this->batch = [ 'map' => $map, 'events' => [], 'map_changed' => false ];
+		return true;
+	}
+
+	/** Writes the batch's history inside the open transaction. False if the write failed. */
+	public function write_batch_slugs(): bool {
+		if ( ! $this->batch || ! $this->batch['map_changed'] ) return true;
+		return $this->write_slug_row( $this->batch['map'] );
+	}
+
+	/** After COMMIT: refresh the cached option and fire the held-back hooks, in order. */
+	public function commit_batch(): void {
+		$b = $this->batch;
+		$this->batch = null;
+		$this->forget_slug_cache();
+		if ( ! $b ) return;
+		foreach ( $b['events'] as $ev ) do_action( $ev[0], ...$ev[1] );
+	}
+
+	/** After ROLLBACK: drop the held-back hooks; the database is back to its old state. */
+	public function abort_batch(): void {
+		$this->batch = null;
+		$this->forget_slug_cache();
+	}
+
+	private function emit( string $hook, ...$args ): void {
+		if ( null !== $this->batch ) {
+			$this->batch['events'][] = [ $hook, $args ];
+			return;
+		}
+		do_action( $hook, ...$args );
+	}
+
 	private function slug_map(): array {
+		if ( null !== $this->batch ) return $this->batch['map'];
 		$v = get_option( self::OPT_SLUGS, [] );
 		return is_array( $v ) ? $v : [];
 	}
 
-	private function store_slug_map( array $map ): void {
-		update_option( self::OPT_SLUGS, $map, false );
+	/**
+	 * A glossary's terms for the sheet sync, read with the error checked: null means the
+	 * read failed, which must never be mistaken for an empty glossary.
+	 */
+	public function get_all_checked( int $gid ): ?array {
+		global $wpdb;
+		$wpdb->last_error = '';
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM `{$this->table()}` WHERE glossary_id=%d ORDER BY term ASC", $gid ), ARRAY_A ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		if ( '' !== $wpdb->last_error || ! is_array( $rows ) ) return null;
+		$out = [];
+		foreach ( $rows as $r ) $out[ (int) $r['id'] ] = $this->from_row( $r );
+		return $out;
 	}
 
 	public function current_gid(): int {
@@ -120,11 +282,12 @@ final class CiteKit_Glossary {
 		if ( $has_slugs ) {
 			$rows = $wpdb->get_results( "SELECT glossary_id, term_id, slug FROM `$slugs_t` ORDER BY id ASC", ARRAY_A );
 			if ( ! is_array( $rows ) ) return false;
-			$map = $this->slug_map();
-			foreach ( $rows as $r ) {
-				$map[ (int) $r['glossary_id'] ][ (string) $r['slug'] ] = (int) ( $r['term_id'] ?? 0 );
-			}
-			$this->store_slug_map( $map );
+			$saved = $this->update_slug_map( static function ( array &$map ) use ( $rows ) {
+				foreach ( $rows as $r ) {
+					$map[ (int) $r['glossary_id'] ][ (string) $r['slug'] ] = (int) ( $r['term_id'] ?? 0 );
+				}
+			} );
+			if ( ! $saved ) return false;
 			$check = $this->slug_map();
 			foreach ( $rows as $r ) {
 				if ( ! isset( $check[ (int) $r['glossary_id'] ][ (string) $r['slug'] ] ) ) return false;
@@ -350,14 +513,15 @@ final class CiteKit_Glossary {
 				$this->record_slug( $gid, $id, $old['slug'] );
 
 			}
-			if ( $ok !== false ) do_action( 'citekit_glossary_term_saved', $id, $gid );
+			if ( $ok !== false ) $this->emit( 'citekit_glossary_term_saved', $id, $gid );
 			return $ok === false ? new WP_Error( 'citekit_glossary_db', 'Could not update the glossary term.' ) : $id;
 		}
 		$data['created_at'] = $now;
 		$ok = $wpdb->insert( $this->table(), $data );
 		if ( $ok === false ) return new WP_Error( 'citekit_glossary_db', 'Could not save the glossary term.' );
-		do_action( 'citekit_glossary_term_saved', (int) $wpdb->insert_id, $gid );
-		return (int) $wpdb->insert_id;
+		$new_id = (int) $wpdb->insert_id;
+		$this->emit( 'citekit_glossary_term_saved', $new_id, $gid );
+		return $new_id;
 	}
 
 	public function delete( int $id ): bool {
@@ -366,16 +530,18 @@ final class CiteKit_Glossary {
 		if ( ! $t ) return false;
 		$ok = (bool) $wpdb->delete( $this->table(), [ 'id' => $id ] );
 		if ( $ok ) {
-			$this->record_slug( (int) $t['glossary_id'], null, $t['slug'] );
-			// Older addresses of this term now lead to "removed" too.
-			$map = $this->slug_map();
-			foreach ( $map as $g => $slugs ) {
-				foreach ( (array) $slugs as $sl => $tid ) {
-					if ( (int) $tid === $id ) $map[ $g ][ $sl ] = 0;
+			$gid_t = (int) $t['glossary_id'];
+			$slug  = (string) $t['slug'];
+			$this->update_slug_map( static function ( array &$map ) use ( $gid_t, $slug, $id ) {
+				if ( '' !== $slug ) $map[ $gid_t ][ $slug ] = 0;
+				// Older addresses of this term now lead to "removed" too.
+				foreach ( $map as $g => $slugs ) {
+					foreach ( (array) $slugs as $sl => $tid ) {
+						if ( (int) $tid === $id ) $map[ $g ][ $sl ] = 0;
+					}
 				}
-			}
-			$this->store_slug_map( $map );
-			do_action( 'citekit_glossary_term_deleted', $id, (int) $t['glossary_id'] );
+			} );
+			$this->emit( 'citekit_glossary_term_deleted', $id, (int) $t['glossary_id'] );
 		}
 		return $ok;
 	}
@@ -495,9 +661,7 @@ final class CiteKit_Glossary {
 		$sets = $this->stored_sets();
 		if ( ! isset( $sets[ $id ] ) ) return false;
 		$wpdb->delete( $this->table(), [ 'glossary_id' => $id ] );
-		$map = $this->slug_map();
-		unset( $map[ $id ] );
-		$this->store_slug_map( $map );
+		$this->update_slug_map( static function ( array &$map ) use ( $id ) { unset( $map[ $id ] ); } );
 		unset( $sets[ $id ] );
 		$ok = $this->store_sets( $sets );
 		$this->flush_sets();
@@ -507,16 +671,12 @@ final class CiteKit_Glossary {
 	/** Remembers an old address: it leads to the term, or (with no term) to "removed". */
 	public function record_slug( int $gid, ?int $term_id, string $slug ): void {
 		if ( '' === $slug ) return;
-		$map = $this->slug_map();
-		$map[ $gid ][ $slug ] = (int) $term_id;
-		$this->store_slug_map( $map );
+		$this->update_slug_map( static function ( array &$map ) use ( $gid, $term_id, $slug ) { $map[ $gid ][ $slug ] = (int) $term_id; } );
 	}
 
 	public function forget_slug( int $gid, string $slug ): void {
-		$map = $this->slug_map();
-		if ( ! isset( $map[ $gid ][ $slug ] ) ) return;
-		unset( $map[ $gid ][ $slug ] );
-		$this->store_slug_map( $map );
+		if ( ! isset( $this->slug_map()[ $gid ][ $slug ] ) ) return;
+		$this->update_slug_map( static function ( array &$map ) use ( $gid, $slug ) { unset( $map[ $gid ][ $slug ] ); } );
 	}
 
 	public function slug_history( int $gid, string $slug ): ?array {
@@ -1502,6 +1662,8 @@ Definition: A reference to a source within published content.</pre>
 	}
 
 	public function enqueue_front(): void {
+		// Glossary lists and terms are styled by the shared CiteKit stylesheet.
+		if ( class_exists( 'CiteKit_Manager' ) ) CiteKit_Manager::instance()->front_assets();
 		$dir = plugin_dir_path( dirname( __FILE__ ) );
 		$url = plugin_dir_url( dirname( __FILE__ ) );
 		if ( file_exists( $dir . 'assets/css/glossary-front.css' ) ) {
