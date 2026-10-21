@@ -129,7 +129,8 @@
 			}
 			var d = j.data || {};
 			var msg = 'Imported ' + d.imported + ' reference' + ( d.imported === 1 ? '' : 's' ) +
-				( d.skipped ? ', skipped ' + d.skipped : '' ) +
+				( d.duplicates ? ', ' + d.duplicates + ' already in your library' : '' ) +
+				( d.skipped ? ', skipped ' + d.skipped + ' with no title or author' : '' ) +
 				( d.capped ? ' \u2014 free limit reached before finishing' : '' ) + '.';
 			impStatus( msg );
 			if ( d.imported > 0 ) setTimeout( function () { location.reload(); }, 1200 );

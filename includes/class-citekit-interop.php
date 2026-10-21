@@ -141,21 +141,98 @@ final class CiteKit_Interop {
 			wp_send_json_error( [ 'message' => 'No references found in that ' . strtoupper( $format ) . ' data.' ] );
 		}
 
-		$imported = 0; $skipped = 0; $capped = false;
+		$imported = 0; $skipped = 0; $duplicates = 0; $capped = false;
+		$seen = [];
 		foreach ( $records as $rec ) {
 			if ( ( $rec['title'] ?? '' ) === '' && ( $rec['author'] ?? '' ) === '' ) { $skipped++; continue; }
 			$rec  = $this->through_schema( $rec, $format );
+			$keys = $this->duplicate_keys( $rec );
+			// Already in the library, or earlier in this same file: keep the one we have.
+			if ( array_intersect( $keys, array_keys( $seen ) ) || $this->in_library( $rec ) ) { $duplicates++; continue; }
 			$uuid = $this->manager->insert_imported_reference( $rec );
 			if ( $uuid === '' ) { $capped = true; break; }
+			foreach ( $keys as $k ) $seen[ $k ] = true;
 			$imported++;
 		}
 
 		wp_send_json_success( [
-			'imported' => $imported,
-			'skipped'  => $skipped,
-			'capped'   => $capped,
-			'format'   => $format,
+			'imported'   => $imported,
+			'skipped'    => $skipped,
+			'duplicates' => $duplicates,
+			'capped'     => $capped,
+			'format'     => $format,
 		] );
+	}
+
+	/**
+	 * What makes two references the same source: a shared DOI, PubMed ID or ISBN (either form),
+	 * or, for a source with none of those, the same link and the same title.
+	 */
+	private function duplicate_keys( array $row ): array {
+		$keys = [];
+		$doi  = strtolower( trim( (string) ( $row['doi'] ?? '' ) ) );
+		$doi  = (string) preg_replace( '#^(https?://(dx\.)?doi\.org/|doi:)#i', '', $doi );
+		if ( $doi !== '' ) $keys[] = 'doi:' . $doi;
+		$pmid = preg_replace( '/\D+/', '', (string) ( $row['pmid'] ?? '' ) );
+		if ( $pmid !== '' ) $keys[] = 'pmid:' . $pmid;
+		foreach ( self::isbn_forms( (string) ( $row['isbn'] ?? '' ) ) as $isbn ) $keys[] = 'isbn:' . $isbn;
+		if ( ! $keys ) {
+			$url   = strtolower( trim( (string) ( $row['url'] ?? '' ) ) );
+			$title = strtolower( trim( (string) preg_replace( '/\s+/', ' ', (string) ( $row['title'] ?? '' ) ) ) );
+			if ( $url !== '' && $title !== '' ) $keys[] = 'web:' . untrailingslashit( $url ) . '|' . $title;
+		}
+		return $keys;
+	}
+
+	/** An ISBN as written, plus its ISBN-10 or ISBN-13 equivalent. */
+	private static function isbn_forms( string $isbn ): array {
+		$d = strtoupper( (string) preg_replace( '/[^0-9Xx]/', '', $isbn ) );
+		if ( $d === '' ) return [];
+		$out = [ $d ];
+		if ( strlen( $d ) === 10 ) {
+			$core = '978' . substr( $d, 0, 9 );
+			$sum  = 0;
+			for ( $i = 0; $i < 12; $i++ ) $sum += (int) $core[ $i ] * ( $i % 2 ? 3 : 1 );
+			$out[] = $core . ( ( 10 - $sum % 10 ) % 10 );
+		} elseif ( strlen( $d ) === 13 && strpos( $d, '978' ) === 0 ) {
+			$core = substr( $d, 3, 9 );
+			$sum  = 0;
+			for ( $i = 0; $i < 9; $i++ ) $sum += (int) $core[ $i ] * ( 10 - $i );
+			$check = ( 11 - $sum % 11 ) % 11;
+			$out[] = $core . ( $check === 10 ? 'X' : (string) $check );
+		}
+		return $out;
+	}
+
+	private function in_library( array $row ): bool {
+		global $wpdb;
+		$t = $wpdb->prefix . 'citekit_citations';
+		foreach ( $this->duplicate_keys( $row ) as $key ) {
+			[ $kind, $value ] = explode( ':', $key, 2 );
+			// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+			switch ( $kind ) {
+				case 'doi':
+					$found = $wpdb->get_var( $wpdb->prepare(
+						"SELECT 1 FROM `$t` WHERE LOWER(doi) IN (%s, %s, %s) LIMIT 1",
+						$value, 'https://doi.org/' . $value, 'http://dx.doi.org/' . $value ) );
+					break;
+				case 'pmid':
+					$found = $wpdb->get_var( $wpdb->prepare( "SELECT 1 FROM `$t` WHERE pmid = %s LIMIT 1", $value ) );
+					break;
+				case 'isbn':
+					$found = $wpdb->get_var( $wpdb->prepare(
+						"SELECT 1 FROM `$t` WHERE REPLACE(REPLACE(UPPER(isbn), '-', ''), ' ', '') = %s LIMIT 1", $value ) );
+					break;
+				default:
+					[ $url, $title ] = explode( '|', $value, 2 );
+					$found = $wpdb->get_var( $wpdb->prepare(
+						"SELECT 1 FROM `$t` WHERE LOWER(TRIM(url)) IN (%s, %s) AND LOWER(TRIM(title)) = %s LIMIT 1",
+						$url, $url . '/', $title ) );
+			}
+			// phpcs:enable
+			if ( $found ) return true;
+		}
+		return false;
 	}
 
 	private function through_schema( array $rec, string $channel ): array {

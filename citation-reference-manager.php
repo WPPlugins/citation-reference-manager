@@ -4,7 +4,7 @@
  * Plugin Name:       Reference Manager for WordPress with Footnotes, Citations, Bibliographies, Tooltips and Glossary
  * Plugin URI:        https://citekit.com
  * Description:       Manage references, sources, and glossary terms in one place, with inline citations, footnotes, tooltip notes, and auto-generated bibliographies (APA, MLA, Chicago, Harvard, IEEE, Vancouver, AMA, Nature, Web-Native).
- * Version:           4.4.6
+ * Version:           4.4.7
  * Author:            writerspress
  * Author URI:        https://profiles.wordpress.org/writerspress/
  * Requires at least: 6.3
@@ -557,7 +557,7 @@ if ( function_exists( 'crm_fs' ) ) {
 
         private const DB_VERSION = '4.4.2';
 
-        public const VERSION = '4.4.6';
+        public const VERSION = '4.4.7';
 
         public function activate() : void {
             $this->maybe_upgrade_db();
@@ -3832,6 +3832,7 @@ if ( function_exists( 'crm_fs' ) ) {
                 if ( $term === '' ) {
                     return '';
                 }
+                $definition = $this->glossary_definition( (int) $atts['glossary'], $definition );
                 if ( $definition === '' ) {
                     return '<span class="ck-tooltip ck-tooltip-' . esc_attr( $style ) . '">' . $term . '</span>';
                 }
@@ -3847,9 +3848,39 @@ if ( function_exists( 'crm_fs' ) ) {
                 $tip = trim( wp_kses_post( $atts['definition'] ) );
             }
             if ( $tip === '' ) {
+                $tip = trim( wp_kses_post( $atts['tip'] ) );
+            }
+            if ( $tip === '' ) {
                 return '';
             }
             return '<span class="ck-tooltip ck-tooltip-symbol" tabindex="0" data-ck-popup="' . self::popup_attr( $tip ) . '">' . '<sup>' . esc_html( $marker ) . '</sup>' . '</span>';
+        }
+
+        /**
+         * A tooltip linked to a glossary term shows the term's current definition, so editing
+         * the term reaches every tooltip linked to it. The tooltip's own wording, which may carry
+         * Premium formatting, is kept while it still says the same as the term.
+         */
+        private function glossary_definition( int $term_id, string $definition ) : string {
+            if ( $term_id <= 0 || !class_exists( 'CiteKit_Glossary' ) ) {
+                return $definition;
+            }
+            $glossary = CiteKit_Glossary::instance();
+            $t = $glossary->get( $term_id );
+            if ( !$t || !$glossary->licensed_set( (int) $t['glossary_id'] ) ) {
+                return $definition;
+            }
+            $stored = trim( (string) $t['definition'] );
+            if ( $stored === '' ) {
+                return $definition;
+            }
+            $norm = static function ( string $s ) : string {
+                return trim( preg_replace( '/\\s+/u', ' ', html_entity_decode( wp_strip_all_tags( $s ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
+            };
+            if ( $norm( $definition ) === $norm( $stored ) ) {
+                return $definition;
+            }
+            return nl2br( esc_html( $stored ), false );
         }
 
         public function sc_footnote( $atts, string $content = '' ) : string {

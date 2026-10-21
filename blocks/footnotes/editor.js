@@ -26,7 +26,7 @@
 					el( PanelBody, { title: __( 'Footnotes settings', 'reference-manager' ), initialOpen: true },
 						el( TextControl, {
 							label:       __( 'Heading', 'reference-manager' ),
-							help:        __( 'Leave blank to render with no heading.', 'reference-manager' ),
+							help:        __( 'Leave blank to use \u201cFootnotes\u201d.', 'reference-manager' ),
 							placeholder: __( 'Footnotes', 'reference-manager' ),
 							value:       title,
 							onChange:    function ( val ) { setAttributes( { title: val } ); },
