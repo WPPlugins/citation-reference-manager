@@ -4,7 +4,7 @@
  * Plugin Name:       CiteKit Reference Manager with Footnotes, Citations, Bibliographies, Tooltips and Glossary
  * Plugin URI:        https://citekit.com
  * Description:       Manage references, sources, and glossary terms in one place, with inline citations, footnotes, tooltip notes, and auto-generated bibliographies (APA, MLA, Chicago, Harvard, IEEE, Vancouver, AMA).
- * Version:           4.4.0
+ * Version:           4.4.1
  * Author:            writerspress
  * Author URI:        https://profiles.wordpress.org/writerspress/
  * Requires at least: 6.3
@@ -110,6 +110,7 @@ if ( function_exists( 'crm_fs' ) ) {
             'citekit_glossary_rewrite_sig',
             'citekit_glossary_usage_db_version',
             'citekit_glossary_usage_indexed_at',
+            'citekit_glossary_autolink',
             'citekit_glossary_autolink_case',
             'citekit_glossary_autolink_elements',
             'citekit_glossary_autolink_exclude',
@@ -385,7 +386,7 @@ if ( function_exists( 'crm_fs' ) ) {
 
         private const DB_VERSION = '4.3.0';
 
-        public const VERSION = '4.4.0';
+        public const VERSION = '4.4.1';
 
         public function activate() : void {
             $this->maybe_upgrade_db();

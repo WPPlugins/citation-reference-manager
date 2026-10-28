@@ -4,7 +4,7 @@ Tags: footnotes, citations, bibliographies, tooltips, glossary
 Requires at least: 6.3
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 4.4.0
+Stable tag: 4.4.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -51,7 +51,7 @@ CiteKit keeps the source information behind your published content in WordPress,
 * **Glossary** — maintain a separate structured terminology library containing terms, definitions, aliases, concepts, related terms, examples, and URLs; import and export glossary data; promote tooltip definitions into reusable glossary terms; and publish a glossary or an index of it. Glossary terms are published with schema.org DefinedTermSet data.
 * **Glossary term pages** — give every term its own URL under the glossary page, with a definition, aliases, related terms, examples and source links. Renamed terms redirect from their old URL, and removed terms return a proper 404.
 * **Glossary SEO** — per-term titles, meta descriptions, canonical URLs, Open Graph tags and schema.org DefinedTerm data, with sitemap entries for every term. Works with WordPress core sitemaps, Yoast SEO and Rank Math.
-* **Glossary auto-linking** — link the first mention of a term in your content to its glossary entry automatically, skipping headings, existing links and code.
+* **Glossary auto-linking** — optional: switch it on and the first mention of a term in your content links to its glossary entry, skipping headings, existing links and code. Links are added as the page renders, so switching it off puts everything back.
 * **Glossary search and A–Z** — filter a long glossary as you type and jump to a letter, without leaving the page.
 
 == ⭐ CiteKit Premium ==
@@ -145,7 +145,7 @@ No. Terms live in CiteKit's own tables and their pages are served by CiteKit, so
 
 = Can the first mention of a term link to the glossary automatically? =
 
-Yes. Auto-linking links the first mention of each term in your content, skipping headings, existing links and code. Which post types it runs on, how many mentions to link and which elements to skip are configurable in CiteKit Premium.
+Yes. Turn on auto-linking under Glossary → Settings and the first mention of each term in your content links to it, skipping headings, existing links and code. It is off until you switch it on, and switching it off restores every page exactly as it was — links are added as the page renders, never written into your content. Which post types it runs on, how many mentions to link and which elements to skip are configurable in CiteKit Premium.
 
 = Is this a replacement for Zotero or EndNote? =
 

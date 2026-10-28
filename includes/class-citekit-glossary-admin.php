@@ -458,6 +458,15 @@ final class CiteKit_Glossary_Admin {
 				</div>
 				<div class="ck-card__body">
 					<div class="ck-field">
+						<label class="ck-check">
+							<input type="checkbox" name="citekit_glossary_autolink" value="1" <?php checked( '1', get_option( 'citekit_glossary_autolink', '0' ) ); ?>>
+							<span>Link the first mention of a term automatically</span>
+						</label>
+						<p class="ck-label__hint">Off by default. Terms you link yourself with <code>[term]</code> or from the editor are unaffected.</p>
+					</div>
+
+					<?php if ( class_exists( 'CiteKit_Glossary_Pro' ) ) : ?>
+					<div class="ck-field">
 						<span class="ck-label">Link mentions in</span>
 						<div class="ck-checks">
 							<?php foreach ( $types as $t ) : ?>
@@ -500,6 +509,9 @@ final class CiteKit_Glossary_Admin {
 							<span>Match case exactly</span>
 						</label>
 					</div>
+					<?php else : ?>
+					<p class="ck-label__hint">Links are added to posts and pages, and kept out of headings, existing links and code. Premium lets you choose which post types to link in, which elements to skip, a cap per page, pages to leave alone, and case-sensitive matching.</p>
+					<?php endif; ?>
 
 					<div class="ck-card__foot">
 						<button type="submit" class="ck-button ck-button--primary">Save link rules</button>
@@ -691,6 +703,8 @@ final class CiteKit_Glossary_Admin {
 
 	public function handle_settings(): void {
 		$this->guard( 'citekit_glossary_settings' );
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing
+		update_option( 'citekit_glossary_autolink', empty( $_POST['citekit_glossary_autolink'] ) ? '0' : '1' );
 		if ( class_exists( 'CiteKit_Glossary_Pro' ) ) { CiteKit_Glossary_Pro::save_autolink_settings(); }
 		CiteKit_Glossary_Links::flush_index();
 		$this->notice( 'success', 'Link rules saved.' );
