@@ -40,6 +40,27 @@
   -webkit-font-smoothing: antialiased;
 }
 
+/* ── CITEKIT MASTHEAD (shared brand header) ─────────────────── */
+
+.ck-masthead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  background: #fff;
+  padding: 15px 40px;
+  /* Break out of the wrap padding (60/80) + wp-admin #wpcontent's 20px left */
+  /* so the bar runs edge-to-edge: from the admin sidebar to the screen right. */
+  margin: -80px -80px 30px -80px;
+  border-bottom: 1px solid #dcdfe5;
+}
+.ck-mast-id { display: flex; align-items: center; gap: 12px; }
+.ck-mast-logo { width: 32px; height: 32px; color: #0f1117; display: flex; flex: 0 0 32px; }
+.ck-mast-logo svg { width: 32px; height: 32px; display: block; }
+.ck-mast-name { font-family: 'Spectral', Georgia, serif; font-size: 18px; font-weight: 600; color: var(--ck-text-1); line-height: 1; }
+.ck-mast-name small { display: block; font-family: var(--ck-sans); font-size: 10.5px; font-weight: 500; letter-spacing: .14em; text-transform: uppercase; color: var(--ck-text-3); margin-top: 4px; }
+.ck-mast-tag { font-family: var(--ck-mono); font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--ck-text-2); border: 1px solid var(--ck-border-2); border-radius: 999px; padding: 5px 12px; white-space: nowrap; }
+
 /* ── PAGE HEADER ────────────────────────────────────────────── */
 
 .ck-page-header {

@@ -1,8 +1,12 @@
 /**
  * CiteKit – Bibliography block editor script
  *
- * Uses wp.blocks, wp.element, wp.components, wp.blockEditor globals.
- * No build step required.
+ * The citation *style* is now a post-level setting (Document sidebar →
+ * "Citation Style"), so this block no longer offers a per-block style picker.
+ * The block keeps only its optional heading override. The `style` attribute is
+ * retained in block.json and still honored on render for legacy posts.
+ *
+ * Uses wp.blocks, wp.element, wp.components, wp.blockEditor globals. No build step.
  */
 ( function () {
 	var el         = wp.element.createElement;
@@ -12,17 +16,6 @@
 	var InspectorControls = wp.blockEditor.InspectorControls;
 	var PanelBody    = wp.components.PanelBody;
 	var TextControl  = wp.components.TextControl;
-	var SelectControl = wp.components.SelectControl;
-
-	var STYLES = [
-		{ value: '',           label: __( 'Site default', 'reference-manager' ) },
-		{ value: 'apa',        label: 'APA 7th edition' },
-		{ value: 'mla',        label: 'MLA 9th edition' },
-		{ value: 'chicago-ad', label: 'Chicago (Author-Date)' },
-		{ value: 'chicago-nb', label: 'Chicago (Notes-Bibliography)' },
-		{ value: 'harvard',    label: 'Harvard' },
-		{ value: 'ieee',       label: 'IEEE' },
-	];
 
 	registerBlockType( 'citekit/bibliography', {
 
@@ -31,13 +24,7 @@
 			var setAttributes = props.setAttributes;
 			var blockProps    = useBlockProps( { className: 'citekit-bibliography-block' } );
 
-			var style = attributes.style || '';
 			var title = attributes.title || '';
-
-			var styleLabel = style
-				? STYLES.find( function ( s ) { return s.value === style; } )
-				: null;
-			var displayStyle = styleLabel ? styleLabel.label : __( 'Site default', 'reference-manager' );
 			var displayTitle = title || __( 'Works Cited', 'reference-manager' );
 
 			return el(
@@ -46,15 +33,6 @@
 
 				el( InspectorControls, null,
 					el( PanelBody, { title: __( 'Bibliography settings', 'reference-manager' ), initialOpen: true },
-						el( SelectControl, {
-							label: __( 'Citation style', 'reference-manager' ),
-							help: __( 'Leave as "Site default" to use the setting from CiteKit → Settings.', 'reference-manager' ),
-							value: style,
-							options: STYLES,
-							onChange: function ( val ) {
-								setAttributes( { style: val } );
-							},
-						} ),
 						el( TextControl, {
 							label: __( 'Heading', 'reference-manager' ),
 							help: __( 'Leave blank to use the site default heading.', 'reference-manager' ),
@@ -63,7 +41,10 @@
 							onChange: function ( val ) {
 								setAttributes( { title: val } );
 							},
-						} )
+						} ),
+						el( 'p', { style: { fontSize: '12px', color: '#757575', marginTop: '8px' } },
+							__( 'Citation style is set for the whole post under "Citation Style" in the document sidebar.', 'reference-manager' )
+						)
 					)
 				),
 
@@ -76,9 +57,6 @@
 						),
 						el( 'span', { className: 'ck-bibliography-editor-label' },
 							displayTitle
-						),
-						el( 'span', { className: 'ck-bibliography-editor-style' },
-							displayStyle
 						)
 					)
 				)

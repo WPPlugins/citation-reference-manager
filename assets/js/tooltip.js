@@ -1,57 +1,148 @@
 /**
- * CiteKit — front-end hover/focus handlers for tooltips and footnotes.
+ * CiteKit — front-end popup handler for tooltips and footnotes.
  *
- * Desktop: hover and focus (CSS handles this via :hover / :focus).
- * Touch devices (hover:none): tap-to-toggle via .open class.
+ * A single shared popup element is rendered once at the end of <body>. On
+ * hover / focus / tap of a marker (.ck-tooltip or .ck-footnote) we read that
+ * marker's data-ck-popup attribute, drop the HTML into the shared popup, and
+ * position it next to the marker. Because the popup lives at body level — not
+ * inside the inline <sup>/<span> marker — it can safely hold block content such
+ * as lists and paragraphs, on any theme.
  *
- * We only need JS for the tap-toggle on touch; all other behavior is CSS.
+ * No-JS fallback: markers carry their content only in data-ck-popup, so with
+ * scripting off, tooltips show just their term and footnotes fall back to the
+ * bottom-of-post [footnotes] list via the marker's anchor.
  */
 jQuery( function ( $ ) {
 
-	// Tap-to-toggle on touch devices
+	var GAP        = 8;    // px between marker and popup, and viewport inset
+	var HIDE_DELAY = 160;  // ms grace period to bridge marker -> popup
+	var MARKERS    = '.ck-footnote, .ck-tooltip';
+
 	function isTouch() {
 		return window.matchMedia && window.matchMedia( '(hover:none)' ).matches;
 	}
 
-	// ── Tooltips ─────────────────────────────────────────────────────────────
-	$( document ).on( 'click', '.ck-tooltip', function ( e ) {
-		if ( ! isTouch() ) return;
-		// Don't hijack clicks inside the popup itself
-		if ( $( e.target ).closest( '.ck-tooltip-popup' ).length ) return;
-		e.preventDefault();
-		$( '.ck-tooltip' ).not( this ).removeClass( 'open' );
-		$( this ).toggleClass( 'open' );
+	// -- One shared popup, created on first use ------------------------------
+	var popup = null;
+	function getPopup() {
+		if ( popup ) return popup;
+		popup = document.createElement( 'div' );
+		popup.className = 'ck-popup';
+		popup.id = 'ck-shared-popup';
+		popup.setAttribute( 'role', 'tooltip' );
+		document.body.appendChild( popup );
+		// Keep it open while the pointer bridges from the marker onto the popup.
+		$( popup ).on( 'mouseenter', cancelHide );
+		$( popup ).on( 'mouseleave', scheduleHide );
+		return popup;
+	}
+
+	var activeMarker = null;
+	var hideTimer    = null;
+
+	function positionPopup( marker ) {
+		var p = getPopup();
+		var m = marker.getBoundingClientRect();
+		var pw = p.offsetWidth, ph = p.offsetHeight;
+
+		// Horizontal: align the popup's left edge with the marker, then clamp
+		// so it never spills past either edge of the viewport.
+		var left = m.left;
+		var maxLeft = window.innerWidth - pw - GAP;
+		if ( left > maxLeft ) left = maxLeft;
+		if ( left < GAP )     left = GAP;
+
+		// Vertical: prefer above the marker; drop below if there isn't room.
+		var top = m.top - ph - GAP;
+		if ( top < GAP ) top = m.bottom + GAP;
+
+		p.style.left = Math.round( left ) + 'px';
+		p.style.top  = Math.round( top ) + 'px';
+	}
+
+	function showFor( marker ) {
+		var content = marker.getAttribute( 'data-ck-popup' );
+		if ( ! content ) return;
+		cancelHide();
+		var p = getPopup();
+		if ( activeMarker && activeMarker !== marker ) {
+			activeMarker.removeAttribute( 'aria-describedby' );
+		}
+		activeMarker = marker;
+		p.innerHTML = content;         // sanitized server-side via wp_kses_post()
+		p.classList.add( 'is-open' );  // visible + measurable
+		positionPopup( marker );       // same tick -> no flash at 0,0
+		marker.setAttribute( 'aria-describedby', 'ck-shared-popup' );
+	}
+
+	function hideNow() {
+		if ( ! popup ) return;
+		popup.classList.remove( 'is-open' );
+		if ( activeMarker ) {
+			activeMarker.removeAttribute( 'aria-describedby' );
+			activeMarker = null;
+		}
+	}
+	function scheduleHide() {
+		cancelHide();
+		hideTimer = window.setTimeout( hideNow, HIDE_DELAY );
+	}
+	function cancelHide() {
+		if ( hideTimer ) { window.clearTimeout( hideTimer ); hideTimer = null; }
+	}
+
+	function isOpenFor( marker ) {
+		return activeMarker === marker && !! popup && popup.classList.contains( 'is-open' );
+	}
+
+	// -- Hover + keyboard focus (pointer devices) ---------------------------
+	$( document ).on( 'mouseenter', MARKERS, function () {
+		if ( isTouch() ) return;
+		showFor( this );
+	} );
+	$( document ).on( 'mouseleave', MARKERS, function () {
+		if ( isTouch() ) return;
+		scheduleHide();
+	} );
+	$( document ).on( 'focusin', MARKERS, function () {
+		showFor( this );
+	} );
+	$( document ).on( 'focusout', MARKERS, function () {
+		scheduleHide();
 	} );
 
-	// ── Footnote markers ─────────────────────────────────────────────────────
-	// On desktop: hover shows popup (CSS). Clicking the anchor still scrolls
-	// to the bottom-of-post footnote entry (default anchor behavior).
-	// On touch: first tap toggles popup, second tap follows link.
-	$( document ).on( 'click', '.ck-footnote', function ( e ) {
+	// -- Touch: tap to toggle -----------------------------------------------
+	// Footnote: first tap opens the popup, second tap follows the anchor down
+	// to the bottom-of-post entry. Tooltip: second tap just closes.
+	$( document ).on( 'click', MARKERS, function ( e ) {
 		if ( ! isTouch() ) return;
-		var $fn = $( this );
-		if ( $fn.hasClass( 'open' ) ) {
-			// Second tap — let the anchor navigate to the bottom entry
+		var marker = this;
+		if ( isOpenFor( marker ) ) {
+			if ( marker.classList.contains( 'ck-footnote' ) ) return; // let anchor navigate
+			hideNow();
 			return;
 		}
-		if ( $( e.target ).closest( '.ck-footnote-popup' ).length ) return;
 		e.preventDefault();
-		$( '.ck-footnote' ).not( this ).removeClass( 'open' );
-		$fn.addClass( 'open' );
+		showFor( marker );
 	} );
 
-	// Close any open popups when clicking elsewhere
+	// -- Dismissal ----------------------------------------------------------
 	$( document ).on( 'click', function ( e ) {
-		if ( ! $( e.target ).closest( '.ck-tooltip, .ck-footnote' ).length ) {
-			$( '.ck-tooltip.open, .ck-footnote.open' ).removeClass( 'open' );
+		if ( $( e.target ).closest( MARKERS + ', .ck-popup' ).length ) return;
+		hideNow();
+	} );
+	$( document ).on( 'keydown', function ( e ) {
+		if ( e.key === 'Escape' && activeMarker ) {
+			var m = activeMarker;
+			hideNow();
+			if ( m && typeof m.focus === 'function' ) m.focus();
 		}
 	} );
 
-	// Close on Escape
-	$( document ).on( 'keydown', function ( e ) {
-		if ( e.key === 'Escape' ) {
-			$( '.ck-tooltip.open, .ck-footnote.open' ).removeClass( 'open' );
-		}
-	} );
+	// A fixed-position popup would drift away from its marker on scroll, so
+	// dismiss it instead of chasing the marker around.
+	function onShift() { if ( popup && popup.classList.contains( 'is-open' ) ) hideNow(); }
+	window.addEventListener( 'scroll', onShift, true );
+	window.addEventListener( 'resize', onShift );
 
 } );

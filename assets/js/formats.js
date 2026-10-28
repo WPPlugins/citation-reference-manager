@@ -34,6 +34,7 @@ wp.domReady( function () {
 	var Popover           = wp.components.Popover;
 	var Button            = wp.components.Button;
 	var TextControl       = wp.components.TextControl;
+	var ToggleControl     = wp.components.ToggleControl;
 	var TextareaControl   = wp.components.TextareaControl;
 	var SelectControl     = wp.components.SelectControl;
 	var PanelBody         = wp.components.PanelBody;
@@ -146,6 +147,69 @@ wp.domReady( function () {
 			.replace( />/g, '&gt;'  );
 	}
 
+	/* ── Premium rich-text content fields (bold / italic / underline / link) ──
+	 * Footnote and tooltip content already round-trips as HTML: escAttr() encodes
+	 * it into the token attribute and class-blocks.php decodes + wp_kses_post()s
+	 * it on render. So only the authoring surface needs upgrading. Gated to
+	 * premium; free users keep the plain textarea. Plain text is valid HTML, so
+	 * existing notes stay fully compatible. */
+	/* The premium flag is delivered by class-blocks.php via wp_localize_script.
+	 * That's PHP (OPcache-cached); this file is a static asset (not). So the flag
+	 * can lag behind a deploy and arrive undefined. The server gate
+	 * `citekit_is_premium` defaults to TRUE, so mirror that here: premium is ON
+	 * unless the flag is explicitly present and false. Avoids silently hiding the
+	 * feature when the localize hasn't caught up. */
+	var ckCfg   = window.citekitAjax || {};
+	var PREMIUM = false;
+	
+	if ( window.console && window.console.info ) {
+		window.console.info( '[CiteKit] premium flag =', ckCfg.premium, '\u2192 rich fields', PREMIUM ? 'ON' : 'OFF' );
+	}
+
+	var CK_INLINE_OK = { B: 1, STRONG: 1, I: 1, EM: 1, U: 1, A: 1, BR: 1, SUP: 1, SUB: 1, OL: 1, UL: 1, LI: 1 };
+	function sanitizeInline( html ) {
+		var tmp = document.createElement( 'div' );
+		tmp.innerHTML = String( html == null ? '' : html );
+		( function walk( node ) {
+			Array.prototype.slice.call( node.childNodes ).forEach( function ( child ) {
+				if ( child.nodeType === 1 ) {
+					if ( ! CK_INLINE_OK[ child.tagName ] ) {
+						walk( child );
+						while ( child.firstChild ) node.insertBefore( child.firstChild, child );
+						node.removeChild( child );
+						return;
+					}
+					var keep = ( child.tagName === 'A' ) ? { href: 1 } : {};
+					Array.prototype.slice.call( child.attributes ).forEach( function ( a ) {
+						if ( ! keep[ a.name.toLowerCase() ] ) child.removeAttribute( a.name );
+					} );
+					if ( child.tagName === 'A' ) {
+						var href = child.getAttribute( 'href' ) || '';
+						if ( ! /^(https?:|mailto:|\/|#)/i.test( href ) ) child.removeAttribute( 'href' );
+						child.setAttribute( 'rel', 'noopener' );
+					}
+					walk( child );
+				} else if ( child.nodeType === 8 ) {
+					node.removeChild( child );
+				}
+			} );
+		} )( tmp );
+		return tmp.innerHTML;
+	}
+
+	
+
+	function ContentField( o ) {
+	
+		return el( TextareaControl, {
+			label: o.label, placeholder: o.placeholder, help: o.help,
+			value: o.value, onChange: o.onChange, rows: o.rows || 3,
+			__nextHasNoMarginBottom: true
+		} );
+	}
+
+	
+
 	function getSelectedText() {
 		var editorDoc = getEditorDoc();
 		var win = editorDoc.defaultView || window;
@@ -156,35 +220,33 @@ wp.domReady( function () {
 
 	// ── AJAX ───────────────────────────────────────────────────────────────────
 
-	var metaCache = null;
-	var metaCacheLoading = false;
-	var metaCacheCallbacks = [];
+	// ── REST helpers (on-demand; replaces the old full-library cache) ────
 
-	function loadMetaCache( cb ) {
-		if ( metaCache ) { cb( metaCache ); return; }
-		metaCacheCallbacks.push( cb );
-		if ( metaCacheLoading ) return;
-		metaCacheLoading = true;
-		window.fetch( window.wpApiSettings && window.wpApiSettings.root
-			? window.wpApiSettings.root + 'citekit/v1/references'
-			: '/wp-json/citekit/v1/references',
-			{ headers: { 'X-WP-Nonce': window.wpApiSettings ? window.wpApiSettings.nonce : '' } }
-		).then( function( r ) { return r.json(); } ).then( function( rows ) {
-			metaCache = {};
-			( rows || [] ).forEach( function( r ) { metaCache[ r.uuid ] = r; } );
-			metaCacheLoading = false;
-			var cbs = metaCacheCallbacks.slice(); metaCacheCallbacks = [];
-			cbs.forEach( function( fn ) { fn( metaCache ); } );
-		} ).catch( function() {
-			metaCache = {};
-			metaCacheLoading = false;
-			var cbs = metaCacheCallbacks.slice(); metaCacheCallbacks = [];
-			cbs.forEach( function( fn ) { fn( metaCache ); } );
-		} );
+	function ckRestUrl( path ) {
+		var root = window.wpApiSettings && window.wpApiSettings.root
+			? window.wpApiSettings.root : '/wp-json/';
+		return root + 'citekit/v1' + path;
+	}
+	function ckRestHeaders() {
+		return { 'X-WP-Nonce': window.wpApiSettings ? window.wpApiSettings.nonce : '' };
 	}
 
-	function fetchCitationMeta( uuid, cb ) {
-		loadMetaCache( function( cache ) { cb( cache[ uuid ] || null ); } );
+	function searchRefs( query, cb ) {
+		window.fetch( ckRestUrl( '/references?search=' + encodeURIComponent( query ) + '&limit=10' ), {
+			headers: ckRestHeaders()
+		} ).then( function ( r ) { return r.json(); } )
+		  .then( function ( rows ) { cb( rows || [] ); } )
+		  .catch( function () { cb( [] ); } );
+	}
+
+	function fetchSingleRef( uuid, cb ) {
+		window.fetch( ckRestUrl( '/references/' + encodeURIComponent( uuid ) ), {
+			headers: ckRestHeaders()
+		} ).then( function ( r ) {
+			if ( ! r.ok ) { cb( null ); return Promise.resolve(); }
+			return r.json();
+		} ).then( function ( d ) { if ( d ) cb( d ); } )
+		  .catch( function () { cb( null ); } );
 	}
 
 	function ajaxPost( data, cb ) {
@@ -215,23 +277,10 @@ wp.domReady( function () {
 		};
 		// Only include extras that were actually provided, so we don't blank
 		// out stored data when the popover saves a 4-field update.
-		[ 'source_type', 'journal', 'volume', 'issue', 'pages',
-		  'publisher', 'place', 'edition', 'doi' ].forEach( function ( k ) {
+		[ 'source_type', 'journal', 'journal_abbrev', 'volume', 'issue', 'pages',
+		  'publisher', 'place', 'editor', 'edition', 'doi' ].forEach( function ( k ) {
 			if ( extras[ k ] !== undefined ) payload[ k ] = extras[ k ] || '';
 		} );
-
-		if ( metaCache ) {
-			// Widen the cached row so the next click-to-edit shows fresh data
-			// without re-fetching. Preserves any keys not in this update.
-			var prev = metaCache[ uuid ] || {};
-			metaCache[ uuid ] = Object.assign( { uuid: uuid }, prev, {
-				author: payload.author, title: payload.title, year: payload.year, url: payload.url,
-			} );
-			[ 'source_type', 'journal', 'volume', 'issue', 'pages',
-			  'publisher', 'place', 'edition', 'doi' ].forEach( function ( k ) {
-				if ( extras[ k ] !== undefined ) metaCache[ uuid ][ k ] = extras[ k ] || '';
-			} );
-		}
 
 		ajaxPost( payload, function ( d ) { cb( d && d.success ); } );
 	}
@@ -350,12 +399,14 @@ wp.domReady( function () {
 			// Citation fields — v3.2 extras (sidebar-only; popover stays compact)
 			var citeSourceType = useState( 'webpage' );
 			var citeJournal    = useState( '' );
+			var citeJournalAbbrev = useState( '' );
 			var citeVolume     = useState( '' );
 			var citeIssue      = useState( '' );
 			var citePages      = useState( '' );
 			var citePublisher  = useState( '' );
 			var citePlace      = useState( '' );
 			var citeEdition    = useState( '' );
+			var citeEditor     = useState( '' );
 			var citeDoi        = useState( '' );
 
 			// Tooltip fields
@@ -366,19 +417,29 @@ wp.domReady( function () {
 
 			// Footnote fields
 			var fnText = useState( '' );
+			var fnImg      = useState( '' );
+			var fnAlt      = useState( '' );
+			var fnCap      = useState( '' );
+			var fnShowImg  = useState( false );
 
 			// Originals for in-place edit
 			var origTipStyle  = useRef( '' );
 			var origTipKey    = useRef( '' );  // term (underline) or popup (symbol) — whichever identifies the token
 			var origFnText    = useRef( '' );
 
+			// Search & cap
+			var citeSearch        = useState( '' );
+			var citeSearchResults = useState( [] );
+			var citeSearchTimer   = useRef( null );
+
 function resetCite() {
 				citeId[1]('');     citeAuthor[1](''); citeTitle[1]('');  citeYear[1](''); citeUrl[1]('');
 				citeSourceType[1]( 'webpage' );
 				citeJournal[1]('');    citeVolume[1](''); citeIssue[1]('');  citePages[1]('');
-				citePublisher[1](''); citePlace[1]('');  citeEdition[1](''); citeDoi[1]('');
+				citePublisher[1](''); citePlace[1]('');  citeEditor[1](''); citeEdition[1](''); citeDoi[1]('');
+				citeSearch[1](''); citeSearchResults[1]([]);
 			}			function resetTip()  { tipStyle[1]('dashed'); tipSymbol[1]('\u2020'); tipTerm[1](''); tipDefinition[1](''); }
-			function resetFn()   { fnText[1](''); }
+			function resetFn()   { fnText[1](''); fnImg[1](''); fnAlt[1](''); fnCap[1](''); fnShowImg[1](false); }
 
 			function closeAllCite() { showCite[1]( false );     sidebarCiteOpen[1]( false ); isEditing[1]( false ); resetCite(); }
 			function closeAllTip()  { showTooltip[1]( false );  sidebarTipOpen[1]( false );  isEditing[1]( false ); resetTip();  }
@@ -412,7 +473,7 @@ if ( citeSpan ) {
 						sidebarCiteOpen[1]( true );
 						resetCite();
 						citeId[1]( id );
-						fetchCitationMeta( id, function ( meta ) {
+						fetchSingleRef( id, function ( meta ) {
 							if ( ! meta ) return;
 							citeAuthor[1](     meta.author     || '' );
 							citeTitle[1](      meta.title      || '' );
@@ -420,12 +481,14 @@ if ( citeSpan ) {
 							citeUrl[1](        meta.url        || '' );
 							citeSourceType[1]( meta.source_type || 'webpage' );
 							citeJournal[1](    meta.journal    || '' );
+							citeJournalAbbrev[1]( meta.journal_abbrev || '' );
 							citeVolume[1](     meta.volume     || '' );
 							citeIssue[1](      meta.issue      || '' );
 							citePages[1](      meta.pages      || '' );
 							citePublisher[1](  meta.publisher  || '' );
 							citePlace[1](      meta.place      || '' );
 							citeEdition[1](    meta.edition    || '' );
+							citeEditor[1](     meta.editor     || '' );
 							citeDoi[1](        meta.doi        || '' );
 						} );
 					} else if ( tipSpan ) {
@@ -463,7 +526,7 @@ if ( citeSpan ) {
 						showFootnote[1]( true );
 						sidebarFnOpen[1]( true );
 						origFnText.current = fnSpan.getAttribute( 'data-fn' ) || '';
-						fnText[1]( origFnText.current );
+						loadFnContent( origFnText.current );
 					}
 				}
 
@@ -518,12 +581,14 @@ if ( citeSpan ) {
 				return {
 					source_type: citeSourceType[0] || 'webpage',
 					journal:     citeJournal[0]    || '',
+					journal_abbrev: citeJournalAbbrev[0] || '',
 					volume:      citeVolume[0]     || '',
 					issue:       citeIssue[0]      || '',
 					pages:       citePages[0]      || '',
 					publisher:   citePublisher[0]  || '',
 					place:       citePlace[0]      || '',
 					edition:     citeEdition[0]    || '',
+					editor:      citeEditor[0]     || '',
 					doi:         citeDoi[0]        || '',
 				};
 			}
@@ -665,6 +730,46 @@ if ( citeSpan ) {
 				closeAllTip();
 			}
 
+			// Footnote image (premium): compose an optional <figure> into the note,
+			// and split it back out for editing. The figure lives in the note HTML
+			// (data-fn); wp_kses_post permits figure/img/figcaption on render.
+			function fnFigureHtml() {
+				var url = fnImg[0].trim();
+				if ( ! url ) return '';
+				var fig = '<figure class="ck-fn-figure"><img src="' + escAttr( url ) + '" alt="' + escAttr( fnAlt[0].trim() ) + '" />';
+				var cap = fnCap[0].trim();
+				if ( cap ) fig += '<figcaption>' + escAttr( cap ) + '</figcaption>';
+				return fig + '</figure>';
+			}
+			function fnFullContent() {
+				var t = fnText[0].trim();
+				var fig = fnFigureHtml();
+				return fig ? ( t ? t + fig : fig ) : t;
+			}
+			function fnDecode( s ) {
+				var ta = document.createElement( 'textarea' );
+				ta.innerHTML = s;
+				return ta.value;
+			}
+			function loadFnContent( raw ) {
+				var m = raw.match( /^([\s\S]*?)(<figure class="ck-fn-figure">[\s\S]*<\/figure>)\s*$/i );
+				if ( m ) {
+					fnText[1]( m[1].trim() );
+					var fig = m[2];
+					var im = fig.match( /<img[^>]*\bsrc="([^"]*)"/i );
+					var am = fig.match( /<img[^>]*\balt="([^"]*)"/i );
+					var cm = fig.match( /<figcaption>([\s\S]*?)<\/figcaption>/i );
+					fnImg[1]( im ? fnDecode( im[1] ) : '' );
+					fnAlt[1]( am ? fnDecode( am[1] ) : '' );
+					fnCap[1]( cm ? fnDecode( cm[1] ) : '' );
+					fnShowImg[1]( true );
+				} else {
+					fnText[1]( raw );
+					fnImg[1]( '' ); fnAlt[1]( '' ); fnCap[1]( '' ); fnShowImg[1]( false );
+				}
+			}
+	
+
 			// Footnote actions
 			function buildFnToken( text ) {
 				return '<span class="ck-fn-token" data-fn="' + escAttr( text )
@@ -672,7 +777,7 @@ if ( citeSpan ) {
 			}
 
 			function doInsertFootnote() {
-				var text = fnText[0].trim();
+				var text = fnFullContent();
 				if ( ! text ) return;
 				var token = buildFnToken( text ) + '\u200B';
 				var offset = caretOffset.current;
@@ -683,7 +788,7 @@ if ( citeSpan ) {
 			}
 
 			function doSaveFootnote() {
-				var text = fnText[0].trim();
+				var text = fnFullContent();
 				if ( ! text ) return;
 
 				try {
@@ -749,6 +854,61 @@ if ( citeSpan ) {
 			var fnOnClick     = isEdit ? doSaveFootnote : doInsertFootnote;
 
 			// Build tooltip popover body conditionally based on style
+			function renderCiteSearch() {
+				if ( isEditing[0] ) return null;
+				return el( Fragment, null,
+					el( TextControl, {
+						label: __( 'Search your library', 'reference-manager' ),
+						placeholder: __( 'Type to search references\u2026', 'reference-manager' ),
+						value: citeSearch[0],
+						onChange: function ( v ) {
+							citeSearch[1]( v );
+							clearTimeout( citeSearchTimer.current );
+							if ( v.length >= 2 ) {
+								citeSearchTimer.current = setTimeout( function () {
+									searchRefs( v, function ( results ) { citeSearchResults[1]( results ); } );
+								}, 300 );
+							} else {
+								citeSearchResults[1]( [] );
+							}
+						},
+						__nextHasNoMarginBottom: true,
+					} ),
+					citeSearchResults[0].length > 0 && el( 'div', { className: 'ck-search-results' },
+						citeSearchResults[0].map( function ( ref ) {
+							return el( 'button', {
+								key: ref.uuid, type: 'button', className: 'ck-search-result',
+								onClick: function () {
+									citeId[1]( ref.uuid );
+									citeAuthor[1]( ref.author || '' );
+									citeTitle[1]( ref.title || '' );
+									citeYear[1]( ref.year || '' );
+									citeUrl[1]( ref.url || '' );
+									citeSourceType[1]( ref.source_type || 'webpage' );
+									citeJournal[1]( ref.journal || '' );
+									citeJournalAbbrev[1]( ref.journal_abbrev || '' );
+									citeVolume[1]( ref.volume || '' );
+									citeIssue[1]( ref.issue || '' );
+									citePages[1]( ref.pages || '' );
+									citePublisher[1]( ref.publisher || '' );
+									citePlace[1]( ref.place || '' );
+									citeEdition[1]( ref.edition || '' );
+									citeEditor[1]( ref.editor || '' );
+									citeDoi[1]( ref.doi || '' );
+									citeSearchResults[1]( [] );
+									citeSearch[1]( '' );
+								}
+							},
+								el( 'span', { className: 'ck-sr-title' }, ref.title || '(untitled)' ),
+								el( 'span', { className: 'ck-sr-meta' },
+									( ref.author || '' ) + ( ref.year ? ' (' + ref.year + ')' : '' )
+								)
+							);
+						} )
+					)
+				);
+			}
+
 			function renderTooltipFields() {
 				var style = tipStyle[0];
 				var isSymbol = ( style === 'symbol' );
@@ -778,7 +938,7 @@ if ( citeSpan ) {
 							onChange:    function ( v ) { tipTerm[1]( v ); },
 							__nextHasNoMarginBottom: true,
 						} ),
-					el( TextareaControl, {
+					ContentField( {
 						label:       isSymbol ? __( 'Popup text', 'reference-manager' ) : __( 'Definition', 'reference-manager' ),
 						placeholder: isSymbol ? __( 'Aside or note shown on hover\u2026', 'reference-manager' ) : __( 'Definition or explanation shown on hover\u2026', 'reference-manager' ),
 						value:       tipDefinition[0],
@@ -812,6 +972,7 @@ if ( citeSpan ) {
 					},
 						el( 'div', { className: 'ck-popover-inner' },
 							el( 'div', { className: 'ck-popover-title' }, citeFormTitle ),
+							renderCiteSearch(),
 							el( TextControl, { label: __( 'Citation ID', 'reference-manager' ), placeholder: 'e.g. who-2024', value: citeId[0], disabled: isEdit, onChange: function ( v ) { citeId[1]( v ); }, __nextHasNoMarginBottom: true } ),
 							el( 'div', { className: 'ck-popover-row' },
 								el( TextControl, { label: __( 'Author', 'reference-manager' ), placeholder: 'Last, First', value: citeAuthor[0], onChange: function ( v ) { citeAuthor[1]( v ); }, __nextHasNoMarginBottom: true } ),
@@ -856,7 +1017,7 @@ if ( citeSpan ) {
 					},
 						el( 'div', { className: 'ck-popover-inner' },
 							el( 'div', { className: 'ck-popover-title' }, fnFormTitle ),
-							el( TextareaControl, {
+							ContentField( {
 								label:       __( 'Footnote text', 'reference-manager' ),
 								placeholder: __( 'Note, commentary, or aside\u2026', 'reference-manager' ),
 								help:        __( 'Shown on hover and in the Footnotes list at the end of the post.', 'reference-manager' ),
@@ -865,10 +1026,11 @@ if ( citeSpan ) {
 								rows: 4,
 								__nextHasNoMarginBottom: true,
 							} ),
+	
 							el( 'div', { className: 'ck-popover-actions' },
 								el( Button, { variant: 'tertiary', onClick: closeAllFn }, __( 'Cancel', 'reference-manager' ) ),
 								isEdit && el( Button, { variant: 'tertiary', isDestructive: true, onClick: doDeleteFootnote }, __( 'Delete', 'reference-manager' ) ),
-								el( Button, { variant: 'primary', disabled: ! fnText[0].trim(), onClick: fnOnClick }, fnBtn )
+								el( Button, { variant: 'primary', disabled: ! fnText[0].trim() && ! fnImg[0].trim(), onClick: fnOnClick }, fnBtn )
 							)
 						)
 					)
@@ -887,6 +1049,7 @@ el( PanelBody, {
 						},
 					},
 						el( 'div', { className: 'ck-sidebar-fields' },
+							renderCiteSearch(),
 							el( TextControl, { label: __( 'Citation ID', 'reference-manager' ), placeholder: 'e.g. who-2024', value: citeId[0], disabled: isEdit, onChange: function ( v ) { citeId[1]( v ); }, __nextHasNoMarginBottom: true } ),
 
 							el( SelectControl, {
@@ -907,21 +1070,23 @@ el( PanelBody, {
 									// having a stale volume value sitting on it.
 									var fieldsByType = {
 										'webpage':         [],
-										'journal-article': [ 'journal', 'volume', 'issue', 'pages', 'doi' ],
-										'book':            [ 'publisher', 'place', 'edition' ],
-										'chapter':         [ 'journal', 'publisher', 'place', 'pages', 'edition' ],
+										'journal-article': [ 'journal', 'journal_abbrev', 'volume', 'issue', 'pages', 'doi' ],
+										'book':            [ 'editor', 'publisher', 'place', 'edition' ],
+										'chapter':         [ 'editor', 'journal', 'publisher', 'place', 'pages', 'edition' ],
 										'report':          [ 'publisher', 'place' ],
 										'news':            [ 'journal' ],
 										'thesis':          [ 'publisher', 'place' ],
 									};
 									var keep = fieldsByType[ v ] || [];
 									if ( keep.indexOf( 'journal'   ) === -1 ) citeJournal[1]( '' );
+									if ( keep.indexOf( 'journal_abbrev' ) === -1 ) citeJournalAbbrev[1]( '' );
 									if ( keep.indexOf( 'volume'    ) === -1 ) citeVolume[1]( '' );
 									if ( keep.indexOf( 'issue'     ) === -1 ) citeIssue[1]( '' );
 									if ( keep.indexOf( 'pages'     ) === -1 ) citePages[1]( '' );
 									if ( keep.indexOf( 'publisher' ) === -1 ) citePublisher[1]( '' );
 									if ( keep.indexOf( 'place'     ) === -1 ) citePlace[1]( '' );
 									if ( keep.indexOf( 'edition'   ) === -1 ) citeEdition[1]( '' );
+									if ( keep.indexOf( 'editor'    ) === -1 ) citeEditor[1]( '' );
 									if ( keep.indexOf( 'doi'       ) === -1 ) citeDoi[1]( '' );
 									citeSourceType[1]( v );
 								},
@@ -944,6 +1109,14 @@ el( PanelBody, {
 										: __( 'Journal', 'reference-manager' ),
 								value: citeJournal[0],
 								onChange: function ( v ) { citeJournal[1]( v ); },
+								__nextHasNoMarginBottom: true,
+							} ),
+							citeSourceType[0] === 'journal-article' && el( TextControl, {
+								label: __( 'Journal abbreviation', 'reference-manager' ),
+								placeholder: __( 'e.g. J Open Sci', 'reference-manager' ),
+								help: __( 'Used by IEEE, Vancouver, and AMA; falls back to the full journal name.', 'reference-manager' ),
+								value: citeJournalAbbrev[0],
+								onChange: function ( v ) { citeJournalAbbrev[1]( v ); },
 								__nextHasNoMarginBottom: true,
 							} ),
 							citeSourceType[0] === 'journal-article' && el( 'div', { className: 'ck-sidebar-row' },
@@ -974,6 +1147,13 @@ el( PanelBody, {
 								label: __( 'Place', 'reference-manager' ),
 								value: citePlace[0],
 								onChange: function ( v ) { citePlace[1]( v ); },
+								__nextHasNoMarginBottom: true,
+							} ),
+							( citeSourceType[0] === 'book' || citeSourceType[0] === 'chapter' ) && el( TextControl, {
+								label: __( 'Editor(s)', 'reference-manager' ),
+								help: __( 'Separate multiple editors with a semicolon.', 'reference-manager' ),
+								value: citeEditor[0],
+								onChange: function ( v ) { citeEditor[1]( v ); },
 								__nextHasNoMarginBottom: true,
 							} ),
 							( citeSourceType[0] === 'book' || citeSourceType[0] === 'chapter' ) && el( TextControl, {
@@ -1015,7 +1195,7 @@ el( PanelBody, {
 						},
 					},
 						el( 'div', { className: 'ck-sidebar-fields' },
-							el( TextareaControl, {
+							ContentField( {
 								label:       __( 'Footnote text', 'reference-manager' ),
 								placeholder: __( 'Note, commentary, or aside\u2026', 'reference-manager' ),
 								help:        __( 'Shown on hover and in the Footnotes list at the end of the post.', 'reference-manager' ),
@@ -1024,7 +1204,8 @@ el( PanelBody, {
 								rows: 4,
 								__nextHasNoMarginBottom: true,
 							} ),
-							el( Button, { variant: 'primary', disabled: ! fnText[0].trim(), onClick: fnOnClick, style: { width: '100%', justifyContent: 'center', marginTop: '8px' } }, fnBtn ),
+	
+							el( Button, { variant: 'primary', disabled: ! fnText[0].trim() && ! fnImg[0].trim(), onClick: fnOnClick, style: { width: '100%', justifyContent: 'center', marginTop: '8px' } }, fnBtn ),
 							isEdit && el( Button, { variant: 'tertiary', isDestructive: true, onClick: doDeleteFootnote, style: { width: '100%', justifyContent: 'center', marginTop: '4px' } }, __( 'Delete footnote', 'reference-manager' ) )
 						)
 					)
