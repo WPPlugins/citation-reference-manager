@@ -4,7 +4,7 @@ Tags: citations, footnotes, bibliography, references, tooltips
 Requires at least: 6.3
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 4.0.0
+Stable tag: 4.0.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -187,6 +187,9 @@ After activation, go to **CiteKit Library → Getting Started** for a step-by-st
 9. Go to **CiteKit Library → Settings** to set your preferred default bibliography style and heading
 
 == Changelog ==
+
+= 4.0.1 =
+* Maintenance: clean 4.0.x package (no functional changes).
 
 = 4.0.0 =
 * New: Chicago Notes-Bibliography (full notes) mode — set a post to Chicago (Notes-Bibliography) and your citations render as complete, numbered footnotes, interleaved with any commentary footnotes in one sequence, while the bibliography stays as a separate alphabetical source list.
