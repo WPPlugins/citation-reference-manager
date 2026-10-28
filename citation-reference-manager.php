@@ -4,7 +4,7 @@
  * Plugin Name:       CiteKit Reference Manager with Footnotes, Citations, Bibliographies, Tooltips and Glossary
  * Plugin URI:        https://citekit.com
  * Description:       Manage references, sources, and glossary terms in one place, with inline citations, footnotes, tooltip notes, and auto-generated bibliographies (APA, MLA, Chicago, Harvard, IEEE, Vancouver, AMA).
- * Version:           4.4.1
+ * Version:           4.4.2
  * Author:            writerspress
  * Author URI:        https://profiles.wordpress.org/writerspress/
  * Requires at least: 6.3
@@ -384,9 +384,9 @@ if ( function_exists( 'crm_fs' ) ) {
             return array_merge( $custom, $links );
         }
 
-        private const DB_VERSION = '4.3.0';
+        private const DB_VERSION = '4.4.2';
 
-        public const VERSION = '4.4.1';
+        public const VERSION = '4.4.2';
 
         public function activate() : void {
             $this->maybe_upgrade_db();
@@ -459,7 +459,7 @@ if ( function_exists( 'crm_fs' ) ) {
         public function create_table() : void {
             global $wpdb;
             $t = $wpdb->prefix . self::TABLE;
-            $sql = "CREATE TABLE `{$t}` (\n\t\t\tuuid            CHAR(36)      PRIMARY KEY,\n\t\t\tsource_type     VARCHAR(32)   NOT NULL DEFAULT 'webpage',\n\t\t\tauthor          VARCHAR(255)  DEFAULT '',\n\t\t\ttitle           TEXT,\n\t\t\tyear            VARCHAR(10)   DEFAULT '',\n\t\t\turl             TEXT,\n\t\t\tlink_status     VARCHAR(10)   DEFAULT '',\n\t\t\tlink_checked_at DATETIME      DEFAULT NULL,\n\t\t\tpost_count      SMALLINT      NOT NULL DEFAULT 0,\n\t\t\tjournal         VARCHAR(500)  DEFAULT NULL,\n\t\t\tjournal_abbrev  VARCHAR(500)  DEFAULT NULL,\n\t\t\tvolume          VARCHAR(50)   DEFAULT NULL,\n\t\t\tissue           VARCHAR(50)   DEFAULT NULL,\n\t\t\tpages           VARCHAR(50)   DEFAULT NULL,\n\t\t\tpublisher       VARCHAR(500)  DEFAULT NULL,\n\t\t\tplace           VARCHAR(255)  DEFAULT NULL,\n\t\t\teditor          VARCHAR(500)  DEFAULT NULL,\n\t\t\tcreators        LONGTEXT      DEFAULT NULL,\n\t\t\tedition         VARCHAR(50)   DEFAULT NULL,\n\t\t\tdoi             VARCHAR(255)  DEFAULT NULL,\n\t\t\tmodel           VARCHAR(255)  DEFAULT NULL,\n\t\t\tprompt          TEXT,\n\t\t\taccessed        VARCHAR(32)   DEFAULT NULL,\n\t\t\tissued          VARCHAR(32)   DEFAULT NULL,\n\t\t\tnumber          VARCHAR(100)  DEFAULT NULL,\n\t\t\tgenre           VARCHAR(160)  DEFAULT NULL,\n\t\t\tversion         VARCHAR(100)  DEFAULT NULL,\n\t\t\tisbn            VARCHAR(20)   DEFAULT NULL,\n\t\t\tissn            VARCHAR(20)   DEFAULT NULL,\n\t\t\tpmid            VARCHAR(20)   DEFAULT NULL,\n\t\t\tlanguage        VARCHAR(20)   DEFAULT NULL,\n\t\t\tnote            TEXT,\n\t\t\tcreated_by      BIGINT UNSIGNED NOT NULL DEFAULT 0\n\t\t) {$wpdb->get_charset_collate()};";
+            $sql = "CREATE TABLE `{$t}` (\n\t\t\tuuid            VARCHAR(150)  NOT NULL,\n\t\t\tsource_type     VARCHAR(32)   NOT NULL DEFAULT 'webpage',\n\t\t\tauthor          VARCHAR(255)  DEFAULT '',\n\t\t\ttitle           TEXT,\n\t\t\tyear            VARCHAR(10)   DEFAULT '',\n\t\t\turl             TEXT,\n\t\t\tlink_status     VARCHAR(10)   DEFAULT '',\n\t\t\tlink_checked_at DATETIME      DEFAULT NULL,\n\t\t\tpost_count      SMALLINT      NOT NULL DEFAULT 0,\n\t\t\tjournal         VARCHAR(500)  DEFAULT NULL,\n\t\t\tjournal_abbrev  VARCHAR(500)  DEFAULT NULL,\n\t\t\tvolume          VARCHAR(50)   DEFAULT NULL,\n\t\t\tissue           VARCHAR(50)   DEFAULT NULL,\n\t\t\tpages           VARCHAR(50)   DEFAULT NULL,\n\t\t\tpublisher       VARCHAR(500)  DEFAULT NULL,\n\t\t\tplace           VARCHAR(255)  DEFAULT NULL,\n\t\t\teditor          VARCHAR(500)  DEFAULT NULL,\n\t\t\tcreators        LONGTEXT      DEFAULT NULL,\n\t\t\tedition         VARCHAR(50)   DEFAULT NULL,\n\t\t\tdoi             VARCHAR(255)  DEFAULT NULL,\n\t\t\tmodel           VARCHAR(255)  DEFAULT NULL,\n\t\t\tprompt          TEXT,\n\t\t\taccessed        VARCHAR(32)   DEFAULT NULL,\n\t\t\tissued          VARCHAR(32)   DEFAULT NULL,\n\t\t\tnumber          VARCHAR(100)  DEFAULT NULL,\n\t\t\tgenre           VARCHAR(160)  DEFAULT NULL,\n\t\t\tversion         VARCHAR(100)  DEFAULT NULL,\n\t\t\tisbn            VARCHAR(20)   DEFAULT NULL,\n\t\t\tissn            VARCHAR(20)   DEFAULT NULL,\n\t\t\tpmid            VARCHAR(20)   DEFAULT NULL,\n\t\t\tlanguage        VARCHAR(20)   DEFAULT NULL,\n\t\t\tnote            TEXT,\n\t\t\tcreated_by      BIGINT UNSIGNED NOT NULL DEFAULT 0,\n\t\t\tPRIMARY KEY  (uuid)\n\t\t) {$wpdb->get_charset_collate()};";
             require_once ABSPATH . 'wp-admin/includes/upgrade.php';
             dbDelta( $sql );
             $table_exists = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $t ) );
@@ -2239,37 +2239,141 @@ if ( function_exists( 'crm_fs' ) ) {
 			<?php 
             $this->render_masthead();
             ?>
-			<div class="ck-gs-hero">
-				<div class="ck-gs-hero-left">
-					<div class="ck-gs-hero-badge">
-						<svg width="10" height="10" viewBox="0 0 16 16" fill="none"><path d="M8 1l1.8 4.1L14 6l-3 2.9.7 4.1L8 11l-3.7 2L5 8.9 2 6l4.2-.9L8 1z" fill="currentColor"/></svg>
-						CiteKit · Getting Started
-					</div>
-					<h1>Professional citations, right inside WordPress.</h1>
-					<p>Everything you need to add in-text citations, auto-formatted bibliographies, and hover tooltips to any post or page — without leaving the editor.</p>
-					<div class="ck-gs-hero-links">
-						<a href="<?php 
-            echo esc_url( admin_url( 'admin.php?page=citekit-library' ) );
-            ?>" class="ck-gs-hero-btn primary">
-							<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M2 3h12M2 8h12M2 13h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-							Open Library
-						</a>
-						<a href="<?php 
-            echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=citekit_create_example_post' ), 'citekit_create_example_post' ) );
-            ?>" class="ck-gs-hero-btn primary">
-							<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><path d="M2 4h12M2 8h8M2 12h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
-							Create Example Post
-						</a>
-						<a href="<?php 
-            echo esc_url( admin_url( 'admin.php?page=citekit-settings' ) );
-            ?>" class="ck-gs-hero-btn ghost">
-							<svg width="13" height="13" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="2.5" stroke="currentColor" stroke-width="1.5"/><path d="M8 1v2M8 13v2M1 8h2M13 8h2M3.1 3.1l1.4 1.4M11.5 11.5l1.4 1.4M3.1 12.9l1.4-1.4M11.5 4.5l1.4-1.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
-							Settings
-						</a>
-					</div>
+			<?php 
+            global $wpdb;
+            $ck_t = $wpdb->prefix . self::TABLE;
+            $ck_refs = (int) $wpdb->get_var( "SELECT COUNT(*) FROM `{$ck_t}`" );
+            $ck_cited = (int) $wpdb->get_var( "SELECT COUNT(*) FROM `{$ck_t}` WHERE post_count > 0" );
+            $ck_bibs = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_status = 'publish' AND post_content LIKE '%[bibliography%'" );
+            $ck_step = ( $ck_refs === 0 ? 1 : (( $ck_cited === 0 ? 2 : (( $ck_bibs === 0 ? 3 : 0 )) )) );
+            ?>
+			<section class="ck-act">
+				<div class="ck-act-eyebrow">
+					<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.5l1.9 4 4.4.6-3.2 3 .8 4.4L8 11.4 4.1 13.5l.8-4.4-3.2-3 4.4-.6z"/></svg>
+					Your first citation
 				</div>
-				<div class="ck-gs-hero-icon">📚</div>
-			</div>
+				<h1 class="ck-act-h"><?php 
+            echo esc_html( ( 0 === $ck_step ? 'Your library, your citations and your bibliography are all working' : (( 1 === $ck_step ? 'Start by adding one source' : 'You\'re one step from a working bibliography' )) ) );
+            ?></h1>
+				<p class="ck-act-sub">Three things make a cited article. This reads your site as it is right now.</p>
+
+				<div class="ck-act-steps">
+
+					<div class="ck-act-step <?php 
+            echo ( $ck_refs > 0 ? 'is-done' : (( 1 === $ck_step ? 'is-now' : '' )) );
+            ?>">
+						<div class="ck-act-top">
+							<span class="ck-act-dot"><?php 
+            echo ( $ck_refs > 0 ? '&#10003;' : '1' );
+            ?></span>
+							<h3>Add a source</h3>
+						</div>
+						<p>Paste a DOI, PubMed ID, ISBN, URL or YouTube link and the details fill themselves in.</p>
+						<?php 
+            if ( $ck_refs > 0 ) {
+                ?>
+							<span class="ck-act-count is-done"><?php 
+                printf( esc_html( _n(
+                    '%s reference in your library',
+                    '%s references in your library',
+                    $ck_refs,
+                    'citation-reference-manager'
+                ) ), esc_html( number_format_i18n( $ck_refs ) ) );
+                ?></span>
+						<?php 
+            } else {
+                ?>
+							<a class="ck-l2-btn ck-l2-btn--key" href="<?php 
+                echo esc_url( admin_url( 'admin.php?page=citekit-library' ) );
+                ?>">Open the library</a>
+						<?php 
+            }
+            ?>
+					</div>
+
+					<div class="ck-act-step <?php 
+            echo ( $ck_cited > 0 ? 'is-done' : (( 2 === $ck_step ? 'is-now' : '' )) );
+            ?>">
+						<div class="ck-act-top">
+							<span class="ck-act-dot"><?php 
+            echo ( $ck_cited > 0 ? '&#10003;' : '2' );
+            ?></span>
+							<h3>Cite it in a post</h3>
+						</div>
+						<p>Drop <code>[cite]</code> after the sentence it supports, then pick the source from the editor sidebar.</p>
+						<?php 
+            if ( $ck_cited > 0 ) {
+                ?>
+							<span class="ck-act-count is-done"><?php 
+                printf( esc_html( _n(
+                    '%s reference cited',
+                    '%s references cited',
+                    $ck_cited,
+                    'citation-reference-manager'
+                ) ), esc_html( number_format_i18n( $ck_cited ) ) );
+                ?></span>
+						<?php 
+            } elseif ( 2 === $ck_step ) {
+                ?>
+							<a class="ck-l2-btn ck-l2-btn--key" href="<?php 
+                echo esc_url( admin_url( 'post-new.php' ) );
+                ?>">Open a post to cite</a>
+						<?php 
+            } else {
+                ?>
+							<span class="ck-act-count">Waiting on your first source</span>
+						<?php 
+            }
+            ?>
+					</div>
+
+					<div class="ck-act-step <?php 
+            echo ( $ck_bibs > 0 ? 'is-done' : (( 3 === $ck_step ? 'is-now' : '' )) );
+            ?>">
+						<div class="ck-act-top">
+							<span class="ck-act-dot"><?php 
+            echo ( $ck_bibs > 0 ? '&#10003;' : '3' );
+            ?></span>
+							<h3>Publish the list</h3>
+						</div>
+						<p>Add <code>[bibliography]</code> at the end. Every source you cited is collected and formatted.</p>
+						<?php 
+            if ( $ck_bibs > 0 ) {
+                ?>
+							<span class="ck-act-count is-done"><?php 
+                printf( esc_html( _n(
+                    '%s published post has one',
+                    '%s published posts have one',
+                    $ck_bibs,
+                    'citation-reference-manager'
+                ) ), esc_html( number_format_i18n( $ck_bibs ) ) );
+                ?></span>
+						<?php 
+            } elseif ( 3 === $ck_step ) {
+                ?>
+							<a class="ck-l2-btn ck-l2-btn--key" href="<?php 
+                echo esc_url( admin_url( 'edit.php' ) );
+                ?>">Add it to a post</a>
+						<?php 
+            } else {
+                ?>
+							<span class="ck-act-count">Waiting on your first citation</span>
+						<?php 
+            }
+            ?>
+					</div>
+
+				</div>
+
+				<div class="ck-act-foot">
+					<a href="<?php 
+            echo esc_url( wp_nonce_url( admin_url( 'admin-post.php?action=citekit_create_example_post' ), 'citekit_create_example_post' ) );
+            ?>">Create an example post</a>
+					<a href="<?php 
+            echo esc_url( admin_url( 'admin.php?page=citekit-settings' ) );
+            ?>">Settings</a>
+				</div>
+			</section>
 
 			<?php 
             $ck_premium = $this->is_premium_active();
@@ -2947,149 +3051,83 @@ if ( function_exists( 'crm_fs' ) ) {
             $this->render_masthead();
             ?>
 
-			<div class="ck-page-header">
-				<div class="ck-page-header-left">
-					<h1 class="ck-page-title">Your CiteKit Reference Library</h1>
-				</div>
-				<div class="ck-page-header-right">
-					<button type="button" class="button" id="ck-import-open">Import</button>
-					<details class="ck-export-menu">
-						<summary class="button">Export</summary>
-						<div class="ck-export-pop">
-							<button type="button" data-ck-export="bibtex">BibTeX (.bib)</button>
-							<button type="button" data-ck-export="ris">RIS (.ris)</button>
-							<button type="button" data-ck-export="csljson">CSL-JSON (.json)</button>
-						</div>
-					</details>
-					<button type="button" class="button button-primary" id="ck-lib-add-source">Add source</button>
-				</div>
-			</div>
+			<div class="ck-l2">
 
-			<div class="ck-metrics">
-				<div class="ck-metric">
-					<div class="ck-metric-num" id="ck-metric-total"><?php 
+				<div class="ck-l2-bar">
+					<span class="ck-l2-title">Reference library</span>
+					<span class="ck-l2-sub">
+						<b id="ck-metric-total"><?php 
             echo esc_html( $total_refs );
-            ?></div>
-					<div class="ck-metric-label">Total references</div>
-				</div>
-				<div class="ck-metric">
-					<div class="ck-metric-num" id="ck-metric-posts"><?php 
+            ?></b> references ·
+						<b id="ck-metric-posts"><?php 
             echo esc_html( $posts_with_cites );
-            ?></div>
-					<div class="ck-metric-label">Posts citing sources</div>
-				</div>
-				<div class="ck-metric">
-					<div class="ck-metric-num" id="ck-metric-unused"><?php 
+            ?></b> posts citing them ·
+						<b id="ck-metric-unused"><?php 
             echo esc_html( $unused );
-            ?></div>
-					<div class="ck-metric-label">Unused references</div>
+            ?></b> unused
+					</span>
+					<div class="ck-l2-bar-right">
+						<div class="ck-l2-find">
+							<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg>
+							<input class="ck-l2-input" id="ckSearch" type="text" placeholder="Search references…">
+						</div>
+						<button type="button" class="ck-l2-btn" id="ck-import-open">Import</button>
+						<details class="ck-export-menu">
+							<summary class="ck-l2-btn">Export</summary>
+							<div class="ck-export-pop">
+								<button type="button" data-ck-export="bibtex">BibTeX (.bib)</button>
+								<button type="button" data-ck-export="ris">RIS (.ris)</button>
+								<button type="button" data-ck-export="csljson">CSL-JSON (.json)</button>
+							</div>
+						</details>
+						<button type="button" class="ck-l2-btn ck-l2-btn--key" id="ck-lib-add-source">
+							<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
+							Add source
+						</button>
+					</div>
 				</div>
-			</div>
 
-			<div class="ck-instructions">
-				<div class="ck-instr-header" id="ckInstrHeader" role="button" aria-expanded="false">
-					<div class="ck-instr-title">
-						<div class="ck-instr-icon">
-							<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6.5" stroke="#2F6FA3" stroke-width="1.5"/><path d="M8 7v4" stroke="#2F6FA3" stroke-width="1.5" stroke-linecap="round"/><circle cx="8" cy="4.8" r=".75" fill="#2F6FA3"/></svg>
-						</div>
-						How to use CiteKit
-					</div>
-					<svg class="ck-chevron" id="ckChevron" width="14" height="14" viewBox="0 0 16 16" fill="none" style="transition:transform .25s cubic-bezier(.4,0,.2,1);flex-shrink:0;">
-						<path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-					</svg>
-				</div>
-				<div class="ck-instr-body" id="ckInstrBody" style="display:none;overflow:hidden;">
-					<div class="ck-steps">
-						<div class="ck-step">
-							<div class="ck-step-num">1</div>
-							<div class="ck-step-text">Click <strong>Add Reference</strong> above. Set a custom ID or leave blank - a unique ID will be assigned automatically.</div>
-						</div>
-						<div class="ck-step">
-							<div class="ck-step-num">2</div>
-							<div class="ck-step-text">In your post, insert <code>[cite]</code> or <code>[cite id="your-id"]</code> wherever the citation should appear inline.</div>
-						</div>
-						<div class="ck-step">
-							<div class="ck-step-num">3</div>
-							<div class="ck-step-text">Place <code>[bibliography]</code> at the end of your post to render the full reference list.</div>
-						</div>
-						<div class="ck-step">
-							<div class="ck-step-num">4</div>
-							<div class="ck-step-text">Preview your post to see inline citations and the bibliography rendered in place.</div>
-						</div>
-					</div>
-					<div class="ck-instr-note">
-						<svg width="13" height="13" viewBox="0 0 16 16" fill="none" style="flex-shrink:0;margin-top:1px"><circle cx="8" cy="8" r="6.5" stroke="currentColor" stroke-width="1.3"/><path d="M8 7v4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><circle cx="8" cy="4.8" r=".65" fill="currentColor"/></svg>
-						IDs are unique per site. Two posts using <code>[cite id="who-2023"]</code> both point to the same reference record. To edit or delete a reference's metadata, open the post it appears in — the Citations metabox lets you update all fields there.
-					</div>
-					<div style="padding:0 0 16px 0;text-align:right">
-						<a href="<?php 
-            echo esc_url( admin_url( 'admin.php?page=citekit-getting-started' ) );
-            ?>" style="font-size:12px;color:#2F6FA3;text-decoration:none;display:inline-flex;align-items:center;gap:5px;">
-							<svg width="11" height="11" viewBox="0 0 16 16" fill="none"><path d="M6 3l5 5-5 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
-							Full Getting Started guide →
-						</a>
-					</div>
-				</div>
-			</div>
+				<div class="ck-l2-split">
 
-			<div class="ck-toolbar">
-				<div class="ck-toolbar-left">
-					<div class="ck-search-wrap">
-						<span class="ck-search-icon" style="float:right">
-							<svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-								<circle cx="6.5" cy="6.5" r="5" stroke="currentColor" stroke-width="1.5"/>
-								<path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-							</svg>
-						</span>
-						<input class="ck-search-input" id="ckSearch" type="text" placeholder="Search references…">
-					</div>
-					<select class="ck-filter-select" id="ckFilterStatus">
-						<option value="">All statuses</option>
-						<option value="live">Live</option>
-						<option value="broken">Broken</option>
-						<option value="unchecked">Unchecked</option>
-					</select>
-				</div>
-				<div class="ck-toolbar-right">
-					<button class="ck-btn ck-btn-ghost" id="ck-check-links">
-						<svg width="12" height="12" viewBox="0 0 16 16" fill="none">
-							<circle cx="8" cy="8" r="6" stroke="currentColor" stroke-width="1.5"/>
-							<path d="M8 5v3l2 2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
-						</svg>
-						Check link health
-					</button>
-					<?php 
+					<div class="ck-l2-list">
+						<div class="ck-l2-seg" role="tablist">
+							<button type="button" class="ck-sg is-on" data-filter="">All <i><?php 
+            echo esc_html( $total_refs );
+            ?></i></button>
+							<button type="button" class="ck-sg" data-filter="cited">Cited <i><?php 
+            echo esc_html( max( 0, $total_refs - $unused ) );
+            ?></i></button>
+							<button type="button" class="ck-sg" data-filter="unused">Unused <i><?php 
+            echo esc_html( $unused );
+            ?></i></button>
+							<button type="button" class="ck-sg" data-filter="broken">Link issues</button>
+							<button type="button" class="ck-sg" data-filter="empty">Incomplete</button>
+							<select class="ck-l2-hidden-filter" id="ckFilterStatus" aria-hidden="true" tabindex="-1">
+								<option value=""></option>
+							</select>
+
+							<div class="ck-l2-seg-right">
+								<?php 
             if ( $last_checked ) {
                 ?>
-						<span class="ck-last-checked" id="ck-last-checked">
-							Last checked <?php 
+									<span class="ck-l2-checked" id="ck-last-checked">Checked <?php 
                 echo esc_html( date_i18n( 'M j, Y', strtotime( $last_checked ) ) );
-                ?>
-						</span>
-					<?php 
+                ?></span>
+								<?php 
             } else {
                 ?>
-						<span class="ck-last-checked" id="ck-last-checked" style="display:none"></span>
-					<?php 
+									<span class="ck-l2-checked" id="ck-last-checked" style="display:none"></span>
+								<?php 
             }
             ?>
-				</div>
-			</div>
+								<button type="button" class="ck-l2-btn ck-l2-btn--sm" id="ck-check-links">
+									<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.6 9.4a2.6 2.6 0 0 0 3.9.3l2-2a2.6 2.6 0 0 0-3.7-3.7l-1.1 1.1"/><path d="M9.4 6.6a2.6 2.6 0 0 0-3.9-.3l-2 2a2.6 2.6 0 0 0 3.7 3.7l1.1-1.1"/></svg>
+									Check links
+								</button>
+							</div>
+						</div>
 
-			<div class="ck-card">
-				<div class="ck-table-wrap">
-					<table class="ck-table" id="ckTable">
-						<thead>
-							<tr>
-								<th style="width:12%">ID</th>
-								<th style="width:30%" class="ck-th-sort" data-col="1">Reference</th>
-								<th style="width:7%"  class="ck-th-sort" data-col="2">Year</th>
-								<th style="width:12%">Status</th>
-								<th style="width:10%">Used in</th>
-								<th style="width:9%"></th>
-							</tr>
-						</thead>
-						<tbody id="ckBody">
+						<div class="ck-l2-rows" id="ckBody">
 						<?php 
             foreach ( $rows as $r ) {
                 $post_count = (int) ($r->post_count ?? 0);
@@ -3110,137 +3148,157 @@ if ( function_exists( 'crm_fs' ) ) {
                     $display_status = 'unchecked';
                 }
                 ?>
-						<tr data-uuid="<?php 
+						<div class="ck-li<?php 
+                echo ( $is_empty ? ' is-bare' : '' );
+                ?>"
+						     data-uuid="<?php 
                 echo esc_attr( $r->uuid );
                 ?>"
-						    data-url="<?php 
+						     data-url="<?php 
                 echo esc_attr( $r->url ?? '' );
                 ?>"
-						    data-title="<?php 
+						     data-title="<?php 
                 echo esc_attr( $r->title );
                 ?>"
-						    data-status="<?php 
+						     data-author="<?php 
+                echo esc_attr( $r->author ?? '' );
+                ?>"
+						     data-year="<?php 
+                echo esc_attr( $r->year ?? '' );
+                ?>"
+						     data-type="<?php 
+                echo esc_attr( $r->source_type ?? '' );
+                ?>"
+						     data-publisher="<?php 
+                echo esc_attr( $r->publisher ?? '' );
+                ?>"
+						     data-journal="<?php 
+                echo esc_attr( $r->journal ?? '' );
+                ?>"
+						     data-posts="<?php 
+                echo esc_attr( $post_count );
+                ?>"
+						     data-empty="<?php 
+                echo ( $is_empty ? '1' : '0' );
+                ?>"
+						     data-status="<?php 
                 echo esc_attr( $display_status );
                 ?>"
-						    data-unused="<?php 
+						     data-unused="<?php 
                 echo ( $in_use ? '0' : '1' );
-                ?>">
-							<td><span class="ck-ref-id"><?php 
-                echo esc_html( $r->uuid );
-                ?></span></td>
-							<td>
-								<?php 
-                if ( $is_empty ) {
+                ?>"
+						     tabindex="0" role="button">
+							<div class="ck-li-main">
+								<div class="ck-li-t">
+									<?php 
+                echo ( $is_empty ? 'Untitled reference' : esc_html( ( $r->title ?: 'Untitled reference' ) ) );
+                ?>
+								</div>
+								<div class="ck-li-m">
+									<?php 
+                if ( !$is_empty && $r->author ) {
                     ?>
-									<span class="ck-ref-title ck-ref-empty">No metadata yet — open the post to fill in details via CiteBox</span>
-								<?php 
-                } else {
-                    ?>
-									<span class="ck-ref-title"><?php 
-                    echo esc_html( ( $r->title ?: '—' ) );
+										<span class="ck-li-a"><?php 
+                    echo esc_html( $r->author );
+                    echo ( $r->year ? ' · ' . esc_html( $r->year ) : '' );
                     ?></span>
 									<?php 
-                    if ( $r->author ) {
-                        ?>
-										<span class="ck-ref-meta"><?php 
-                        echo esc_html( $r->author );
-                        ?></span>
-									<?php 
-                    }
-                    ?>
-								<?php 
-                }
-                ?>
-							</td>
-							<td class="ck-ref-year"><?php 
-                echo esc_html( ( $r->year ?: '—' ) );
-                ?></td>
-							<td class="ck-status-cell" data-uuid="<?php 
-                echo esc_attr( $r->uuid );
-                ?>">
-								<?php 
-                if ( $display_status === 'unused' ) {
-                    ?>
-									<span class="ck-badge ck-badge--unused">Unused</span>
-								<?php 
-                } elseif ( $display_status === 'live' ) {
-                    ?>
-									<span class="ck-badge ck-badge--live"><span class="ck-dot"></span>Live</span>
-								<?php 
-                } elseif ( $display_status === 'broken' ) {
-                    ?>
-									<span class="ck-badge ck-badge--broken"><span class="ck-dot"></span>Broken</span>
-								<?php 
-                } elseif ( $display_status === 'blocked' ) {
-                    ?>
-									<span class="ck-badge ck-badge--unchecked" title="The server refused an automated request. The link may still work in a browser."><span class="ck-dot"></span>Can't verify</span>
-								<?php 
-                } elseif ( $display_status === 'no-url' ) {
-                    ?>
-									<span class="ck-used-none">—</span>
-								<?php 
                 } else {
                     ?>
-									<span class="ck-badge ck-badge--unchecked"><span class="ck-dot"></span>Unchecked</span>
-								<?php 
+										<span class="ck-ref-id"><?php 
+                    echo esc_html( $r->uuid );
+                    ?></span>
+									<?php 
                 }
                 ?>
-							</td>
-							<td>
-								<?php 
-                if ( $post_count > 0 ) {
-                    ?>
-									<button class="ck-used-in-btn" data-uuid="<?php 
-                    echo esc_attr( $r->uuid );
-                    ?>">
+									<span class="ck-status-cell" data-uuid="<?php 
+                echo esc_attr( $r->uuid );
+                ?>">
 										<?php 
+                if ( $display_status === 'unused' ) {
+                    ?>
+											<span class="ck-sc"><i class="ck-dot ck-dot--idle"></i>Unused</span>
+										<?php 
+                } elseif ( $display_status === 'live' ) {
+                    ?>
+											<span class="ck-sc"><i class="ck-dot ck-dot--ok"></i><?php 
                     echo esc_html( $post_count . ' ' . _n(
                         'post',
                         'posts',
                         $post_count,
                         'citation-reference-manager'
                     ) );
+                    ?></span>
+										<?php 
+                } elseif ( $display_status === 'broken' ) {
                     ?>
+											<span class="ck-sc"><i class="ck-dot ck-dot--warn"></i>Link dead</span>
+										<?php 
+                } elseif ( $display_status === 'blocked' ) {
+                    ?>
+											<span class="ck-sc" title="The server refused an automated request. The link may still work in a browser."><i class="ck-dot ck-dot--warn"></i>Can't verify</span>
+										<?php 
+                } elseif ( $display_status === 'no-url' ) {
+                    ?>
+											<span class="ck-sc"><i class="ck-dot ck-dot--idle"></i>No link</span>
+										<?php 
+                } else {
+                    ?>
+											<span class="ck-sc"><i class="ck-dot ck-dot--idle"></i>Unchecked</span>
+										<?php 
+                }
+                ?>
+									</span>
+								</div>
+							</div>
+							<div class="ck-li-act">
+								<?php 
+                if ( $post_count > 0 ) {
+                    ?>
+									<button type="button" class="ck-icn ck-used-in-btn" data-uuid="<?php 
+                    echo esc_attr( $r->uuid );
+                    ?>" title="<?php 
+                    echo esc_attr( sprintf( _n(
+                        'Used in %d post',
+                        'Used in %d posts',
+                        $post_count,
+                        'citation-reference-manager'
+                    ), $post_count ) );
+                    ?>">
+										<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3.2h7.2l2.8 2.8v6.8H3z"/><path d="M5.2 7.6h5.6M5.2 10h3.6"/></svg>
 									</button>
 								<?php 
                 } else {
                     ?>
-									<span class="ck-used-none">—</span>
-								<?php 
-                }
-                ?>
-							</td>
-							<td class="ck-actions-cell">
-								<?php 
-                if ( $post_count === 0 ) {
-                    ?>
-									<button class="ck-delete-btn" data-uuid="<?php 
+									<button type="button" class="ck-icn ck-trash ck-delete-btn" data-uuid="<?php 
                     echo esc_attr( $r->uuid );
                     ?>" title="Delete reference">
-										<svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-											<path d="M2 4h12M5 4V2h6v2M6 7v5M10 7v5M3 4l1 9h8l1-9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
-										</svg>
+										<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.8 4.2h10.4M6.4 4.2V2.9h3.2v1.3M5 4.2l.6 8.4h4.8l.6-8.4M6.6 6.6v3.6M9.4 6.6v3.6"/></svg>
 									</button>
 								<?php 
                 }
                 ?>
-							</td>
-						</tr>
+							</div>
+						</div>
 						<?php 
             }
             ?>
-						</tbody>
-					</table>
-				</div>
+						</div>
 
-				<div class="ck-table-footer">
-					<span class="ck-footer-count" id="ckFooterCount">Showing <?php 
+						<div class="ck-l2-foot">
+							<span id="ckFooterCount">Showing <?php 
             echo esc_html( $total_refs );
             ?> references</span>
-					<span class="ck-footer-hint">
-						<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M11 2l3 3-9 9H2v-3l9-9z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>
-						Edit metadata in the post CiteBox
-					</span>
+						</div>
+					</div>
+
+					<div class="ck-l2-detail" id="ckDetail" aria-live="polite">
+						<div class="ck-l2-empty" id="ckDetailEmpty">
+							<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4.5H4.5v15H7M17 4.5h2.5v15H17"/><path d="M9.2 9.5h5.6M9.2 13h3.4"/></svg>
+							<p>Select a reference to see its details.</p>
+						</div>
+					</div>
+
 				</div>
 			</div>
 
@@ -3515,10 +3573,24 @@ if ( function_exists( 'crm_fs' ) ) {
                 }
                 $t = $wpdb->prefix . self::TABLE;
                 $rows = [];
+                $missing = [];
                 foreach ( $ids as $u ) {
                     $r = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM `{$t}` WHERE uuid=%s", $u ) );
                     if ( $r ) {
                         $rows[$u] = $r;
+                    } else {
+                        $missing[] = $u;
+                    }
+                }
+                if ( $missing ) {
+                    do_action( 'citekit_bibliography_missing_references', $missing, (int) $post->ID );
+                    if ( defined( 'WP_DEBUG' ) && WP_DEBUG ) {
+                        error_log( sprintf(
+                            'CiteKit: %d cited reference(s) not found in the library for post %d: %s',
+                            count( $missing ),
+                            (int) $post->ID,
+                            implode( ', ', $missing )
+                        ) );
                     }
                 }
                 $sort = ( $schema ? $schema['sort'] ?? 'citation-order' : 'citation-order' );
@@ -3597,7 +3669,7 @@ if ( function_exists( 'crm_fs' ) ) {
             $url = 'https://citekit.com/bibliography-generator/?utm_source=embed_plugin&utm_medium=referral&utm_campaign=powered_by_badge';
             $src = plugins_url( 'assets/img/citekit-badge.svg', __FILE__ );
             $alt = 'CiteKit Bibliography Generator';
-            return '<div class="ck-bibliography__footer">' . '<a class="ck-bibliography__logo" href="' . esc_url( $url ) . '" title="' . esc_attr( $alt ) . '" target="_blank" rel="nofollow noopener">' . '<img class="ck-bibliography__logo-img" src="' . esc_url( $src ) . '" alt="' . esc_attr( $alt ) . '" width="22" height="22" loading="lazy" decoding="async">' . '</a></div>';
+            return '<div class="ck-bibliography__footer">' . '<a class="ck-bibliography__logo" href="' . esc_url( $url ) . '" title="' . esc_attr( $alt ) . '" target="_blank" rel="nofollow noopener">' . '<img class="ck-bibliography__logo-img" src="' . esc_url( $src ) . '" alt="' . esc_attr( $alt ) . '" width="18" height="18"' . ' style="width:17.6px!important;height:17.6px!important;min-width:0!important;max-width:17.6px!important;max-height:17.6px!important" loading="lazy" decoding="async">' . '</a></div>';
         }
 
         public static function strip_code_regions( string $html ) : string {

@@ -125,6 +125,16 @@ final class CiteKit_Cite_Ingest {
 				continue;
 			}
 
+			if ( strlen( $id ) > 150 ) {
+				$notices[] = [
+					'level' => 'error',
+					'id'    => $id,
+					'title' => sprintf( 'Reference id "%s" is too long.', $id ),
+					'lines' => [ sprintf( 'Ids can be up to 150 characters; this one is %d. Shorten it, or the citation will have nothing to point at.', strlen( $id ) ) ],
+				];
+				continue;
+			}
+
 			$row         = CiteKit_Reference_Schema::to_storage( $ref );
 			$row['uuid'] = $id;
 			$uuid        = $this->manager->insert_imported_reference( $row );

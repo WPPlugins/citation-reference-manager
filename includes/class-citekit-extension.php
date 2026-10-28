@@ -8,7 +8,7 @@ final class CiteKit_Extension {
 	const REST_BASE       = '/extension';
 	const OPTION          = 'citekit_ext_connections';
 	const DB_OPTION       = 'citekit_ext_db_version';
-	const DB_VERSION      = '1.0';
+	const DB_VERSION      = '1.1';
 	const MAX_BATCH       = 50;
 	const ID_RE           = '/^[A-Za-z0-9][A-Za-z0-9._-]{0,35}$/';
 	const NEW_CODE_META   = '_citekit_ext_new_code';
@@ -53,14 +53,14 @@ final class CiteKit_Extension {
 		$l = self::links_table();
 		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 		dbDelta( "CREATE TABLE $a (
-  alias varchar(36) NOT NULL,
-  uuid char(36) NOT NULL,
+  alias varchar(150) NOT NULL,
+  uuid varchar(150) NOT NULL,
   created_at datetime NOT NULL,
   PRIMARY KEY  (alias),
   KEY uuid (uuid)
 ) $charset;" );
 		dbDelta( "CREATE TABLE $l (
-  uuid char(36) NOT NULL,
+  uuid varchar(150) NOT NULL,
   key_id varchar(24) NOT NULL,
   linked_at datetime NOT NULL,
   PRIMARY KEY  (uuid,key_id)

@@ -76,6 +76,9 @@
 			t === 'journal' ? 'journal-article' :
 			t === 'book'    ? 'book' :
 			t === 'chapter' ? 'chapter' :
+			t === 'report'  ? 'report' :
+			t === 'thesis'  ? 'thesis' :
+			t === 'dataset' ? 'dataset' :
 			t === 'news'    ? 'news' : 'webpage';
 
 		var authors = ( m.authors || [] ).filter( function ( a ) { return a && String( a ).trim(); } );
@@ -83,6 +86,12 @@
 		return {
 			source_type:    source_type,
 			author:         authors.join( '; ' ),
+			author_type:    m.author_type || '',
+			issued:         m.issued || '',
+			isbn:           m.isbn || '',
+			issn:           m.issn || '',
+			pmid:           m.pmid || '',
+			language:       m.language || '',
 			title:          m.title || '',
 			year:           m.year ? String( m.year ) : '',
 			url:            m.url || '',
@@ -276,8 +285,13 @@
 		} );
 	}
 
+	// Details a lookup found that the form has no field for. They are saved with the reference.
+	var CARRY = {};
+
 	function fillReview( f ) {
 		f = f || {};
+		CARRY = {};
+		[ 'issued', 'isbn', 'issn', 'pmid', 'language' ].forEach( function ( k ) { if ( f[ k ] ) CARRY[ k ] = String( f[ k ] ); } );
 		[ 'source_type', 'author', 'author_type', 'title', 'year', 'url',
 		  'journal', 'journal_abbrev', 'volume', 'issue', 'pages',
 		  'publisher', 'place', 'editor', 'editor_type', 'edition', 'doi',
@@ -288,7 +302,14 @@
 	}
 
 	function gather() {
+		var year = getField( 'year' );
 		return {
+			// A full date is kept only while it still agrees with the year in the form.
+			issued:         ( CARRY.issued && year && CARRY.issued.indexOf( year ) === 0 ) ? CARRY.issued : '',
+			isbn:           CARRY.isbn || '',
+			issn:           CARRY.issn || '',
+			pmid:           CARRY.pmid || '',
+			language:       CARRY.language || '',
 			source_type:    getField( 'source_type' ) || 'webpage',
 			author:         getField( 'author' ),
 			author_type:    getField( 'author_type' ),
@@ -360,7 +381,7 @@
 		ajaxAction( actionMap[ kind ], p ).then( function ( j ) {
 			if ( j && j.success ) {
 				fillReview( metaToFields( j.data ) );
-				status( 'Found \u2014 review the details below.' );
+				status( ( j.data && j.data.notice ) || 'Found \u2014 review the details below.' );
 			} else {
 				status( ( j && j.data && j.data.message ) || 'Lookup failed.', true );
 			}
@@ -447,7 +468,8 @@
 		body.set( 'uuid', uuid );
 		[ 'author', 'author_type', 'title', 'year', 'url', 'source_type', 'journal', 'journal_abbrev',
 		  'volume', 'issue', 'pages', 'publisher', 'place', 'editor', 'editor_type', 'edition', 'doi',
-		  'model', 'prompt', 'accessed', 'version', 'number', 'genre' ].forEach( function ( k ) {
+		  'model', 'prompt', 'accessed', 'version', 'number', 'genre',
+		  'issued', 'isbn', 'issn', 'pmid', 'language' ].forEach( function ( k ) {
 			body.set( k, f[ k ] || '' );
 		} );
 		window.fetch( cfg().ajax_url, {
@@ -475,6 +497,8 @@
 
 	function onChange( e ) {
 		if ( e.target.closest( '[data-field="source_type"]' ) ) applyTypeVisibility();
+		// Retitling or repointing the reference makes it a different source: drop what the lookup found for the old one.
+		if ( e.target.closest( '[data-field="title"], [data-field="url"], [data-field="doi"]' ) ) CARRY = {};
 	}
 
 	function open( opts ) {

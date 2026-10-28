@@ -4,7 +4,7 @@ Tags: footnotes, citations, bibliographies, tooltips, glossary
 Requires at least: 6.3
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 4.4.1
+Stable tag: 4.4.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -17,6 +17,11 @@ Add sources from DOI, ISBN, PubMed, YouTube and more, then publish citations, fo
 Add and maintain sources in WordPress from DOI, ISBN, PubMed, YouTube and more, then publish citations, footnotes and bibliographies from your reference library. Add tooltips and glossaries to define and connect terminology across your content.
 
 CiteKit keeps the source information behind your published content in WordPress, so references can be checked, corrected and used to generate citations, bibliographies and citation metadata throughout the site.
+
+
+https://www.youtube.com/watch?v=16UkRWPb6Lw
+
+
 
 **🎯 Built for content that cites its sources:**
 
@@ -93,7 +98,7 @@ Use CiteKit's free browser tools to find source information, generate citations 
 
 CiteKit Reference Manager can look up source details for you instead of making you type them. Each lookup is something you start, in the admin, by pasting a URL, DOI, ISBN or PubMed ID, or by searching. Nothing is sent automatically, nothing is sent from the front end of your site, and no personal data or site data is transmitted — only the identifier you entered.
 
-**Crossref** — when you add a source by DOI, or search by title, the DOI or your search text is sent to `api.crossref.org` to retrieve the work's title, authors, journal and publication date.
+**Crossref** — when you add a source by DOI or by a link that contains one, search by title, or add a web page that states its DOI but not its authors, date or type of work, the DOI or your search text is sent to `api.crossref.org` to retrieve the work's title, authors, journal and publication date.
 [Privacy policy](https://www.crossref.org/operations-and-sustainability/privacy/)
 
 **Open Library (Internet Archive)** — when you add a source by ISBN, the ISBN is sent to `openlibrary.org` to retrieve the book's title, authors and publisher.
@@ -102,13 +107,13 @@ CiteKit Reference Manager can look up source details for you instead of making y
 **Google Books** — when an ISBN is not found at Open Library, the ISBN is sent to `www.googleapis.com/books` as a fallback for the same details.
 [Terms of service](https://developers.google.com/books/terms) · [Privacy policy](https://policies.google.com/privacy)
 
-**NCBI E-utilities (PubMed)** — when you add a source by PubMed ID, the PMID is sent to `eutils.ncbi.nlm.nih.gov` to retrieve the article's title, authors and journal.
+**NCBI E-utilities (PubMed)** — when you add a source by PubMed ID or by a `pubmed.ncbi.nlm.nih.gov` link, the PMID is sent to `eutils.ncbi.nlm.nih.gov` to retrieve the article's title, authors and journal.
 [Website and data usage policies](https://www.ncbi.nlm.nih.gov/home/about/policies/)
 
 **YouTube** — when you add a source whose URL is a YouTube video, that URL is sent to YouTube's oEmbed endpoint at `www.youtube.com` to retrieve the video title and channel.
 [Terms of service](https://www.youtube.com/t/terms) · [Privacy policy](https://policies.google.com/privacy)
 
-**Web pages you add or check** — when you add a source by URL, your site requests that page directly to read its citation metadata. The link checker does the same for sources already in your library, to report which links no longer resolve. These requests go to whatever address you saved; no third party is involved.
+**Web pages you add or check** — when you add a source by URL, your site requests that page directly to read its citation metadata. The link checker does the same for sources already in your library, to report which links no longer resolve. These requests go to whatever address you saved. A `doi.org` or PubMed link is looked up at Crossref or PubMed as described above; for any other address no third party is involved.
 
 **Freemius** — the plugin's licensing and update service. It is contacted for licence checks, updates and, if you choose to buy, checkout. It also handles the optional opt-in; if you skip the opt-in, no account data is shared.
 [Terms of service](https://freemius.com/terms/) · [Privacy policy](https://freemius.com/privacy/)

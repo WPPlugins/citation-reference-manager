@@ -245,8 +245,8 @@
   margin: 0; padding: 0; border: 0;
   list-style: none;
 }
-.ck-reference { margin: 0; padding: 8px 0; border: 0; }
-.ck-reference + .ck-reference { margin-top: 6px; }
+.ck-reference { margin: 0; padding: 0; border: 0; }
+.ck-reference + .ck-reference { margin-top: 10px; }
 
 .ck-reference__citation {
   margin: 0; padding: 0;
@@ -321,17 +321,23 @@ a.ck-reference__number:focus-visible { color: var(--ck-bib-accent); }
   box-shadow: none;
 }
 
-.ck-bibliography .ck-bibliography__logo-img {
-  display: block;
-  width: 22px;
-  height: 22px;
-  max-width: none;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-  background: none;
+.ck-bibliography .ck-bibliography__logo-img,
+.ck-bibliography__logo-img {
+  display: block !important;
+  width: 17.6px !important;
+  height: 17.6px !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  max-width: 17.6px !important;
+  max-height: 17.6px !important;
+  flex: 0 0 auto !important;
+  object-fit: contain !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: none !important;
 }
 
 .ck-screen-reader-text {
@@ -351,8 +357,8 @@ a.ck-reference__number:focus-visible { color: var(--ck-bib-accent); }
   .ck-bibliography__summary { padding: 20px 0 19px; }
   .ck-bibliography__description { margin-bottom: 20px; font-size: 13.5px; }
   .ck-reference__citation { font-size: 16px; line-height: 1.7; }
-  .ck-reference { padding: 7px 0; }
-  .ck-reference + .ck-reference { margin-top: 5px; }
+  .ck-reference { padding: 0; }
+  .ck-reference + .ck-reference { margin-top: 9px; }
 }
 
 .ck-cite {

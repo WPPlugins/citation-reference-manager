@@ -228,7 +228,8 @@ wp.domReady( function () {
 
 		[ 'source_type', 'journal', 'journal_abbrev', 'volume', 'issue', 'pages',
 		  'publisher', 'place', 'editor', 'edition', 'doi', 'model', 'prompt', 'accessed',
-		  'author_type', 'editor_type', 'version', 'number', 'genre' ].forEach( function ( k ) {
+		  'author_type', 'editor_type', 'version', 'number', 'genre',
+		  'issued', 'isbn', 'issn', 'pmid', 'language' ].forEach( function ( k ) {
 			if ( extras[ k ] !== undefined ) payload[ k ] = extras[ k ] || '';
 		} );
 
@@ -623,6 +624,16 @@ if ( citeSpan ) {
 					model:          f.model          || '',
 					prompt:         f.prompt         || '',
 					accessed:       f.accessed       || '',
+					author_type:    f.author_type    || '',
+					editor_type:    f.editor_type    || '',
+					version:        f.version        || '',
+					number:         f.number         || '',
+					genre:          f.genre          || '',
+					issued:         f.issued         || '',
+					isbn:           f.isbn           || '',
+					issn:           f.issn           || '',
+					pmid:           f.pmid           || '',
+					language:       f.language       || '',
 				};
 			}
 			function fillCiteFromResolved( f ) {
