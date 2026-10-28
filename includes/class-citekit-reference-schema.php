@@ -5,16 +5,38 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 final class CiteKit_Reference_Schema {
 	const SCHEMA_VERSION = '1.0';
 
+	/** Contributor roles beyond author and editor (films, broadcasts, podcasts, music, audiobooks). */
+	const EXTRA_ROLES = [ 'director', 'producer', 'performer', 'host', 'narrator', 'composer', 'writer' ];
+
+	const ROLES = [ 'author', 'editor', 'director', 'producer', 'performer', 'host', 'narrator', 'composer', 'writer' ];
+
+	/** CSL 1.0.2 name variable for each role. */
+	const ROLE_TO_CSL = [
+		'author'    => 'author',
+		'editor'    => 'editor',
+		'director'  => 'director',
+		'producer'  => 'producer',
+		'performer' => 'performer',
+		'host'      => 'host',
+		'narrator'  => 'narrator',
+		'composer'  => 'composer',
+		'writer'    => 'script-writer',
+	];
+
 	const FIELDS = [
 		'id', 'type', 'author', 'author_type', 'editor', 'editor_type', 'title', 'container', 'publisher', 'place',
 		'year', 'date', 'accessed', 'volume', 'issue', 'pages', 'edition', 'number',
 		'genre', 'version', 'doi', 'isbn', 'issn', 'pmid', 'url', 'language', 'note',
+		'director', 'director_type', 'producer', 'producer_type', 'performer', 'performer_type', 'host', 'host_type',
+		'narrator', 'narrator_type', 'composer', 'composer_type', 'writer', 'writer_type',
 	];
 
 	const CITE_ATTRS = [
 		'id', 'type', 'author', 'author_type', 'editor', 'editor_type', 'title', 'container', 'publisher', 'place',
 		'year', 'date', 'accessed', 'volume', 'issue', 'pages', 'edition', 'number',
 		'genre', 'version', 'doi', 'isbn', 'pmid', 'url', 'language',
+		'director', 'director_type', 'producer', 'producer_type', 'performer', 'performer_type', 'host', 'host_type',
+		'narrator', 'narrator_type', 'composer', 'composer_type', 'writer', 'writer_type',
 	];
 
 	const TYPE_TO_STORAGE = [
@@ -32,6 +54,11 @@ final class CiteKit_Reference_Schema {
 		'social'   => 'social',
 		'wiki'     => 'wiki',
 		'code'     => 'code',
+		'film'      => 'film',
+		'tv'        => 'tv-episode',
+		'podcast'   => 'podcast-episode',
+		'music'     => 'music',
+		'audiobook' => 'audiobook',
 	];
 
 	const STORAGE_TO_TYPE = [
@@ -49,6 +76,11 @@ final class CiteKit_Reference_Schema {
 		'social'          => 'social',
 		'wiki'            => 'wiki',
 		'code'            => 'code',
+		'film'            => 'film',
+		'tv-episode'      => 'tv',
+		'podcast-episode' => 'podcast',
+		'music'           => 'music',
+		'audiobook'       => 'audiobook',
 	];
 
 	const TYPE_TO_CSL = [
@@ -66,6 +98,11 @@ final class CiteKit_Reference_Schema {
 		'social'   => 'post',
 		'wiki'     => 'entry-encyclopedia',
 		'code'     => 'software',
+		'film'      => 'motion_picture',
+		'tv'        => 'broadcast',
+		'podcast'   => 'broadcast',
+		'music'     => 'song',
+		'audiobook' => 'book',
 	];
 
 	const CSL_TO_TYPE = [
@@ -82,8 +119,9 @@ final class CiteKit_Reference_Schema {
 		'thesis'            => 'thesis',
 		'dataset'           => 'dataset',
 		'standard'          => 'standard',
-		'motion_picture'    => 'video',
-		'broadcast'         => 'video',
+		'motion_picture'    => 'film',
+		'broadcast'         => 'tv',
+		'song'              => 'music',
 		'post'              => 'social',
 		'entry-encyclopedia' => 'wiki',
 		'entry'             => 'wiki',
@@ -119,6 +157,27 @@ final class CiteKit_Reference_Schema {
 		'issn'              => 'issn',
 		'url'               => 'url',
 		'lang'              => 'language',
+		'season'            => 'volume',
+		'episode'           => 'number',
+		'album'             => 'container',
+		'series'            => 'container',
+		'show'              => 'container',
+		'network'           => 'publisher',
+		'studio'            => 'publisher',
+		'label'             => 'publisher',
+		'artist'            => 'performer',
+		'screenwriter'      => 'writer',
+		'script_writer'     => 'writer',
+		'script-writer'     => 'writer',
+		'artist_type'       => 'performer_type',
+		'screenwriter_type' => 'writer_type',
+		'directors'         => 'director',
+		'producers'         => 'producer',
+		'performers'        => 'performer',
+		'hosts'             => 'host',
+		'narrators'         => 'narrator',
+		'composers'         => 'composer',
+		'writers'           => 'writer',
 	];
 
 	const AMBIGUOUS = [
@@ -145,6 +204,11 @@ final class CiteKit_Reference_Schema {
 		'social'   => [ 'title', 'url' ],
 		'wiki'     => [ 'title', 'url' ],
 		'code'     => [ 'title', 'url' ],
+		'film'      => [ 'title' ],
+		'tv'        => [ 'title', 'container' ],
+		'podcast'   => [ 'title', 'container' ],
+		'music'     => [ 'title' ],
+		'audiobook' => [ 'title' ],
 	];
 
 	const RECOMMENDED = [
@@ -162,6 +226,11 @@ final class CiteKit_Reference_Schema {
 		'social'   => [ 'author', 'date', 'container' ],
 		'wiki'     => [ 'container', 'version', 'accessed' ],
 		'code'     => [ 'author', 'container', 'version' ],
+		'film'      => [ 'director', 'year', 'publisher' ],
+		'tv'        => [ 'number', 'date', 'publisher' ],
+		'podcast'   => [ 'host', 'number', 'date' ],
+		'music'     => [ 'performer', 'container', 'year' ],
+		'audiobook' => [ 'author', 'narrator', 'publisher', 'year' ],
 	];
 
 	public static function normalize( array $raw, string $channel = 'shortcode' ): array {
@@ -210,7 +279,7 @@ final class CiteKit_Reference_Schema {
 		}
 		$ref['type'] = $type;
 
-		foreach ( [ 'author_type', 'editor_type' ] as $key ) {
+		foreach ( array_map( static fn( $r ) => $r . '_type', self::ROLES ) as $key ) {
 			if ( ! isset( $resolved[ $key ] ) || trim( (string) $resolved[ $key ] ) === '' ) continue;
 			foreach ( explode( ';', (string) $resolved[ $key ] ) as $tok ) {
 				$tok = strtolower( trim( $tok ) );
@@ -222,7 +291,7 @@ final class CiteKit_Reference_Schema {
 			}
 		}
 
-		foreach ( [ 'author', 'editor' ] as $role ) {
+		foreach ( self::ROLES as $role ) {
 			if ( ! isset( $resolved[ $role ] ) ) continue;
 
 			$declared = self::type_tokens( (string) ( $resolved[ $role . '_type' ] ?? '' ) );
@@ -340,7 +409,14 @@ final class CiteKit_Reference_Schema {
 			case 'date':     return empty( $ref['issued']['year'] );
 			case 'accessed': return empty( $ref['accessed'] );
 			case 'author':
-			case 'editor':   return empty( $ref[ $field ] );
+			case 'editor':
+			case 'director':
+			case 'producer':
+			case 'performer':
+			case 'host':
+			case 'narrator':
+			case 'composer':
+			case 'writer':   return empty( $ref[ $field ] );
 			case 'doi':
 			case 'isbn':
 			case 'issn':
@@ -380,7 +456,12 @@ final class CiteKit_Reference_Schema {
 		return $out;
 	}
 
-	public static function rebuild_creators( string $author, string $editor, string $previous = '' ): string {
+	/**
+	 * Rebuilds the contributor list from author and editor strings, keeping any person/organization
+	 * types already recorded. Other roles (director, host, …) are kept as they were unless $roles
+	 * supplies new text for them ("Family, Given; Organization").
+	 */
+	public static function rebuild_creators( string $author, string $editor, string $previous = '', ?array $roles = null ): string {
 		$prev = self::creators_from_json( $previous );
 		$out  = [];
 
@@ -426,12 +507,55 @@ final class CiteKit_Reference_Schema {
 			}
 		}
 
+		$out = array_merge( $out, self::other_role_entries( $previous, $roles ) );
 		return $out ? (string) wp_json_encode( $out ) : '';
+	}
+
+	/**
+	 * Entries for the roles beyond author and editor: rebuilt from $roles where given,
+	 * otherwise carried over unchanged from the stored list.
+	 */
+	public static function other_role_entries( string $previous, ?array $roles = null ): array {
+		$out  = [];
+		$prev = json_decode( trim( $previous ), true );
+		$prev = is_array( $prev ) ? $prev : [];
+		foreach ( self::EXTRA_ROLES as $role ) {
+			if ( $roles !== null && array_key_exists( $role, $roles ) ) {
+				foreach ( self::parse_contributors( (string) $roles[ $role ] )['names'] as $n ) {
+					$out[] = self::entry_for( $role, $n );
+				}
+				continue;
+			}
+			foreach ( $prev as $c ) {
+				if ( is_array( $c ) && ( $c['role'] ?? '' ) === $role ) $out[] = $c;
+			}
+		}
+		return $out;
+	}
+
+	private static function entry_for( string $role, array $n ): array {
+		if ( ! empty( $n['literal'] ) ) {
+			return [ 'role' => $role, 'type' => 'organization', 'name' => (string) $n['literal'] ];
+		}
+		$e = [ 'role' => $role, 'type' => 'person', 'family' => (string) ( $n['family'] ?? '' ) ];
+		if ( ! empty( $n['given'] ) )  $e['given']  = $n['given'];
+		if ( ! empty( $n['suffix'] ) ) $e['suffix'] = $n['suffix'];
+		return $e;
+	}
+
+	/** The extra roles as editable "Family, Given; …" strings, for forms. */
+	public static function role_strings( string $creators_json ): array {
+		$c   = self::creators_from_json( $creators_json );
+		$out = [];
+		foreach ( self::EXTRA_ROLES as $role ) {
+			$out[ $role ] = self::contributors_to_string( $c[ $role ] ?? [] );
+		}
+		return $out;
 	}
 
 	public static function creators_to_json( array $ref ): string {
 		$out = [];
-		foreach ( [ 'author', 'editor' ] as $role ) {
+		foreach ( self::ROLES as $role ) {
 			foreach ( (array) ( $ref[ $role ] ?? [] ) as $n ) {
 				if ( ! is_array( $n ) ) continue;
 				$entry = [ 'role' => $role ];
@@ -463,10 +587,11 @@ final class CiteKit_Reference_Schema {
 		$data = json_decode( $raw, true );
 		if ( ! is_array( $data ) ) return [];
 
-		$out = [ 'author' => [], 'editor' => [] ];
+		$out = array_fill_keys( self::ROLES, [] );
 		foreach ( $data as $c ) {
 			if ( ! is_array( $c ) ) continue;
-			$role = ( ( $c['role'] ?? 'author' ) === 'editor' ) ? 'editor' : 'author';
+			$role = (string) ( $c['role'] ?? 'author' );
+			if ( ! in_array( $role, self::ROLES, true ) ) $role = 'author';
 			$type = strtolower( (string) ( $c['type'] ?? '' ) );
 			$name = trim( (string) ( $c['name'] ?? '' ) );
 
@@ -804,6 +929,9 @@ final class CiteKit_Reference_Schema {
 			'language'       => $g( 'language' ),
 			'note'           => $g( 'note' ),
 		];
+		foreach ( self::EXTRA_ROLES as $role ) {
+			if ( ! empty( $creators[ $role ] ) ) $ref[ $role ] = $creators[ $role ];
+		}
 		return array_filter( $ref, static fn( $v ) => $v !== '' && $v !== [] );
 	}
 
@@ -835,9 +963,9 @@ final class CiteKit_Reference_Schema {
 		foreach ( [ 'doi' => 'DOI', 'isbn' => 'ISBN', 'issn' => 'ISSN', 'pmid' => 'PMID' ] as $ck => $csl ) {
 			if ( ! empty( $ref['identifiers'][ $ck ] ) ) $item[ $csl ] = $ref['identifiers'][ $ck ];
 		}
-		foreach ( [ 'author', 'editor' ] as $role ) {
+		foreach ( self::ROLE_TO_CSL as $role => $csl_role ) {
 			if ( empty( $ref[ $role ] ) ) continue;
-			$item[ $role ] = array_map( static function ( $n ) {
+			$item[ $csl_role ] = array_map( static function ( $n ) {
 				if ( ! empty( $n['literal'] ) ) return [ 'literal' => $n['literal'] ];
 				$o = [ 'family' => $n['family'] ?? '' ];
 				if ( ! empty( $n['given'] ) )  $o['given']  = $n['given'];
@@ -854,6 +982,11 @@ final class CiteKit_Reference_Schema {
 		}
 
 		if ( $type === 'ai' && empty( $item['genre'] ) ) $item['genre'] = 'Large language model';
+		if ( $type === 'audiobook' ) {
+			$item['medium'] = ! empty( $item['genre'] ) ? $item['genre'] : 'Audiobook';
+			unset( $item['genre'] );
+		}
+		if ( $type === 'podcast' && empty( $item['genre'] ) ) $item['genre'] = 'Podcast episode';
 		return $item;
 	}
 
@@ -881,6 +1014,18 @@ final class CiteKit_Reference_Schema {
 			'author'    => $item['author'] ?? [],
 			'editor'    => $item['editor'] ?? [],
 		];
+		foreach ( self::ROLE_TO_CSL as $role => $csl_role ) {
+			if ( in_array( $role, [ 'author', 'editor' ], true ) ) continue;
+			if ( ! empty( $item[ $csl_role ] ) && is_array( $item[ $csl_role ] ) ) $raw[ $role ] = $item[ $csl_role ];
+		}
+		$csl_type = (string) ( $item['type'] ?? '' );
+		// A motion picture on a platform (YouTube, Vimeo) is an online video, not a film.
+		if ( $csl_type === 'motion_picture' && ! empty( $item['URL'] ) && ! empty( $item['container-title'] ) ) $raw['type'] = 'video';
+		if ( $csl_type === 'broadcast' && stripos( (string) ( $item['genre'] ?? '' ), 'podcast' ) !== false ) $raw['type'] = 'podcast';
+		if ( $csl_type === 'book' && ( ! empty( $item['narrator'] ) || stripos( (string) ( $item['medium'] ?? '' ), 'audio' ) !== false ) ) {
+			$raw['type']  = 'audiobook';
+			$raw['genre'] = (string) ( $item['medium'] ?? 'Audiobook' );
+		}
 		foreach ( [ 'issued' => 'date', 'accessed' => 'accessed' ] as $csl => $ck ) {
 			$parts = $item[ $csl ]['date-parts'][0] ?? null;
 			if ( is_array( $parts ) && ! empty( $parts[0] ) ) {

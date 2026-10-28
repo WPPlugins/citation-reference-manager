@@ -189,22 +189,24 @@ wp.domReady( function () {
 		return { 'X-WP-Nonce': window.wpApiSettings ? window.wpApiSettings.nonce : '' };
 	}
 
+	// REST calls go through WordPress's own client, which knows the site's REST address and signs the request.
+	function ckGet( path, cb ) {
+		if ( window.wp && wp.apiFetch ) {
+			wp.apiFetch( { path: '/citekit/v1' + path } ).then( function ( d ) { cb( d ); } ).catch( function () { cb( null ); } );
+			return;
+		}
+		window.fetch( ckRestUrl( path ), { headers: ckRestHeaders(), credentials: 'same-origin' } )
+			.then( function ( r ) { return r.ok ? r.json() : null; } )
+			.then( function ( d ) { cb( d ); } )
+			.catch( function () { cb( null ); } );
+	}
+
 	function searchRefs( query, cb ) {
-		window.fetch( ckRestUrl( '/references?search=' + encodeURIComponent( query ) + '&limit=10' ), {
-			headers: ckRestHeaders()
-		} ).then( function ( r ) { return r.json(); } )
-		  .then( function ( rows ) { cb( rows || [] ); } )
-		  .catch( function () { cb( [] ); } );
+		ckGet( '/references?search=' + encodeURIComponent( query ) + '&limit=10', function ( rows ) { cb( Array.isArray( rows ) ? rows : ( rows && rows.data ) || [] ); } );
 	}
 
 	function fetchSingleRef( uuid, cb ) {
-		window.fetch( ckRestUrl( '/references/' + encodeURIComponent( uuid ) ), {
-			headers: ckRestHeaders()
-		} ).then( function ( r ) {
-			if ( ! r.ok ) { cb( null ); return Promise.resolve(); }
-			return r.json();
-		} ).then( function ( d ) { if ( d ) cb( d ); } )
-		  .catch( function () { cb( null ); } );
+		ckGet( '/references/' + encodeURIComponent( uuid ), function ( d ) { cb( d || null ); } );
 	}
 
 	function ajaxPost( data, cb ) {
@@ -213,6 +215,42 @@ wp.domReady( function () {
 		window.fetch( window.citekitAjax.ajax_url, {
 			method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: params.toString(),
 		} ).then( function ( r ) { return r.json(); } ).then( function ( d ) { cb( d ); } ).catch( function () { cb( null ); } );
+	}
+
+	var CK_ROLES = [ 'director', 'producer', 'performer', 'host', 'narrator', 'composer', 'writer' ];
+	var CK_MEDIA = [ 'film', 'tv-episode', 'podcast-episode', 'music', 'audiobook' ];
+	function ckTypeFields( type ) {
+		var all = window.citekitSourceTypeFields || {};
+		return all[ type ] || [];
+	}
+	function ckFieldLabel( type, key, fallback ) {
+		var by = ( window.citekitFieldLabelsByType || {} )[ type ] || {};
+		if ( by[ key ] ) return by[ key ];
+		var roles = window.citekitRoleLabels || {};
+		return roles[ key ] || fallback || key;
+	}
+	// Contributor roles the type shows, from a { role: 'Family, Given; …' } object.
+	function ckRolesFor( type, roles ) {
+		var out = {};
+		var keep = ckTypeFields( type );
+		CK_ROLES.forEach( function ( r ) { if ( keep.indexOf( r ) !== -1 ) out[ r ] = ( roles && roles[ r ] ) || ''; } );
+		return out;
+	}
+	// Only the roles the type shows whose text differs from what was loaded, so untouched contributors keep their stored detail.
+	function ckChangedRoles( type, roles, loaded ) {
+		var out = {};
+		var keep = ckTypeFields( type );
+		CK_ROLES.forEach( function ( r ) {
+			if ( keep.indexOf( r ) === -1 ) return;
+			var now = ( roles && roles[ r ] ) || '';
+			if ( now !== ( ( loaded && loaded[ r ] ) || '' ) ) out[ r ] = now;
+		} );
+		return out;
+	}
+	function ckRolesFrom( src ) {
+		var out = {};
+		CK_ROLES.forEach( function ( r ) { if ( src && typeof src[ r ] === 'string' && src[ r ] !== '' ) out[ r ] = src[ r ]; } );
+		return out;
 	}
 
 	function saveCitationMeta( uuid, author, title, year, url, cb, extras ) {
@@ -229,7 +267,7 @@ wp.domReady( function () {
 		[ 'source_type', 'journal', 'journal_abbrev', 'volume', 'issue', 'pages',
 		  'publisher', 'place', 'editor', 'edition', 'doi', 'model', 'prompt', 'accessed',
 		  'author_type', 'editor_type', 'version', 'number', 'genre',
-		  'issued', 'isbn', 'issn', 'pmid', 'language' ].forEach( function ( k ) {
+		  'issued', 'isbn', 'issn', 'pmid', 'language' ].concat( CK_ROLES ).forEach( function ( k ) {
 			if ( extras[ k ] !== undefined ) payload[ k ] = extras[ k ] || '';
 		} );
 
@@ -361,6 +399,10 @@ wp.domReady( function () {
 			var citeModel      = useState( '' );
 			var citePrompt     = useState( '' );
 			var citeAccessed   = useState( '' );
+			var citeRoles      = useState( {} );
+			var citeRolesLoaded = useRef( {} );
+			// Editing an existing citation: '' when ready, 'loading' while its details load, 'failed' if they couldn't be loaded.
+			var citeLoadState  = useState( '' );
 
 			var tipStyle      = useState( 'dashed' );
 			var tipSymbol     = useState( '\u2020' );
@@ -393,7 +435,7 @@ function resetCite() {
 				citeJournal[1]('');    citeVolume[1](''); citeIssue[1]('');  citePages[1]('');
 				citePublisher[1](''); citePlace[1]('');  citeEditor[1](''); citeEditorType[1](''); citeEdition[1](''); citeDoi[1]('');
 				citeVersion[1]('');   citeNumber[1]('');   citeGenre[1]('');
-				citeModel[1]('');  citePrompt[1]('');  citeAccessed[1]('');
+				citeModel[1]('');  citePrompt[1]('');  citeAccessed[1]('');  citeRoles[1]( {} ); citeRolesLoaded.current = {}; citeLoadState[1]( '' );
 				citeSearch[1](''); citeSearchResults[1]([]);
 			}			function resetTip()  { tipStyle[1]('dashed'); tipSymbol[1]('\u2020'); tipTerm[1](''); tipDefinition[1](''); tipGlossary[1]( false ); tipGlossaryId[1]( 0 ); tipGlossaryTerm[1]( '' ); tipGlossaryBusy[1]( false ); tipGlossaryErr[1]( '' ); }
 			function resetFn()   { fnText[1](''); fnImg[1](''); fnAlt[1](''); fnCap[1](''); fnShowImg[1](false); }
@@ -428,8 +470,10 @@ if ( citeSpan ) {
 						sidebarCiteOpen[1]( true );
 						resetCite();
 						citeId[1]( id );
+						citeLoadState[1]( 'loading' );
 						fetchSingleRef( id, function ( meta ) {
-							if ( ! meta ) return;
+							if ( ! meta ) { citeLoadState[1]( 'failed' ); return; }
+							citeLoadState[1]( '' );
 							citeAuthor[1](     meta.author     || '' );
 							citeAuthorType[1]( meta.author_type || '' );
 							citeTitle[1](      meta.title      || '' );
@@ -453,6 +497,8 @@ if ( citeSpan ) {
 							citeModel[1](      meta.model      || '' );
 							citePrompt[1](     meta.prompt     || '' );
 							citeAccessed[1](   meta.accessed   || '' );
+							citeRoles[1](      ckRolesFrom( meta ) );
+							citeRolesLoaded.current = ckRolesFrom( meta );
 						} );
 					} else if ( tipSpan ) {
 						isEditing[1]( true );
@@ -547,7 +593,7 @@ if ( citeSpan ) {
 			}
 
 			function currentCiteExtras() {
-				return {
+				return Object.assign( {
 					source_type: citeSourceType[0] || 'webpage',
 					journal:     citeJournal[0]    || '',
 					journal_abbrev: citeJournalAbbrev[0] || '',
@@ -567,7 +613,7 @@ if ( citeSpan ) {
 					prompt:      citePrompt[0]     || '',
 					accessed:    citeAccessed[0]   || '',
 					author_type: citeAuthorType[0] || '',
-				};
+				}, ckChangedRoles( citeSourceType[0] || 'webpage', citeRoles[0], citeRolesLoaded.current ) );
 			}
 
 			function doInsertCitation() {
@@ -609,7 +655,7 @@ if ( citeSpan ) {
 			}
 
 			function extrasFrom( f ) {
-				return {
+				return Object.assign( {
 					source_type:    f.source_type    || 'webpage',
 					journal:        f.journal        || '',
 					journal_abbrev: f.journal_abbrev || '',
@@ -634,7 +680,7 @@ if ( citeSpan ) {
 					issn:           f.issn           || '',
 					pmid:           f.pmid           || '',
 					language:       f.language       || '',
-				};
+				}, ckRolesFor( f.source_type || 'webpage', f ) );
 			}
 			function fillCiteFromResolved( f ) {
 				citeAuthor[1](        f.author         || '' );
@@ -660,6 +706,8 @@ if ( citeSpan ) {
 				citeModel[1](         f.model          || '' );
 				citePrompt[1](        f.prompt         || '' );
 				citeAccessed[1](      f.accessed       || '' );
+				citeRoles[1](         ckRolesFrom( f ) );
+				citeRolesLoaded.current = {};
 			}
 
 			function insertCitationFrom( f ) {
@@ -1003,6 +1051,11 @@ if ( citeSpan ) {
 									citeModel[1]( ref.model || '' );
 									citePrompt[1]( ref.prompt || '' );
 									citeAccessed[1]( ref.accessed || '' );
+									citeVersion[1]( ref.version || '' );
+									citeNumber[1]( ref.number || '' );
+									citeGenre[1]( ref.genre || '' );
+									citeRoles[1]( ckRolesFrom( ref ) );
+									citeRolesLoaded.current = ckRolesFrom( ref );
 									citeSearchResults[1]( [] );
 									citeSearch[1]( '' );
 								}
@@ -1015,6 +1068,62 @@ if ( citeSpan ) {
 						} )
 					)
 				);
+			}
+
+			// Film, TV, podcast, music and audiobook fields, in the order and with the labels the type defines.
+			// Fields each existing type already has its own control for.
+			var CK_FIXED_FIELDS = {
+				'journal-article': [ 'journal', 'journal_abbrev', 'volume', 'issue', 'pages', 'doi', 'pmid' ],
+				'chapter':  [ 'journal', 'pages', 'publisher', 'place', 'editor', 'edition' ],
+				'news':     [ 'journal' ],
+				'book':     [ 'publisher', 'place', 'editor', 'edition' ],
+				'report':   [ 'publisher', 'place' ],
+				'thesis':   [ 'publisher', 'place', 'genre' ],
+				'ai':       [ 'version', 'model', 'accessed', 'prompt' ],
+				'wiki':     [ 'version' ],
+				'code':     [ 'version' ],
+				'dataset':  [ 'version' ],
+				'social':   [ 'number' ],
+				'standard': [ 'number' ],
+				'video':    [ 'genre' ],
+			};
+			function renderMediaFields( onlyMissing ) {
+				var type = citeSourceType[0];
+				var fixed = onlyMissing ? ( CK_FIXED_FIELDS[ type ] || [] ) : [];
+				var plain = {
+					journal:   [ citeJournal,   __( 'Container', 'reference-manager' ) ],
+					volume:    [ citeVolume,    __( 'Volume', 'reference-manager' ) ],
+					number:    [ citeNumber,    __( 'Number', 'reference-manager' ) ],
+					publisher: [ citePublisher, __( 'Publisher', 'reference-manager' ) ],
+					place:     [ citePlace,     __( 'Place', 'reference-manager' ) ],
+					edition:   [ citeEdition,   __( 'Edition', 'reference-manager' ) ],
+					version:   [ citeVersion,   __( 'Version', 'reference-manager' ) ],
+					genre:     [ citeGenre,     __( 'Genre / format', 'reference-manager' ) ],
+					accessed:  [ citeAccessed,  __( 'Date accessed', 'reference-manager' ) ],
+					doi:       [ citeDoi,       __( 'DOI', 'reference-manager' ) ],
+				};
+				return el( Fragment, null, ckTypeFields( type ).filter( function ( k ) { return fixed.indexOf( k ) === -1; } ).map( function ( k ) {
+					if ( CK_ROLES.indexOf( k ) !== -1 ) {
+						return el( TextControl, {
+							key: k,
+							label: ckFieldLabel( type, k, k ),
+							help: __( 'Separate names with a semicolon: Family, Given', 'reference-manager' ),
+							value: citeRoles[0][ k ] || '',
+							onChange: function ( v ) { var next = Object.assign( {}, citeRoles[0] ); next[ k ] = v; citeRoles[1]( next ); },
+							__nextHasNoMarginBottom: true,
+						} );
+					}
+					if ( ! plain[ k ] ) return null;
+					var st = plain[ k ];
+					return el( TextControl, {
+						key: k,
+						label: ckFieldLabel( type, k, st[1] ),
+						placeholder: k === 'accessed' ? 'YYYY-MM-DD' : undefined,
+						value: st[0][0] || '',
+						onChange: function ( v ) { st[0][1]( v ); },
+						__nextHasNoMarginBottom: true,
+					} );
+				} ) );
 			}
 
 			function renderTooltipFields() {
@@ -1124,7 +1233,7 @@ if ( citeSpan ) {
 							el( 'div', { className: 'ck-popover-actions' },
 								el( Button, { variant: 'tertiary', onClick: closeAllCite }, __( 'Cancel', 'reference-manager' ) ),
 								isEdit && el( Button, { variant: 'tertiary', isDestructive: true, onClick: doDeleteCitation }, __( 'Delete', 'reference-manager' ) ),
-								el( Button, { variant: 'primary', onClick: citeOnClick }, citeBtn )
+								el( Button, { variant: 'primary', disabled: isEdit && citeLoadState[0] !== '', onClick: citeOnClick }, citeBtn )
 							)
 						)
 					),
@@ -1206,6 +1315,11 @@ el( PanelBody, {
 									{ label: __( 'Social post',     'reference-manager' ), value: 'social' },
 									{ label: __( 'Wiki article',    'reference-manager' ), value: 'wiki' },
 									{ label: __( 'Code repository', 'reference-manager' ), value: 'code' },
+									{ label: __( 'Film',            'reference-manager' ), value: 'film' },
+									{ label: __( 'TV episode',      'reference-manager' ), value: 'tv-episode' },
+									{ label: __( 'Podcast episode', 'reference-manager' ), value: 'podcast-episode' },
+									{ label: __( 'Music recording', 'reference-manager' ), value: 'music' },
+									{ label: __( 'Audiobook',       'reference-manager' ), value: 'audiobook' },
 								],
 								onChange: function ( v ) {
 
@@ -1225,7 +1339,7 @@ el( PanelBody, {
 										'wiki':            [ 'journal', 'version', 'accessed' ],
 										'code':            [ 'journal', 'version', 'doi', 'accessed' ],
 									};
-									var keep = fieldsByType[ v ] || [];
+									var keep = fieldsByType[ v ] || ckTypeFields( v );
 									if ( keep.indexOf( 'journal'   ) === -1 ) citeJournal[1]( '' );
 									if ( keep.indexOf( 'journal_abbrev' ) === -1 ) citeJournalAbbrev[1]( '' );
 									if ( keep.indexOf( 'volume'    ) === -1 ) citeVolume[1]( '' );
@@ -1350,6 +1464,8 @@ el( PanelBody, {
 								__nextHasNoMarginBottom: true,
 							} ),
 
+							CK_MEDIA.indexOf( citeSourceType[0] ) !== -1 ? renderMediaFields( false ) : renderMediaFields( true ),
+
 							citeSourceType[0] === 'ai' && el( TextControl, {
 								label: __( 'Model', 'reference-manager' ),
 								placeholder: __( 'e.g. GPT-4', 'reference-manager' ),
@@ -1373,7 +1489,8 @@ el( PanelBody, {
 								__nextHasNoMarginBottom: true,
 							} ),
 
-							el( Button, { variant: 'primary', onClick: citeOnClick, style: { width: '100%', justifyContent: 'center', marginTop: '8px' } }, citeBtn ),
+							isEdit && citeLoadState[0] === 'failed' && el( 'p', { className: 'ck-cite-load-error', style: { color: '#b32d2e', margin: '8px 0 0' } }, __( 'This reference could not be loaded, so it can\'t be saved from here. Edit it in the reference library.', 'reference-manager' ) ),
+							el( Button, { variant: 'primary', disabled: isEdit && citeLoadState[0] !== '', onClick: citeOnClick, style: { width: '100%', justifyContent: 'center', marginTop: '8px' } }, citeBtn ),
 							isEdit && el( Button, { variant: 'tertiary', isDestructive: true, onClick: doDeleteCitation, style: { width: '100%', justifyContent: 'center', marginTop: '4px' } }, __( 'Delete citation', 'reference-manager' ) )
 						)
 					),

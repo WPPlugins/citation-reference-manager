@@ -16,7 +16,8 @@
 			var blockProps    = useBlockProps( { className: 'citekit-bibliography-block' } );
 
 			var title = attributes.title || '';
-			var displayTitle = title || __( 'Works Cited', 'reference-manager' );
+			var siteTitle = ( window.citekitAjax && window.citekitAjax.bibTitle ) || __( 'Sources', 'reference-manager' );
+			var displayTitle = title || siteTitle;
 
 			return el(
 				wp.element.Fragment,
@@ -26,8 +27,8 @@
 					el( PanelBody, { title: __( 'Bibliography settings', 'reference-manager' ), initialOpen: true },
 						el( TextControl, {
 							label: __( 'Heading', 'reference-manager' ),
-							help: __( 'Leave blank to use the site default heading.', 'reference-manager' ),
-							placeholder: __( 'Works Cited', 'reference-manager' ),
+							help: __( 'Leave blank to use the standard heading for the citation style.', 'reference-manager' ),
+							placeholder: siteTitle,
 							value: title,
 							onChange: function ( val ) {
 								setAttributes( { title: val } );

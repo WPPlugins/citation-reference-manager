@@ -4,9 +4,12 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 final class CiteKit_Glossary {
 	private const TABLE      = 'citekit_glossary';
+	// Glossary sets and old term addresses used to have tables of their own; they now live in options.
 	private const TABLE_SETS = 'citekit_glossaries';
 	private const TABLE_SLUG = 'citekit_glossary_slugs';
-	private const DB_VERSION = '2.0';
+	private const OPT_SETS   = 'citekit_glossary_sets';
+	private const OPT_SLUGS  = 'citekit_glossary_slug_history';
+	private const DB_VERSION = '3.0';
 	private const PAGE       = 'citekit-glossary';
 	private const LIST_DELIM = '|';
 
@@ -47,14 +50,25 @@ final class CiteKit_Glossary {
 		return $this->table();
 	}
 
-	public function sets_table(): string {
-		global $wpdb;
-		return $wpdb->prefix . self::TABLE_SETS;
+	/** Stored glossary sets, keyed by id. */
+	private function stored_sets(): array {
+		$v = get_option( self::OPT_SETS, [] );
+		return is_array( $v ) ? $v : [];
 	}
 
-	public function slugs_table(): string {
-		global $wpdb;
-		return $wpdb->prefix . self::TABLE_SLUG;
+	private function store_sets( array $sets ): bool {
+		ksort( $sets );
+		return update_option( self::OPT_SETS, $sets, true ) || get_option( self::OPT_SETS ) === $sets;
+	}
+
+	/** Old term addresses: [ glossary id => [ slug => term id, or 0 for a removed term ] ]. */
+	private function slug_map(): array {
+		$v = get_option( self::OPT_SLUGS, [] );
+		return is_array( $v ) ? $v : [];
+	}
+
+	private function store_slug_map( array $map ): void {
+		update_option( self::OPT_SLUGS, $map, false );
 	}
 
 	public function current_gid(): int {
@@ -70,15 +84,83 @@ final class CiteKit_Glossary {
 			return;
 		}
 		$this->create_table();
+		if ( ! $this->move_sets_and_slugs_to_options() ) {
+			return; // Tried again on the next request; the old tables are kept until the copy is confirmed.
+		}
 		update_option( 'citekit_glossary_db_version', self::DB_VERSION );
 		update_option( 'citekit_glossary_default_set_done', 1 );
+	}
+
+	/**
+	 * Copies glossary sets and old term addresses from their former tables into options,
+	 * checks the copy, and only then drops the old tables.
+	 */
+	private function move_sets_and_slugs_to_options(): bool {
+		global $wpdb;
+		$sets_t  = $wpdb->prefix . self::TABLE_SETS;
+		$slugs_t = $wpdb->prefix . self::TABLE_SLUG;
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$has_sets  = (bool) $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $sets_t ) );
+		$has_slugs = (bool) $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $slugs_t ) );
+
+		if ( $has_sets ) {
+			$rows = $wpdb->get_results( "SELECT * FROM `$sets_t` ORDER BY id ASC", ARRAY_A );
+			if ( ! is_array( $rows ) ) return false;
+			$sets = $this->stored_sets();
+			foreach ( $rows as $r ) {
+				$id = (int) $r['id'];
+				if ( isset( $sets[ $id ] ) ) continue;
+				$sets[ $id ] = $this->set_record( $r );
+			}
+			$this->store_sets( $sets );
+			foreach ( $rows as $r ) {
+				if ( ! isset( $this->stored_sets()[ (int) $r['id'] ] ) ) return false;
+			}
+		}
+		if ( $has_slugs ) {
+			$rows = $wpdb->get_results( "SELECT glossary_id, term_id, slug FROM `$slugs_t` ORDER BY id ASC", ARRAY_A );
+			if ( ! is_array( $rows ) ) return false;
+			$map = $this->slug_map();
+			foreach ( $rows as $r ) {
+				$map[ (int) $r['glossary_id'] ][ (string) $r['slug'] ] = (int) ( $r['term_id'] ?? 0 );
+			}
+			$this->store_slug_map( $map );
+			$check = $this->slug_map();
+			foreach ( $rows as $r ) {
+				if ( ! isset( $check[ (int) $r['glossary_id'] ][ (string) $r['slug'] ] ) ) return false;
+			}
+		}
+		if ( $has_sets )  $wpdb->query( "DROP TABLE IF EXISTS `$sets_t`" );
+		if ( $has_slugs ) $wpdb->query( "DROP TABLE IF EXISTS `$slugs_t`" );
+		// phpcs:enable
+		$this->flush_sets();
+		$this->ensure_default_set();
+		return true;
+	}
+
+	/** One set as stored: every setting, with its dates. */
+	private function set_record( array $r ): array {
+		$now = current_time( 'mysql' );
+		return [
+			'id'             => (int) $r['id'],
+			'name'           => (string) ( $r['name'] ?? '' ),
+			'page_id'        => (int) ( $r['page_id'] ?? 0 ),
+			'link_mode'      => 'page' === ( $r['link_mode'] ?? '' ) ? 'page' : 'anchor',
+			'source_type'    => 'sheets' === ( $r['source_type'] ?? '' ) ? 'sheets' : 'manual',
+			'source_config'  => (string) ( $r['source_config'] ?? '' ),
+			'sync_status'    => (string) ( $r['sync_status'] ?? '' ),
+			'last_synced_at' => isset( $r['last_synced_at'] ) ? (string) $r['last_synced_at'] : '',
+			'last_error'     => (string) ( $r['last_error'] ?? '' ),
+			'etag'           => (string) ( $r['etag'] ?? '' ),
+			'content_hash'   => (string) ( $r['content_hash'] ?? '' ),
+			'created_at'     => (string) ( $r['created_at'] ?? $now ),
+			'updated_at'     => (string) ( $r['updated_at'] ?? $now ),
+		];
 	}
 
 	private function create_table(): void {
 		global $wpdb;
 		$t       = $this->table();
-		$sets    = $this->sets_table();
-		$slugs   = $this->slugs_table();
 		$charset = $wpdb->get_charset_collate();
 		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
 
@@ -101,59 +183,23 @@ final class CiteKit_Glossary {
 			KEY concept (concept)
 		) $charset;" );
 
-		dbDelta( "CREATE TABLE `$sets` (
-			id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-			name           VARCHAR(200) NOT NULL,
-			page_id        BIGINT UNSIGNED NOT NULL DEFAULT 0,
-			link_mode      VARCHAR(10) NOT NULL DEFAULT 'anchor',
-			source_type    VARCHAR(20) NOT NULL DEFAULT 'manual',
-			source_config  LONGTEXT DEFAULT NULL,
-			sync_status    VARCHAR(20) NOT NULL DEFAULT '',
-			last_synced_at DATETIME DEFAULT NULL,
-			last_error     LONGTEXT DEFAULT NULL,
-			etag           VARCHAR(255) DEFAULT NULL,
-			content_hash   VARCHAR(64) DEFAULT NULL,
-			created_at     DATETIME NOT NULL,
-			updated_at     DATETIME NOT NULL,
-			PRIMARY KEY  (id),
-			KEY page_id (page_id)
-		) $charset;" );
-
-		dbDelta( "CREATE TABLE `$slugs` (
-			id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-			glossary_id BIGINT UNSIGNED NOT NULL,
-			term_id     BIGINT UNSIGNED DEFAULT NULL,
-			slug        VARCHAR(200) NOT NULL,
-			created_at  DATETIME NOT NULL,
-			PRIMARY KEY  (id),
-			KEY glossary_slug (glossary_id,slug)
-		) $charset;" );
-
 		// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		if ( $wpdb->get_var( "SHOW INDEX FROM `$t` WHERE Key_name = 'slug'" ) ) {
 			$wpdb->query( "ALTER TABLE `$t` DROP INDEX `slug`" );
 		}
 		// phpcs:enable
-
-		$this->ensure_default_set();
 	}
 
 	private function ensure_default_set(): void {
-		global $wpdb;
-		$sets = $this->sets_table();
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-		if ( (int) $wpdb->get_var( "SELECT COUNT(*) FROM `$sets`" ) > 0 ) {
+		if ( $this->stored_sets() ) {
 			return;
 		}
-		$now = current_time( 'mysql' );
-		$wpdb->insert( $sets, [
-			'id'         => 1,
-			'name'       => __( 'Glossary', 'reference-manager' ),
-			'page_id'    => $this->detect_glossary_page(),
-			'link_mode'  => 'anchor',
-			'created_at' => $now,
-			'updated_at' => $now,
-		] );
+		$this->store_sets( [ 1 => $this->set_record( [
+			'id'      => 1,
+			'name'    => __( 'Glossary', 'reference-manager' ),
+			'page_id' => $this->detect_glossary_page(),
+		] ) ] );
+		$this->flush_sets();
 	}
 
 	private function detect_glossary_page(): int {
@@ -174,6 +220,8 @@ final class CiteKit_Glossary {
 			$wpdb->query( 'DROP TABLE IF EXISTS `' . $wpdb->prefix . self::TABLE_SETS . '`' );
 			$wpdb->query( 'DROP TABLE IF EXISTS `' . $wpdb->prefix . self::TABLE_SLUG . '`' );
 			$wpdb->query( 'DROP TABLE IF EXISTS `' . $wpdb->prefix . 'citekit_glossary_usage`' );
+			delete_option( self::OPT_SETS );
+			delete_option( self::OPT_SLUGS );
 		}
 		delete_option( 'citekit_glossary_db_version' );
 	}
@@ -319,7 +367,14 @@ final class CiteKit_Glossary {
 		$ok = (bool) $wpdb->delete( $this->table(), [ 'id' => $id ] );
 		if ( $ok ) {
 			$this->record_slug( (int) $t['glossary_id'], null, $t['slug'] );
-			$wpdb->update( $this->slugs_table(), [ 'term_id' => null ], [ 'term_id' => $id ] );
+			// Older addresses of this term now lead to "removed" too.
+			$map = $this->slug_map();
+			foreach ( $map as $g => $slugs ) {
+				foreach ( (array) $slugs as $sl => $tid ) {
+					if ( (int) $tid === $id ) $map[ $g ][ $sl ] = 0;
+				}
+			}
+			$this->store_slug_map( $map );
 			do_action( 'citekit_glossary_term_deleted', $id, (int) $t['glossary_id'] );
 		}
 		return $ok;
@@ -333,9 +388,8 @@ final class CiteKit_Glossary {
 
 	public function sets(): array {
 		if ( $this->sets_cache !== null ) return $this->sets_cache;
-		global $wpdb;
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
-		$rows = $wpdb->get_results( "SELECT * FROM `{$this->sets_table()}` ORDER BY id ASC", ARRAY_A ) ?: [];
+		$rows = $this->stored_sets();
+		ksort( $rows );
 		$out  = [];
 		foreach ( $rows as $r ) {
 			$cfg = json_decode( (string) ( $r['source_config'] ?? '' ), true );
@@ -394,7 +448,6 @@ final class CiteKit_Glossary {
 	}
 
 	public function save_set( array $data ) {
-		global $wpdb;
 		$id  = (int) ( $data['id'] ?? 0 );
 		$row = [];
 		if ( array_key_exists( 'name', $data ) ) {
@@ -412,15 +465,23 @@ final class CiteKit_Glossary {
 		}
 		$row['updated_at'] = current_time( 'mysql' );
 
+		$sets = $this->stored_sets();
 		if ( $id ) {
-			$ok = $wpdb->update( $this->sets_table(), $row, [ 'id' => $id ] );
+			if ( ! isset( $sets[ $id ] ) ) {
+				$ok = false;
+			} else {
+				foreach ( $row as $k => $v ) $sets[ $id ][ $k ] = null === $v ? '' : $v;
+				$ok = $this->store_sets( $sets );
+			}
 		} else {
 			if ( ! isset( $row['name'] ) ) {
 				return new WP_Error( 'citekit_glossary_name', 'Give the glossary a name.' );
 			}
+			$id = $sets ? max( array_keys( $sets ) ) + 1 : 1;
+			$row['id']         = $id;
 			$row['created_at'] = $row['updated_at'];
-			$ok = $wpdb->insert( $this->sets_table(), $row );
-			$id = (int) $wpdb->insert_id;
+			$sets[ $id ] = $this->set_record( $row );
+			$ok = $this->store_sets( $sets );
 		}
 		$this->flush_sets();
 		if ( false === $ok ) return new WP_Error( 'citekit_glossary_db', 'The glossary could not be saved.' );
@@ -431,32 +492,39 @@ final class CiteKit_Glossary {
 	public function delete_set( int $id ): bool {
 		if ( $id <= 1 ) return false;
 		global $wpdb;
+		$sets = $this->stored_sets();
+		if ( ! isset( $sets[ $id ] ) ) return false;
 		$wpdb->delete( $this->table(), [ 'glossary_id' => $id ] );
-		$wpdb->delete( $this->slugs_table(), [ 'glossary_id' => $id ] );
-		$ok = (bool) $wpdb->delete( $this->sets_table(), [ 'id' => $id ] );
+		$map = $this->slug_map();
+		unset( $map[ $id ] );
+		$this->store_slug_map( $map );
+		unset( $sets[ $id ] );
+		$ok = $this->store_sets( $sets );
 		$this->flush_sets();
 		return $ok;
 	}
 
-	private function record_slug( int $gid, ?int $term_id, string $slug ): void {
-		global $wpdb;
-		$wpdb->delete( $this->slugs_table(), [ 'glossary_id' => $gid, 'slug' => $slug ] );
-		$wpdb->insert( $this->slugs_table(), [
-			'glossary_id' => $gid,
-			'term_id'     => $term_id,
-			'slug'        => $slug,
-			'created_at'  => current_time( 'mysql' ),
-		] );
+	/** Remembers an old address: it leads to the term, or (with no term) to "removed". */
+	public function record_slug( int $gid, ?int $term_id, string $slug ): void {
+		if ( '' === $slug ) return;
+		$map = $this->slug_map();
+		$map[ $gid ][ $slug ] = (int) $term_id;
+		$this->store_slug_map( $map );
+	}
+
+	public function forget_slug( int $gid, string $slug ): void {
+		$map = $this->slug_map();
+		if ( ! isset( $map[ $gid ][ $slug ] ) ) return;
+		unset( $map[ $gid ][ $slug ] );
+		$this->store_slug_map( $map );
 	}
 
 	public function slug_history( int $gid, string $slug ): ?array {
-		global $wpdb;
-		$r = $wpdb->get_row( $wpdb->prepare(
-			"SELECT term_id FROM `{$this->slugs_table()}` WHERE glossary_id=%d AND slug=%s ORDER BY id DESC LIMIT 1", $gid, $slug
-		), ARRAY_A );
-		if ( ! $r ) return null;
-		if ( ! empty( $r['term_id'] ) ) {
-			$term = $this->get( (int) $r['term_id'] );
+		$map = $this->slug_map();
+		if ( ! isset( $map[ $gid ][ $slug ] ) ) return null;
+		$tid = (int) $map[ $gid ][ $slug ];
+		if ( $tid > 0 ) {
+			$term = $this->get( $tid );
 			if ( $term ) return [ 'term' => $term ];
 		}
 		return [ 'removed' => true ];

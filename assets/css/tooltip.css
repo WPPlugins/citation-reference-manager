@@ -247,6 +247,9 @@
 }
 .ck-reference { margin: 0; padding: 0; border: 0; }
 .ck-reference + .ck-reference { margin-top: 10px; }
+.ck-bib-missing { color: #8a1c1c; font-style: italic; }
+.ck-bib-missing a { color: inherit; text-decoration: underline; }
+.ck-bibliography--hanging .ck-reference__citation { padding-left: 2em; text-indent: -2em; }
 
 .ck-reference__citation {
   margin: 0; padding: 0;
@@ -279,6 +282,15 @@ a.ck-reference__number:focus-visible { color: var(--ck-bib-accent); }
 }
 .ck-reference__citation a:hover,
 .ck-reference__citation a:focus { color: var(--ck-bib-accent); }
+.ck-reference__citation a.ck-reference__url {
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  text-decoration-color: rgba(127, 127, 127, .55);
+  overflow-wrap: anywhere;
+}
+.ck-reference__citation a.ck-reference__url:hover { text-decoration-color: currentColor; }
+.ck-reference__citation a.ck-reference__url:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; text-decoration: none; }
 
 .ck-reference__source-link {
   display: inline;
@@ -367,6 +379,12 @@ a.ck-reference__number:focus-visible { color: var(--ck-bib-accent); }
   white-space: nowrap;
   margin: 0 0.1em;
 }
+
+.ck-cite--author-date { margin: 0; }
+.ck-cite--sup { margin: 0; }
+.ck-cite--sup sup { font-size: .72em; line-height: 0; vertical-align: super; }
+.ck-cite--web-native { margin-right: 0; }
+.ck-cite--web-native + .ck-cite--web-native { margin-left: 0; }
 
 .ck-cite a {
   text-decoration: none;

@@ -175,7 +175,16 @@ final class CiteKit_Blocks {
 			'ajax_url'          => admin_url( 'admin-ajax.php' ),
 			'citekit_box_nonce' => wp_create_nonce( 'citekit_box_nonce' ),
 			'premium'           => (bool) apply_filters( 'citekit_is_premium', false ),
+			'bibTitle'          => $this->manager->site_heading( $this->manager->default_style() ),
 		] );
+		// Source types, their fields and labels for the citation form.
+		wp_add_inline_script(
+			'citekit-formats',
+			'window.citekitSourceTypeFields = ' . wp_json_encode( $this->manager->source_type_fields() ) . ';'
+			. 'window.citekitRoleLabels = ' . wp_json_encode( $this->manager->role_labels() ) . ';'
+			. 'window.citekitFieldLabelsByType = ' . wp_json_encode( $this->manager->field_labels_by_type() ) . ';',
+			'before'
+		);
 
 		if ( (bool) apply_filters( 'citekit_is_premium', false ) ) {
 		wp_enqueue_script(
@@ -278,17 +287,17 @@ final class CiteKit_Blocks {
 					$glossary = isset( $gl_m[1] ) ? (int) $gl_m[1] : 0;
 
 					$style = isset( $style_m[1] ) && $style_m[1] !== ''
-						? wp_strip_all_tags( html_entity_decode( $style_m[1] ) )
-						: ( isset( $marker_m[1] ) ? wp_strip_all_tags( html_entity_decode( $marker_m[1] ) ) : 'dashed' );
+						? wp_strip_all_tags( html_entity_decode( $style_m[1], ENT_QUOTES | ENT_HTML5, 'UTF-8' ) )
+						: ( isset( $marker_m[1] ) ? wp_strip_all_tags( html_entity_decode( $marker_m[1], ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) : 'dashed' );
 					if ( $style === '' ) $style = 'dashed';
 
 					$is_underline = in_array( $style, [ 'dashed', 'dotted' ], true );
 
 					if ( $is_underline ) {
-						$term       = isset( $term_m[1] ) ? wp_kses_post( html_entity_decode( $term_m[1] ) )
-						             : ( isset( $text_m[1] ) ? wp_kses_post( html_entity_decode( $text_m[1] ) ) : '' );
-						$definition = isset( $def_m[1] )  ? wp_kses_post( html_entity_decode( $def_m[1] ) )
-						             : ( isset( $tip_m[1] ) ? wp_kses_post( html_entity_decode( $tip_m[1] ) )  : '' );
+						$term       = isset( $term_m[1] ) ? wp_kses_post( html_entity_decode( $term_m[1], ENT_QUOTES | ENT_HTML5, 'UTF-8' ) )
+						             : ( isset( $text_m[1] ) ? wp_kses_post( html_entity_decode( $text_m[1], ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) : '' );
+						$definition = isset( $def_m[1] )  ? wp_kses_post( html_entity_decode( $def_m[1], ENT_QUOTES | ENT_HTML5, 'UTF-8' ) )
+						             : ( isset( $tip_m[1] ) ? wp_kses_post( html_entity_decode( $tip_m[1], ENT_QUOTES | ENT_HTML5, 'UTF-8' ) )  : '' );
 
 						if ( $term === '' ) $term = wp_kses_post( $inner_text );
 						if ( $term === '' ) return '';
@@ -299,7 +308,7 @@ final class CiteKit_Blocks {
 						);
 					}
 
-					$popup = isset( $tip_m[1] ) ? wp_kses_post( html_entity_decode( $tip_m[1] ) ) : '';
+					$popup = isset( $tip_m[1] ) ? wp_kses_post( html_entity_decode( $tip_m[1], ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) : '';
 					if ( $popup === '' ) return '';
 					return $this->manager->sc_tooltip(
 						[ 'style' => $style ],
@@ -316,7 +325,7 @@ final class CiteKit_Blocks {
 				function ( $m ) {
 					$attrs = $m[1];
 					preg_match( '/data-fn="([^"]*)"/', $attrs, $fn_m );
-					$text = isset( $fn_m[1] ) ? wp_kses_post( html_entity_decode( $fn_m[1] ) ) : '';
+					$text = isset( $fn_m[1] ) ? wp_kses_post( html_entity_decode( $fn_m[1], ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) : '';
 					if ( $text === '' ) return '';
 					return $this->manager->sc_footnote( [], $text );
 				},
@@ -339,7 +348,8 @@ final class CiteKit_Blocks {
 				'limit'  => [ 'type' => 'integer', 'default' => 50, 'sanitize_callback' => 'absint' ],
 			],
 		] );
-		register_rest_route( 'citekit/v1', '/references/(?P<uuid>[a-f0-9-]+)', [
+		// Any citation id, not only generated ones ("who-2024" and the like).
+		register_rest_route( 'citekit/v1', '/references/(?P<uuid>[^/]+)', [
 			'methods'             => 'GET',
 			'callback'            => [ $this, 'rest_get_single_reference' ],
 			'permission_callback' => function () {
@@ -359,14 +369,14 @@ public function rest_get_references( WP_REST_Request $request ): WP_REST_Respons
 			$like = '%' . $wpdb->esc_like( $search ) . '%';
 
 			$rows = $wpdb->get_results( $wpdb->prepare(
-				"SELECT uuid, author, title, year, url, source_type, journal, volume, issue, pages, publisher, place, editor, edition, doi, model, prompt, accessed
+				"SELECT uuid, author, title, year, url, source_type, journal, journal_abbrev, volume, issue, pages, publisher, place, editor, creators, edition, doi, model, prompt, accessed, issued, number, genre, version, isbn, issn, pmid, language
 				 FROM `$t` WHERE ( author LIKE %s OR title LIKE %s OR uuid LIKE %s )
 				 ORDER BY author, title LIMIT %d",
 				$like, $like, $like, $limit
 			), ARRAY_A );
 		} else {
 			$rows = $wpdb->get_results( $wpdb->prepare(
-				"SELECT uuid, author, title, year, url, source_type, journal, volume, issue, pages, publisher, place, editor, edition, doi, model, prompt, accessed
+				"SELECT uuid, author, title, year, url, source_type, journal, journal_abbrev, volume, issue, pages, publisher, place, editor, creators, edition, doi, model, prompt, accessed, issued, number, genre, version, isbn, issn, pmid, language
 				 FROM `$t` ORDER BY author, title LIMIT %d",
 				$limit
 			), ARRAY_A );
@@ -391,7 +401,7 @@ public function rest_get_references( WP_REST_Request $request ): WP_REST_Respons
 		$uuid = sanitize_text_field( $request->get_param( 'uuid' ) );
 
 		$row = $wpdb->get_row( $wpdb->prepare(
-			"SELECT uuid, author, title, year, url, source_type, journal, volume, issue, pages, publisher, place, editor, edition, doi, model, prompt, accessed FROM `$t` WHERE uuid = %s", $uuid
+			"SELECT * FROM `$t` WHERE uuid = %s", $uuid
 		), ARRAY_A );
 		if ( ! $row ) {
 			return new WP_REST_Response( null, 404 );
@@ -427,7 +437,34 @@ public function rest_get_references( WP_REST_Request $request ): WP_REST_Respons
 			'model'       => (string) ( $r['model']       ?? '' ),
 			'prompt'      => (string) ( $r['prompt']      ?? '' ),
 			'accessed'    => (string) ( $r['accessed']    ?? '' ),
-		];
+		] + $this->full_detail( $r );
+	}
+
+	/**
+	 * Fields the citation form also edits, present when the row was read in full:
+	 * the remaining columns, the person/organization type of authors and editors,
+	 * and the other contributor roles as "Family, Given; …" text.
+	 */
+	private function full_detail( array $r ): array {
+		if ( ! array_key_exists( 'creators', $r ) ) return [];
+		$out = [];
+		foreach ( [ 'journal_abbrev', 'version', 'number', 'genre', 'issued', 'isbn', 'issn', 'pmid', 'language' ] as $k ) {
+			$out[ $k ] = (string) ( $r[ $k ] ?? '' );
+		}
+		$list = json_decode( (string) ( $r['creators'] ?? '' ), true );
+		$list = is_array( $list ) ? $list : [];
+		foreach ( [ 'author', 'editor' ] as $role ) {
+			$types = [];
+			foreach ( $list as $c ) {
+				if ( is_array( $c ) && ( $c['role'] ?? 'author' ) === $role && ! empty( $c['type'] ) ) $types[] = $c['type'];
+			}
+			$types = array_unique( $types );
+			$out[ $role . '_type' ] = count( $types ) === 1 ? (string) reset( $types ) : '';
+		}
+		if ( class_exists( 'CiteKit_Reference_Schema' ) ) {
+			$out += CiteKit_Reference_Schema::role_strings( (string) ( $r['creators'] ?? '' ) );
+		}
+		return $out;
 	}
 }
 

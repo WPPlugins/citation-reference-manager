@@ -828,45 +828,6 @@ body.citekit-admin .wrap input[type="radio"]:focus-visible {
   .ck-field-row { grid-template-columns: 1fr; }
 }
 
-.citebox table {
-  width: 100%;
-  table-layout: fixed;
-  border-collapse: collapse;
-}
-
-.citebox th,
-.citebox td {
-  padding: 8px;
-  font-size: 13px;
-  vertical-align: top;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.citebox td:nth-child(1) { width: 100px; }
-.citebox td:nth-child(2) { width: 18%; }
-.citebox td:nth-child(3) { width: 30%; }
-.citebox td:nth-child(4) { width: 10%; }
-.citebox td:nth-child(5) { width: auto; }
-.citebox td:nth-child(6) { width: 90px; }
-
-.citebox td input {
-  width: 100%;
-  min-width: 0;
-  box-sizing: border-box;
-  padding: 6px 8px;
-  font-size: 13px;
-  border: 1px solid #e3e4e6;
-  border-radius: var(--ck-radius-md);
-  outline: none;
-}
-
-.citebox td input:focus {
-  border-color: var(--ck-accent);
-  background: #f6f1f1;
-}
-
 .ck-settings-grid {
   display: grid;
   gap: 18px;
@@ -1043,54 +1004,6 @@ body.citekit-admin .wrap input[type="radio"]:focus-visible {
 .ck-instr-body { transition: none; }
 .ck-chevron { transition: transform .25s cubic-bezier(.4,0,.2,1); }
 .ck-chevron.ck-open { transform: rotate(180deg); }
-
-tr.citebox-more > td {
-	background: #fbfbfc;
-	border-top: 1px dashed #e3e4e6;
-	padding: 14px 16px 18px;
-}
-
-.ck-more-fields {
-	display: grid;
-	grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-	gap: 10px 16px;
-}
-
-.ck-more-fields .ck-field-group {
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
-}
-
-.ck-more-fields .ck-field-group--full {
-	grid-column: 1 / -1;
-}
-
-.ck-more-fields .ck-field-group label {
-	font-size: 11px;
-	font-weight: 600;
-	color: #3c434a;
-	text-transform: uppercase;
-	letter-spacing: .03em;
-}
-
-.ck-more-fields .ck-field-group input,
-.ck-more-fields .ck-field-group select {
-	width: 100%;
-	box-sizing: border-box;
-}
-
-.ck-toggle-more[aria-expanded="true"] {
-	background: #f6f1f1;
-	border-color: #7b1e2b;
-	color: #7b1e2b;
-}
-
-.citebox .ck-author-type {
-	margin-top: 4px;
-	max-width: 100%;
-	font-size: 12px;
-}
 
 .ck-gadmin { font-family: var(--ck-sans); color: var(--ck-text-1); }
 

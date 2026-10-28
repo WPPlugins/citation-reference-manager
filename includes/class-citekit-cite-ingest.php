@@ -177,16 +177,43 @@ final class CiteKit_Cite_Ingest {
 			$content = CiteKit_Manager::strip_code_regions( $content );
 			if ( strpos( $content, '[cite' ) === false ) return [];
 		}
+		// The visual editor links pasted URLs, and its link can swallow the closing "] of the
+		// shortcode (url="https://…"] becomes <a href="https://…&quot;]">https://…"]</a>).
+		// Put a link whose text is a URL back to that plain text before reading citations.
+		$content = preg_replace_callback(
+			'#<a\b[^>]*>(.*?)</a>#is',
+			static function ( $m ) {
+				$text = html_entity_decode( wp_strip_all_tags( $m[1] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+				return preg_match( '#^\s*https?://#i', $text ) ? $text : $m[0];
+			},
+			$content
+		);
+
 		$out = [];
 		if ( ! preg_match_all( '/\[cite(?=[\s\]\/])([^\]]*)\]/is', $content, $m ) ) return [];
 		foreach ( $m[1] as $attr_string ) {
-			$attrs = shortcode_parse_atts( $attr_string );
+			$attrs = shortcode_parse_atts( self::clean_attr_string( $attr_string ) );
 			if ( ! is_array( $attrs ) ) continue;
+			foreach ( $attrs as $k => $v ) {
+				if ( is_string( $v ) ) $attrs[ $k ] = html_entity_decode( $v, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+			}
 
 			if ( count( $attrs ) <= 1 ) continue;
 			$out[] = $attrs;
 		}
 		return $out;
+	}
+
+	/**
+	 * The visual editor turns URLs into links and encodes characters, so a pasted
+	 * url="https://…" arrives as url="<a href="https://…">https://…</a>". Put the plain
+	 * values back before reading the attributes.
+	 */
+	public static function clean_attr_string( string $s ): string {
+		$s = preg_replace( '#<a\s[^>]*?href\s*=\s*(["\'])(.*?)\1[^>]*>.*?</a>#is', '$2', $s );
+		$s = wp_strip_all_tags( (string) $s );
+		$s = str_replace( [ '&#8220;', '&#8221;', '&#8243;', '“', '”', '″' ], '"', $s );
+		return $s;
 	}
 
 	private string $matched_kind = '';
@@ -358,11 +385,12 @@ final class CiteKit_Cite_Ingest {
 		if ( ! is_array( $raw ) ) $raw = [];
 
 		$changed = false;
-		$index   = [ 'author' => 0, 'editor' => 0 ];
+		$index   = array_fill_keys( CiteKit_Reference_Schema::ROLES, 0 );
 
 		foreach ( $raw as $i => $entry ) {
 			if ( ! is_array( $entry ) ) continue;
-			$role = ( ( $entry['role'] ?? 'author' ) === 'editor' ) ? 'editor' : 'author';
+			$role = (string) ( $entry['role'] ?? 'author' );
+			if ( ! isset( $index[ $role ] ) ) $role = 'author';
 			$pos  = $index[ $role ]++;
 
 			if ( ! empty( $entry['type'] ) ) continue;
@@ -382,7 +410,7 @@ final class CiteKit_Cite_Ingest {
 			}
 		}
 
-		if ( ! $raw && ( $ref['author'] || $ref['editor'] ) ) {
+		if ( ! $raw && ( ! empty( $ref['author'] ) || ! empty( $ref['editor'] ) ) ) {
 			$same = CiteKit_Reference_Schema::contributors_to_string( $ref['author'] ?? [] )
 				=== trim( (string) ( $existing->author ?? '' ) );
 			if ( $same ) {

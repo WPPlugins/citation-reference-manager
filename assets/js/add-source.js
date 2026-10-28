@@ -31,6 +31,28 @@
 		'thesis':          [ 'publisher', 'place' ],
 		'ai':              [ 'model', 'prompt', 'accessed' ]
 	};
+	var ROLES = [ 'director', 'producer', 'performer', 'host', 'narrator', 'composer', 'writer' ];
+	var ROLE_LABELS = {
+		director: 'Director(s)', producer: 'Producer(s)', performer: 'Performer(s)', host: 'Host(s)',
+		narrator: 'Narrator(s)', composer: 'Composer(s)', writer: 'Writer(s)'
+	};
+	// The server's lists win, so new source types and their fields appear without editing this file.
+	function fieldsByType() {
+		var srv = cfg().sourceTypeFields || {};
+		var out = {};
+		Object.keys( FIELDS_BY_TYPE ).forEach( function ( k ) { out[ k ] = FIELDS_BY_TYPE[ k ]; } );
+		Object.keys( srv ).forEach( function ( k ) {
+			var list = ( srv[ k ] || [] ).slice();
+			if ( list.indexOf( 'editor' ) !== -1 && list.indexOf( 'editor_type' ) === -1 ) list.splice( list.indexOf( 'editor' ) + 1, 0, 'editor_type' );
+			out[ k ] = list;
+		} );
+		return out;
+	}
+	function roleLabel( k ) { return ( cfg().roleLabels || {} )[ k ] || ROLE_LABELS[ k ] || k; }
+	function typeLabel( type, k ) {
+		var by = ( cfg().fieldLabelsByType || {} )[ type ] || {};
+		return by[ k ] || ( ROLES.indexOf( k ) !== -1 ? roleLabel( k ) : EXTRA_LABELS[ k ] ) || k;
+	}
 
 	var EXTRA_LABELS = {
 		journal:        'Journal / Container',
@@ -68,6 +90,11 @@
 		[ 'wiki',            'Wiki article' ],
 		[ 'code',            'Code repository' ]
 	];
+	function typeOptions() {
+		var srv = cfg().sourceTypeLabels;
+		if ( ! srv ) return TYPE_OPTIONS;
+		return Object.keys( srv ).map( function ( k ) { return [ k, srv[ k ] ]; } );
+	}
 
 	function metaToFields( m ) {
 		m = m || {};
@@ -131,18 +158,18 @@
 			'<option value="person">Person</option>' +
 			'<option value="organization">Organization</option>';
 
-		var extraHtml = Object.keys( EXTRA_LABELS ).map( function ( k ) {
+		var extraHtml = Object.keys( EXTRA_LABELS ).concat( ROLES ).map( function ( k ) {
 
 			var control = ( k === 'editor_type' )
 				? '<select class="ck-as-inp" data-field="' + k + '">' + TYPE_SELECT + '</select>'
 				: '<input type="text" class="ck-as-inp" data-field="' + k + '">';
 			return '<div class="ck-as-field ck-as-x" data-field-wrap="' + k + '" hidden>' +
-				'<label>' + esc( EXTRA_LABELS[ k ] ) + '</label>' +
+				'<label>' + esc( EXTRA_LABELS[ k ] || roleLabel( k ) ) + '</label>' +
 				control +
 			'</div>';
 		} ).join( '' );
 
-		var typeOpts = TYPE_OPTIONS.map( function ( o ) {
+		var typeOpts = typeOptions().map( function ( o ) {
 			return '<option value="' + esc( o[0] ) + '">' + esc( o[1] ) + '</option>';
 		} ).join( '' );
 
@@ -279,9 +306,12 @@
 
 	function applyTypeVisibility() {
 		var type = getField( 'source_type' ) || 'webpage';
-		var keep = FIELDS_BY_TYPE[ type ] || [];
+		var keep = fieldsByType()[ type ] || [];
 		qa( '[data-field-wrap]' ).forEach( function ( w ) {
-			w.hidden = keep.indexOf( w.getAttribute( 'data-field-wrap' ) ) === -1;
+			var k = w.getAttribute( 'data-field-wrap' );
+			w.hidden = keep.indexOf( k ) === -1;
+			var lab = w.querySelector( 'label' );
+			if ( lab ) lab.textContent = typeLabel( type, k );
 		} );
 	}
 
@@ -295,7 +325,7 @@
 		[ 'source_type', 'author', 'author_type', 'title', 'year', 'url',
 		  'journal', 'journal_abbrev', 'volume', 'issue', 'pages',
 		  'publisher', 'place', 'editor', 'editor_type', 'edition', 'doi',
-		  'model', 'prompt', 'accessed', 'version', 'number', 'genre' ].forEach( function ( k ) {
+		  'model', 'prompt', 'accessed', 'version', 'number', 'genre' ].concat( ROLES ).forEach( function ( k ) {
 			setField( k, f[ k ] || ( k === 'source_type' ? 'webpage' : '' ) );
 		} );
 		applyTypeVisibility();
@@ -303,7 +333,7 @@
 
 	function gather() {
 		var year = getField( 'year' );
-		return {
+		var out = {
 			// A full date is kept only while it still agrees with the year in the form.
 			issued:         ( CARRY.issued && year && CARRY.issued.indexOf( year ) === 0 ) ? CARRY.issued : '',
 			isbn:           CARRY.isbn || '',
@@ -334,6 +364,10 @@
 			number:         getField( 'number' ),
 			genre:          getField( 'genre' )
 		};
+		// Contributor roles go only when the selected type shows them.
+		var keep = fieldsByType()[ out.source_type ] || [];
+		ROLES.forEach( function ( r ) { if ( keep.indexOf( r ) !== -1 ) out[ r ] = getField( r ); } );
+		return out;
 	}
 
 	function status( msg, isErr ) {
@@ -472,6 +506,7 @@
 		  'issued', 'isbn', 'issn', 'pmid', 'language' ].forEach( function ( k ) {
 			body.set( k, f[ k ] || '' );
 		} );
+		ROLES.forEach( function ( r ) { if ( typeof f[ r ] === 'string' ) body.set( r, f[ r ] ); } );
 		window.fetch( cfg().ajax_url, {
 			method: 'POST', credentials: 'same-origin',
 			headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body.toString()

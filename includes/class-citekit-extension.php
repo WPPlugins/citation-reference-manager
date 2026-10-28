@@ -468,9 +468,8 @@ final class CiteKit_Extension {
 	private function site_reference( $row ): array {
 		$authors = [];
 		$creators = CiteKit_Reference_Schema::creators_from_json( (string) ( $row->creators ?? '' ) );
-		foreach ( $creators as $c ) {
-			if ( ( $c['role'] ?? 'author' ) !== 'author' ) continue;
-			$authors[] = ! empty( $c['family'] ) ? trim( $c['family'] . ( ! empty( $c['given'] ) ? ', ' . $c['given'] : '' ) ) : (string) ( $c['name'] ?? $c['literal'] ?? '' );
+		foreach ( $creators['author'] ?? [] as $c ) {
+			$authors[] = ! empty( $c['family'] ) ? trim( $c['family'] . ( ! empty( $c['given'] ) ? ', ' . $c['given'] : '' ) ) : (string) ( $c['literal'] ?? '' );
 		}
 		if ( ! $authors && trim( (string) $row->author ) !== '' ) $authors = array_map( 'trim', explode( ';', (string) $row->author ) );
 		return [

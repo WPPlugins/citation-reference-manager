@@ -16,6 +16,17 @@ final class CiteKit_Interop {
 		'news'            => 'article-newspaper',
 		'thesis'          => 'thesis',
 		'ai'              => 'webpage',
+		'dataset'         => 'dataset',
+		'standard'        => 'standard',
+		'video'           => 'motion_picture',
+		'social'          => 'post',
+		'wiki'            => 'entry-encyclopedia',
+		'code'            => 'software',
+		'film'            => 'motion_picture',
+		'tv-episode'      => 'broadcast',
+		'podcast-episode' => 'broadcast',
+		'music'           => 'song',
+		'audiobook'       => 'book',
 	];
 	private const CSL_TO_TYPE = [
 		'article-journal'   => 'journal-article',
@@ -29,7 +40,14 @@ final class CiteKit_Interop {
 		'thesis'            => 'thesis',
 		'webpage'           => 'webpage',
 		'post-weblog'       => 'webpage',
-		'dataset'           => 'report',
+		'dataset'           => 'dataset',
+		'standard'          => 'standard',
+		'software'          => 'code',
+		'post'              => 'social',
+		'entry-encyclopedia'=> 'wiki',
+		'motion_picture'    => 'film',
+		'broadcast'         => 'tv-episode',
+		'song'              => 'music',
 	];
 	private const TYPE_TO_BIBTEX = [
 		'webpage'         => 'online',
@@ -145,6 +163,8 @@ final class CiteKit_Interop {
 		$S = 'CiteKit_Reference_Schema';
 
 		$stored_type = (string) ( $rec['source_type'] ?? 'webpage' );
+		// A full date is kept whole; anything else falls back to its year.
+		$iso = (bool) preg_match( '/^\d{4}(?:-\d{2}(?:-\d{2})?)?$/', (string) ( $rec['date'] ?? '' ) );
 		$raw = [
 			'type'      => $S::STORAGE_TO_TYPE[ $stored_type ] ?? 'web',
 			'author'    => $rec['author']    ?? '',
@@ -153,7 +173,8 @@ final class CiteKit_Interop {
 			'container' => $rec['journal']   ?? '',
 			'publisher' => $rec['publisher'] ?? '',
 			'place'     => $rec['place']     ?? '',
-			'year'      => $rec['year']      ?? '',
+			'year'      => $iso ? '' : ( $rec['year'] ?? '' ),
+			'date'      => $iso ? $rec['date'] : '',
 			'accessed'  => $rec['accessed']  ?? '',
 			'volume'    => $rec['volume']    ?? '',
 			'issue'     => $rec['issue']     ?? '',
@@ -161,13 +182,23 @@ final class CiteKit_Interop {
 			'edition'   => $rec['edition']   ?? '',
 			'number'    => $rec['number']    ?? '',
 			'genre'     => $rec['genre']     ?? '',
-			'version'   => $rec['version']   ?? ( $rec['model'] ?? '' ),
+			'version'   => ( $rec['version'] ?? '' ) !== '' ? $rec['version'] : ( $rec['model'] ?? '' ),
 			'doi'       => $rec['doi']       ?? '',
 			'isbn'      => $rec['isbn']      ?? '',
 			'issn'      => $rec['issn']      ?? '',
 			'url'       => $rec['url']       ?? '',
 			'language'  => $rec['language']  ?? '',
 		];
+		foreach ( $S::EXTRA_ROLES as $role ) {
+			if ( ( $rec[ $role ] ?? '' ) !== '' ) $raw[ $role ] = $rec[ $role ];
+		}
+		// Names read from CSL-JSON keep their person or organization form exactly.
+		foreach ( (array) ( $rec['_names'] ?? [] ) as $role => $list ) {
+			if ( is_array( $list ) && $list ) $raw[ $role ] = $list;
+		}
+		foreach ( [ 'pmid', 'note' ] as $k ) {
+			if ( ( $rec[ $k ] ?? '' ) !== '' ) $raw[ $k ] = $rec[ $k ];
+		}
 		$raw = array_filter( $raw, static fn( $v ) => $v !== '' && $v !== [] );
 
 		$res = $S::normalize( $raw, $channel );
@@ -201,42 +232,111 @@ final class CiteKit_Interop {
 		$out = [];
 		foreach ( $json as $item ) {
 			if ( ! is_array( $item ) ) continue;
-			$type = self::CSL_TO_TYPE[ $item['type'] ?? '' ] ?? 'webpage';
+			$csl_type = is_string( $item['type'] ?? null ) ? $item['type'] : '';
+			$type     = self::CSL_TO_TYPE[ $csl_type ] ?? 'webpage';
+			$genre    = is_scalar( $item['genre'] ?? null ) ? (string) $item['genre'] : '';
+			$medium   = is_scalar( $item['medium'] ?? null ) ? (string) $item['medium'] : '';
 
-			$authors = $this->csl_names_to_string( $item['author'] ?? [] );
-			$editors = $this->csl_names_to_string( $item['editor'] ?? [] );
-
-			$year = '';
-			$issued = $item['issued']['date-parts'][0][0] ?? ( $item['issued']['literal'] ?? '' );
-			if ( $issued !== '' && preg_match( '/(\d{4})/', (string) $issued, $m ) ) $year = $m[1];
-
-			$accessed = '';
-			$acc_parts = $item['accessed']['date-parts'][0] ?? null;
-			if ( is_array( $acc_parts ) && ! empty( $acc_parts[0] ) ) {
-				$accessed = implode( '-', array_map( fn( $n ) => str_pad( (string) $n, 2, '0', STR_PAD_LEFT ), $acc_parts ) );
-				$accessed = preg_replace( '/^0+(\d{4})/', '$1', $accessed );
-
+			// Every contributor, by role, with person or organization kept.
+			$names = [];
+			if ( class_exists( 'CiteKit_Reference_Schema' ) ) {
+				foreach ( CiteKit_Reference_Schema::ROLE_TO_CSL as $role => $var ) {
+					$list = $this->csl_names( $item[ $var ] ?? [] );
+					if ( $list ) $names[ $role ] = $list;
+				}
 			}
+
+			// A type CiteKit wrote itself is taken as it is. Otherwise read it from the CSL type,
+			// and only call something a podcast or an audiobook when the item says so.
+			$own = is_array( $item['custom'] ?? null ) && is_string( $item['custom']['citekit_type'] ?? null ) ? $item['custom']['citekit_type'] : '';
+			if ( $own !== '' && isset( self::TYPE_TO_CSL[ $own ] ) ) {
+				$type = $own;
+			} elseif ( $csl_type === 'broadcast' && ( stripos( $genre, 'podcast' ) !== false || stripos( $medium, 'podcast' ) !== false ) ) {
+				$type = 'podcast-episode';
+			} elseif ( $csl_type === 'motion_picture' && ! empty( $item['URL'] ) && ! empty( $item['container-title'] ) && empty( $names['director'] ) ) {
+				$type = 'video';
+			} elseif ( $csl_type === 'book' && ( isset( $names['narrator'] ) || preg_match( '/audio/i', $medium ) ) ) {
+				$type = 'audiobook';
+			}
+			if ( $type === 'audiobook' && $genre === '' ) $genre = $medium;
+
+			$llm      = $type === 'ai' || ( $type === 'webpage' && stripos( $genre, 'language model' ) !== false );
+			$issued   = $this->csl_date( $item['issued'] ?? null );
+			$accessed = $this->csl_date( $item['accessed'] ?? null );
+			$version  = is_scalar( $item['version'] ?? null ) ? (string) $item['version'] : '';
+			$str      = static fn( $k ) => is_scalar( $item[ $k ] ?? null ) ? (string) $item[ $k ] : '';
 
 			$out[] = $this->clean_record( [
 				'source_type'    => $type,
-				'author'         => $authors,
-				'editor'         => $editors,
-				'title'          => (string) ( $item['title'] ?? '' ),
-				'year'           => $year,
-				'url'            => (string) ( $item['URL'] ?? '' ),
-				'journal'        => (string) ( $item['container-title'] ?? '' ),
-				'journal_abbrev' => (string) ( $item['container-title-short'] ?? ( $item['journalAbbreviation'] ?? '' ) ),
-				'volume'         => (string) ( $item['volume'] ?? '' ),
-				'issue'          => (string) ( $item['issue'] ?? '' ),
-				'pages'          => (string) ( $item['page'] ?? '' ),
-				'publisher'      => (string) ( $item['publisher'] ?? '' ),
-				'place'          => (string) ( $item['publisher-place'] ?? '' ),
-				'edition'        => (string) ( $item['edition'] ?? '' ),
-				'doi'            => (string) ( $item['DOI'] ?? '' ),
-				'model'          => (string) ( $item['version'] ?? '' ),
+				'author'         => $this->csl_names_to_string( $item['author'] ?? [] ),
+				'editor'         => $this->csl_names_to_string( $item['editor'] ?? [] ),
+				'title'          => $str( 'title' ),
+				'year'           => preg_match( '/^(\d{4})/', $issued, $m ) ? $m[1] : '',
+				'date'           => $issued,
+				'url'            => $str( 'URL' ),
+				'journal'        => $str( 'container-title' ),
+				'journal_abbrev' => $str( 'container-title-short' ) !== '' ? $str( 'container-title-short' ) : $str( 'journalAbbreviation' ),
+				'volume'         => $str( 'volume' ),
+				'issue'          => $str( 'issue' ),
+				'pages'          => $str( 'page' ),
+				'publisher'      => $str( 'publisher' ),
+				'place'          => $str( 'publisher-place' ),
+				'edition'        => $str( 'edition' ),
+				'doi'            => $str( 'DOI' ),
+				'isbn'           => $str( 'ISBN' ),
+				'issn'           => $str( 'ISSN' ),
+				'pmid'           => $str( 'PMID' ),
+				'language'       => $str( 'language' ),
+				'note'           => $str( 'note' ),
+				'number'         => $str( 'number' ),
+				'genre'          => $llm ? '' : $genre,
+				// AI sources travel as a web page whose genre names a language model; its version is the model.
+				'model'          => $llm ? $version : '',
+				'version'        => $llm ? '' : $version,
 				'accessed'       => $accessed,
+				'_names'         => $names,
 			] );
+		}
+		return $out;
+	}
+
+	/** A CSL date as "2024-01-15", "2025-04" or "2024"; a literal date is kept as written. */
+	private function csl_date( $d ): string {
+		if ( ! is_array( $d ) ) return '';
+		$parts = $d['date-parts'][0] ?? null;
+		if ( is_array( $parts ) && isset( $parts[0] ) && is_numeric( $parts[0] ) ) {
+			$out = sprintf( '%04d', (int) $parts[0] );
+			if ( isset( $parts[1] ) && is_numeric( $parts[1] ) && (int) $parts[1] >= 1 && (int) $parts[1] <= 12 ) {
+				$out .= sprintf( '-%02d', (int) $parts[1] );
+				if ( isset( $parts[2] ) && is_numeric( $parts[2] ) && (int) $parts[2] >= 1 && (int) $parts[2] <= 31 ) $out .= sprintf( '-%02d', (int) $parts[2] );
+			}
+			return $out;
+		}
+		foreach ( [ 'raw', 'literal' ] as $k ) {
+			if ( is_scalar( $d[ $k ] ?? null ) && trim( (string) $d[ $k ] ) !== '' ) return trim( (string) $d[ $k ] );
+		}
+		return '';
+	}
+
+	/** CSL names as contributor records: family, given and suffix for people, literal for organizations. */
+	private function csl_names( $names ): array {
+		if ( ! is_array( $names ) ) return [];
+		$out = [];
+		foreach ( $names as $n ) {
+			if ( ! is_array( $n ) ) continue;
+			$lit = trim( (string) ( is_scalar( $n['literal'] ?? null ) ? $n['literal'] : '' ) );
+			if ( $lit !== '' ) { $out[] = [ 'literal' => $lit ]; continue; }
+			$family = trim( (string) ( is_scalar( $n['family'] ?? null ) ? $n['family'] : '' ) );
+			$given  = trim( (string) ( is_scalar( $n['given'] ?? null ) ? $n['given'] : '' ) );
+			if ( isset( $n['non-dropping-particle'] ) && is_scalar( $n['non-dropping-particle'] ) && trim( (string) $n['non-dropping-particle'] ) !== '' ) {
+				$family = trim( $n['non-dropping-particle'] . ' ' . $family );
+			}
+			if ( $family === '' && $given === '' ) continue;
+			if ( $family === '' ) { $family = $given; $given = ''; }
+			$e = [ 'family' => $family ];
+			if ( $given !== '' ) $e['given'] = $given;
+			if ( is_scalar( $n['suffix'] ?? null ) && trim( (string) $n['suffix'] ) !== '' ) $e['suffix'] = trim( (string) $n['suffix'] );
+			$out[] = $e;
 		}
 		return $out;
 	}
@@ -246,9 +346,9 @@ final class CiteKit_Interop {
 		$parts = [];
 		foreach ( $names as $n ) {
 			if ( ! is_array( $n ) ) continue;
-			if ( isset( $n['literal'] ) && $n['literal'] !== '' ) { $parts[] = $n['literal']; continue; }
-			$fam = trim( (string) ( $n['family'] ?? '' ) );
-			$giv = trim( (string) ( $n['given'] ?? '' ) );
+			if ( is_scalar( $n['literal'] ?? null ) && $n['literal'] !== '' ) { $parts[] = (string) $n['literal']; continue; }
+			$fam = trim( (string) ( is_scalar( $n['family'] ?? null ) ? $n['family'] : '' ) );
+			$giv = trim( (string) ( is_scalar( $n['given'] ?? null ) ? $n['given'] : '' ) );
 			if ( $fam === '' && $giv === '' ) continue;
 			$parts[] = $giv !== '' ? $fam . ', ' . $giv : $fam;
 		}
@@ -499,37 +599,82 @@ final class CiteKit_Interop {
 	private function export_csl_json( array $rows ): string {
 		$items = [];
 		foreach ( $rows as $r ) {
+			$type = (string) ( $r->source_type ?? 'webpage' );
+			$g    = static fn( $k ) => trim( (string) ( $r->$k ?? '' ) );
 			$item = [
-				'id'   => $r->uuid,
-				'type' => self::TYPE_TO_CSL[ $r->source_type ?? 'webpage' ] ?? 'webpage',
+				'id'     => $r->uuid,
+				'type'   => self::TYPE_TO_CSL[ $type ] ?? 'webpage',
+				// CiteKit's own source type, so a CiteKit import gets back exactly what was exported.
+				'custom' => [ 'citekit_type' => $type ],
 			];
-			if ( $r->title )  $item['title'] = $r->title;
-			$auth = $this->names_to_csl( $r->author ?? '' );
-			if ( $auth )      $item['author'] = $auth;
-			$eds = $this->names_to_csl( $r->editor ?? '' );
-			if ( $eds )       $item['editor'] = $eds;
-			if ( $r->year )   $item['issued'] = [ 'date-parts' => [ [ (int) $r->year ] ] ];
-			if ( $r->journal )        $item['container-title'] = $r->journal;
-			if ( ! empty( $r->journal_abbrev ) ) $item['container-title-short'] = $r->journal_abbrev;
-			if ( $r->volume )         $item['volume'] = $r->volume;
-			if ( $r->issue )          $item['issue'] = $r->issue;
-			if ( $r->pages )          $item['page'] = $r->pages;
-			if ( $r->publisher )      $item['publisher'] = $r->publisher;
-			if ( $r->place )          $item['publisher-place'] = $r->place;
-			if ( $r->edition )        $item['edition'] = $r->edition;
-			if ( $r->doi )            $item['DOI'] = $r->doi;
-			if ( $r->url )            $item['URL'] = $r->url;
-			if ( ! empty( $r->model ) )    $item['version'] = $r->model;
-			if ( ( $r->source_type ?? '' ) === 'ai' ) $item['genre'] = 'Large language model';
-			if ( ! empty( $r->accessed ) && preg_match( '/(\d{4})(?:-(\d{1,2}))?(?:-(\d{1,2}))?/', $r->accessed, $m ) ) {
-				$dp = [ (int) $m[1] ];
-				if ( ! empty( $m[2] ) ) $dp[] = (int) $m[2];
-				if ( ! empty( $m[3] ) ) $dp[] = (int) $m[3];
-				$item['accessed'] = [ 'date-parts' => [ $dp ] ];
+			if ( $g( 'title' ) !== '' ) $item['title'] = $g( 'title' );
+
+			// Contributors, from the structured list where there is one (keeps people and organizations apart).
+			$creators = class_exists( 'CiteKit_Reference_Schema' ) ? CiteKit_Reference_Schema::creators_from_json( $g( 'creators' ) ) : [];
+			$roles    = class_exists( 'CiteKit_Reference_Schema' ) ? CiteKit_Reference_Schema::ROLE_TO_CSL : [ 'author' => 'author', 'editor' => 'editor' ];
+			foreach ( $roles as $role => $var ) {
+				$names = $creators ? $this->contributors_to_csl( (array) ( $creators[ $role ] ?? [] ) ) : [];
+				if ( ! $names && ( $role === 'author' || $role === 'editor' ) ) $names = $this->names_to_csl( $g( $role ) );
+				if ( $names ) $item[ $var ] = $names;
+			}
+
+			$issued = $this->csl_date_parts( $g( 'issued' ) );
+			if ( ! $issued && $g( 'year' ) !== '' ) $issued = $this->csl_date_parts( $g( 'year' ) );
+			if ( $issued ) $item['issued'] = $issued;
+			$accessed = $this->csl_date_parts( $g( 'accessed' ) );
+			if ( $accessed ) $item['accessed'] = $accessed;
+
+			$map = [
+				'journal' => 'container-title', 'journal_abbrev' => 'container-title-short', 'volume' => 'volume',
+				'issue' => 'issue', 'pages' => 'page', 'publisher' => 'publisher', 'place' => 'publisher-place',
+				'edition' => 'edition', 'doi' => 'DOI', 'url' => 'URL', 'number' => 'number', 'isbn' => 'ISBN',
+				'issn' => 'ISSN', 'pmid' => 'PMID', 'language' => 'language', 'note' => 'note',
+			];
+			foreach ( $map as $col => $var ) {
+				if ( $g( $col ) !== '' ) $item[ $var ] = $g( $col );
+			}
+
+			if ( $type === 'ai' ) {
+				if ( $g( 'model' ) !== '' ) $item['version'] = $g( 'model' );
+				$item['genre'] = 'Large language model';
+			} else {
+				$version = $g( 'version' ) !== '' ? $g( 'version' ) : $g( 'model' );
+				if ( $version !== '' ) $item['version'] = $version;
+				$genre = $g( 'genre' );
+				if ( $type === 'audiobook' ) {
+					$item['medium'] = $genre !== '' ? $genre : 'Audiobook';
+				} elseif ( $type === 'podcast-episode' ) {
+					$item['genre'] = $genre !== '' ? $genre : 'Podcast episode';
+				} elseif ( $genre !== '' ) {
+					$item['genre'] = $genre;
+				}
 			}
 			$items[] = $item;
 		}
 		return wp_json_encode( $items, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
+	}
+
+	/** "2024-01-15", "2025-04" or "2024" as CSL date parts. */
+	private function csl_date_parts( string $v ): array {
+		if ( ! preg_match( '/^(\d{4})(?:-(\d{1,2}))?(?:-(\d{1,2}))?/', trim( $v ), $m ) ) return [];
+		$dp = [ (int) $m[1] ];
+		if ( ! empty( $m[2] ) && (int) $m[2] >= 1 && (int) $m[2] <= 12 ) {
+			$dp[] = (int) $m[2];
+			if ( ! empty( $m[3] ) && (int) $m[3] >= 1 ) $dp[] = (int) $m[3];
+		}
+		return [ 'date-parts' => [ $dp ] ];
+	}
+
+	/** Contributor records as CSL names: literal for organizations; family, given and suffix for people. */
+	private function contributors_to_csl( array $list ): array {
+		$out = [];
+		foreach ( $list as $n ) {
+			if ( ! is_array( $n ) ) continue;
+			if ( ! empty( $n['literal'] ) ) { $out[] = [ 'literal' => (string) $n['literal'] ]; continue; }
+			$e = array_filter( [ 'family' => (string) ( $n['family'] ?? '' ), 'given' => (string) ( $n['given'] ?? '' ), 'suffix' => (string) ( $n['suffix'] ?? '' ) ], 'strlen' );
+			if ( $e ) $out[] = $e;
+		}
+		return $out;
 	}
 
 	private function names_to_csl( string $s ): array {

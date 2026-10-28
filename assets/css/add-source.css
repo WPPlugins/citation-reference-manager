@@ -107,6 +107,7 @@ select.ck-as-inp{height:34px}
 }
 .ck-as-review-h{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#50575e}
 .ck-as-field{display:flex;flex-direction:column;gap:5px}
+.ck-as-field[hidden]{display:none}
 .ck-as-field label{font-size:12px;font-weight:600}
 
 .ck-lookup-launch{margin:0 0 12px}

@@ -4,7 +4,7 @@ Tags: footnotes, citations, bibliographies, tooltips, glossary
 Requires at least: 6.3
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 4.4.2
+Stable tag: 4.4.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -17,11 +17,6 @@ Add sources from DOI, ISBN, PubMed, YouTube and more, then publish citations, fo
 Add and maintain sources in WordPress from DOI, ISBN, PubMed, YouTube and more, then publish citations, footnotes and bibliographies from your reference library. Add tooltips and glossaries to define and connect terminology across your content.
 
 CiteKit keeps the source information behind your published content in WordPress, so references can be checked, corrected and used to generate citations, bibliographies and citation metadata throughout the site.
-
-
-https://www.youtube.com/watch?v=16UkRWPb6Lw
-
-
 
 **🎯 Built for content that cites its sources:**
 
@@ -38,11 +33,11 @@ https://www.youtube.com/watch?v=16UkRWPb6Lw
 
 * **Reference Library** — keep source records in one library across your WordPress site. Search and filter references, see which posts use them, and reuse the same source without copying its metadata into every article.
 * **Source lookup and manual entry** — create references manually or look up sources using URLs and YouTube links, DOIs, ISBNs, PubMed IDs, or title search. Retrieved metadata can be reviewed and edited before the reference is saved.
-* **Source types for online publishing** — web pages, journal articles, books and chapters, reports, news, theses, datasets and standards, plus videos, social posts, wiki articles and code repositories. Each records what identifies the exact version cited, from a DOI to a wiki revision id to a commit.
+* **Source types for online publishing** — web pages, journal articles, books and chapters, reports, news, theses, datasets and standards, plus videos, social posts, wiki articles and code repositories, films, TV episodes, podcast episodes, music recordings and audiobooks. Each records what identifies the exact version cited, from a DOI to a wiki revision id to a commit, or a series, season and episode.
 * **Reference import and export** — import existing references from BibTeX, RIS, or CSL-JSON and export CiteKit references back into those formats for use in other reference-management and publishing systems.
-* **Multiple citation styles** — publish references using APA, MLA, Chicago Author-Date, Chicago Notes-Bibliography, Harvard, IEEE, Vancouver, or AMA. Choose one style for the whole site, and set the bibliography heading site-wide or per post.
+* **Multiple citation styles** — publish references using APA, MLA, Chicago Author-Date, Chicago Notes-Bibliography, Harvard, IEEE, Vancouver, AMA, Nature, or Web-Native. Choose one style for the whole site, and set the bibliography heading site-wide or per post.
 * **Reference reuse** — cite the same source from multiple posts while maintaining one underlying source record instead of duplicating its metadata throughout the site.
-* **Structured creators** — record each author or editor as a person or an organization, so institutional names are published whole and personal names are inverted or initialised as the citation style requires.
+* **Structured creators** — record each author or editor as a person or an organization, so institutional names are published whole and personal names are inverted or initialised as the citation style requires. Films, broadcasts, podcasts, recordings and audiobooks also record directors, writers, producers, performers, hosts, composers and narrators.
 * **Post-level citation editor** — review and edit the references used in the current post from one place.
 * **Citation Link Checker** — check the URLs attached to references and mark them as Live, Broken, or Unchecked so publishers can identify inaccessible or deteriorating sources.
 * **Portable references and citations** — content created outside WordPress can carry structured source data with it, allowing CiteKit to reconstruct and reuse the corresponding Reference Library records when the content is published.
