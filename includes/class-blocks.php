@@ -17,6 +17,7 @@ final class CiteKit_Blocks {
 		add_action( 'enqueue_block_editor_assets', [ $this, 'enqueue_format_assets'   ] );
 		add_filter( 'allowed_block_types_all',     [ $this, 'filter_allowed_blocks'   ], 10, 2 );
 		add_action( 'rest_api_init',               [ $this, 'register_rest_routes'    ] );
+		add_action( 'enqueue_block_editor_assets', [ $this, 'glossary_editor_data'    ] );
 
 		add_filter( 'render_block', [ $this, 'process_token_spans' ], 10, 2 );
 	}
@@ -63,6 +64,58 @@ final class CiteKit_Blocks {
 			'render_callback' => [ $this, 'render_block_footnotes' ],
 			'editor_style'    => 'citekit-blocks-editor',
 		] );
+
+		wp_register_script(
+			'citekit-block-glossary-editor',
+			$this->url . 'blocks/glossary/editor.js',
+			[ 'wp-blocks', 'wp-element', 'wp-block-editor', 'wp-components', 'wp-i18n' ],
+			filemtime( $this->dir . 'blocks/glossary/editor.js' ),
+			true
+		);
+		register_block_type( $this->dir . 'blocks/glossary/block.json', [
+			'render_callback' => [ $this, 'render_block_glossary' ],
+			'editor_style'    => 'citekit-blocks-editor',
+		] );
+	}
+
+	/**
+	 * Print the glossary block's inspector data, only when the block editor
+	 * actually loads. The concept list is small and changes rarely, so it is
+	 * printed with the script rather than fetched: no REST route, and it is
+	 * accurate for every editor load. (Previously this ran inside init on
+	 * every request, front end included.)
+	 */
+	public function glossary_editor_data(): void {
+		wp_add_inline_script(
+			'citekit-block-glossary-editor',
+			'window.CiteKitGlossaryBlock = ' . wp_json_encode( $this->glossary_block_data() ) . ';',
+			'before'
+		);
+	}
+
+	/**
+	 * Concepts in use, and how many terms exist, for the glossary block's
+	 * inspector. Returns empty data rather than querying if the Glossary class
+	 * is unavailable, so a partial install cannot break block registration.
+	 */
+	private function glossary_block_data(): array {
+		if ( ! class_exists( 'CiteKit_Glossary' ) ) {
+			return [ 'concepts' => [], 'termCount' => null ];
+		}
+
+		$entries  = CiteKit_Glossary::instance()->get_all();
+		$concepts = [];
+		foreach ( $entries as $e ) {
+			$c = trim( (string) ( $e['concept'] ?? '' ) );
+			if ( $c !== '' ) $concepts[ $c ] = true;
+		}
+		$concepts = array_keys( $concepts );
+		sort( $concepts, SORT_NATURAL | SORT_FLAG_CASE );
+
+		return [
+			'concepts'  => $concepts,
+			'termCount' => count( $entries ),
+		];
 	}
 
 	/**
@@ -151,6 +204,8 @@ final class CiteKit_Blocks {
 			'premium'           => (bool) apply_filters( 'citekit_is_premium', false ),
 		] );
 
+		// The per-post Citation Style panel is Premium (multi-style switching).
+		if ( (bool) apply_filters( 'citekit_is_premium', false ) ) {
 		wp_enqueue_script(
 			'citekit-doc-panel',
 			$this->url . 'assets/js/document-panel.js',
@@ -163,6 +218,7 @@ final class CiteKit_Blocks {
 			'help'    => 'Sets the citation style for this entire post, overriding the site default. Applies to the bibliography and every citation here.',
 			'options' => $this->manager->style_options_for_panel(),
 		] );
+		}
 
 		wp_enqueue_style(
 			'citekit-blocks-editor',
@@ -170,6 +226,24 @@ final class CiteKit_Blocks {
 			[ 'wp-edit-blocks' ],
 			filemtime( $this->dir . 'assets/css/blocks-editor.css' )
 		);
+	}
+
+	/**
+	 * Server-rendered from the same callback the [glossary] shortcode uses, so
+	 * markup and the DefinedTermSet JSON-LD have one source.
+	 */
+	public function render_block_glossary( array $atts ): string {
+		if ( ! class_exists( 'CiteKit_Glossary' ) ) return '';
+
+		$sc_atts = [
+			'view'  => ( ( $atts['view']  ?? '' ) === 'toc' )     ? 'toc'     : 'terms',
+			'group' => ( ( $atts['group'] ?? '' ) === 'concept' ) ? 'concept' : 'alphabetical',
+			// The block's toggle is a boolean; the shortcode reads '1'/'0'.
+			'examples' => empty( $atts['examples'] ) ? '0' : '1',
+		];
+		if ( ! empty( $atts['concept'] ) ) $sc_atts['concept'] = sanitize_text_field( $atts['concept'] );
+
+		return CiteKit_Glossary::instance()->sc_glossary( $sc_atts );
 	}
 
 	public function render_block_bibliography( array $atts ): string {
@@ -232,6 +306,8 @@ final class CiteKit_Blocks {
 					preg_match( '/data-def="([^"]*)"/',    $attrs, $def_m    );
 					preg_match( '/data-tip="([^"]*)"/',    $attrs, $tip_m    );
 					preg_match( '/data-text="([^"]*)"/',   $attrs, $text_m   );
+					preg_match( '/data-glossary="([^"]*)"/', $attrs, $gl_m );
+					$glossary = isset( $gl_m[1] ) ? (int) $gl_m[1] : 0;
 
 					$style = isset( $style_m[1] ) && $style_m[1] !== ''
 						? wp_strip_all_tags( html_entity_decode( $style_m[1] ) )
@@ -251,7 +327,7 @@ final class CiteKit_Blocks {
 						if ( $term === '' ) return '';
 
 						return $this->manager->sc_tooltip(
-							[ 'style' => $style, 'tip' => $term ],
+							[ 'style' => $style, 'tip' => $term, 'glossary' => $glossary ],
 							$definition
 						);
 					}
@@ -285,11 +361,13 @@ final class CiteKit_Blocks {
 	}
 
 	public function register_rest_routes(): void {
+		// Library search (in-post reference search) is Premium. Fetching one
+		// reference by id (below) stays open: editing an existing citation needs it.
 		register_rest_route( 'citekit/v1', '/references', [
 			'methods'             => 'GET',
 			'callback'            => [ $this, 'rest_get_references' ],
 			'permission_callback' => function () {
-				return current_user_can( 'edit_posts' );
+				return current_user_can( 'edit_posts' ) && (bool) apply_filters( 'citekit_is_premium', false );
 			},
 			'args' => [
 				'search' => [ 'type' => 'string',  'sanitize_callback' => 'sanitize_text_field' ],
@@ -331,6 +409,7 @@ public function rest_get_references( WP_REST_Request $request ): WP_REST_Respons
 		}
 
 		$data = array_map( [ $this, 'format_ref_row' ], $rows ?: [] );
+		$data = array_map( [ $this, 'redact_for_user' ], $data );
 
 		$count   = (int) $wpdb->get_var( "SELECT COUNT(*) FROM `$t`" );
 		$premium = (bool) apply_filters( 'citekit_is_premium', false );
@@ -353,7 +432,18 @@ public function rest_get_references( WP_REST_Request $request ): WP_REST_Respons
 		if ( ! $row ) {
 			return new WP_REST_Response( null, 404 );
 		}
-		return new WP_REST_Response( $this->format_ref_row( $row ), 200 );
+		return new WP_REST_Response( $this->redact_for_user( $this->format_ref_row( $row ) ), 200 );
+	}
+
+	/**
+	 * AI prompts are private working data. The picker only needs them for
+	 * users who manage the library; everyone else gets the public fields.
+	 */
+	private function redact_for_user( array $ref ): array {
+		if ( ! $this->manager->can_manage_references() ) {
+			$ref['prompt'] = '';
+		}
+		return $ref;
 	}
 
 	private function format_ref_row( array $r ): array {

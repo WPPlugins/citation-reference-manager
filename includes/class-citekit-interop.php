@@ -121,7 +121,9 @@ final class CiteKit_Interop {
 	 * ================================================================ */
 	public function ajax_import(): void {
 		check_ajax_referer( self::NONCE, 'nonce' );
-		if ( ! current_user_can( 'edit_posts' ) ) {
+		// Import and export live on the Reference Library screen, so they
+		// require the same capability as that screen.
+		if ( ! current_user_can( 'manage_options' ) ) {
 			wp_send_json_error( [ 'message' => 'Not allowed.' ] );
 		}
 
@@ -502,7 +504,7 @@ final class CiteKit_Interop {
 	 * EXPORT
 	 * ================================================================ */
 	public function ajax_export(): void {
-		if ( ! current_user_can( 'edit_posts' ) ) wp_die( 'Not allowed.' );
+		if ( ! current_user_can( 'manage_options' ) ) wp_die( 'Not allowed.' );
 		check_admin_referer( self::NONCE, 'nonce' );
 
 		$format = sanitize_text_field( wp_unslash( $_GET['format'] ?? 'csljson' ) );

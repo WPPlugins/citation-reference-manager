@@ -112,7 +112,23 @@ select.ck-as-inp{height:34px}
 
 /* Give the inline citation tool a clear entry point to the drawer. */
 .ck-lookup-launch{margin:0 0 12px}
-.ck-lookup-launch .ck-lookup-btn{width:100%;justify-content:center}
+/*
+ * The label names every supported lookup type, so it is longer than the
+ * sidebar is wide. WP's Button is nowrap and fixed-height by default, which
+ * pushed the text straight out of the panel; let it wrap and grow instead.
+ */
+.ck-lookup-launch .ck-lookup-btn{
+	display:flex;
+	width:100%;
+	justify-content:center;
+	text-align:center;
+	white-space:normal;
+	overflow-wrap:anywhere;
+	height:auto;
+	min-height:36px;
+	padding:8px 12px;
+	line-height:1.4
+}
 
 @media (max-width:600px){
 	.ck-as-row2,.ck-as-airow{grid-template-columns:1fr}

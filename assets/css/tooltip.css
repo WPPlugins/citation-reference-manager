@@ -348,23 +348,29 @@ a.ck-reference__number:focus-visible { color: var(--ck-bib-accent); }
   margin: 0;
   padding: 17px 0 0;
 }
-.ck-bibliography__powered {
-  color: #aaa9a3;
-  font-size: 10px;
-  line-height: 1.2;
-  text-decoration: none;
-}
-.ck-bibliography__powered strong { color: #777772; font-weight: 650; }
-.ck-bibliography__powered:hover { color: #777772; }
 .ck-bibliography__logo {
   display: inline-flex;
   align-items: center;
-  color: #85857f;
+  line-height: 0;
   text-decoration: none;
-  transition: color .15s ease;
+  border: 0;
+  box-shadow: none;
 }
-.ck-bibliography__logo:hover { color: var(--ck-bib-accent); }
-.ck-bibliography__logo-svg { display: block; height: 15px; width: auto; }
+/* The badge colours itself for light/dark inside the SVG file. The resets
+   stop theme rules for content images (margins, borders, shadows, max-width)
+   from reaching it. */
+.ck-bibliography .ck-bibliography__logo-img {
+  display: block;
+  width: 22px;
+  height: 22px;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: none;
+}
 
 /* Screen-reader-only utility */
 .ck-screen-reader-text {
@@ -423,3 +429,15 @@ a.ck-reference__number:focus-visible { color: var(--ck-bib-accent); }
     page-break-inside: avoid;
   }
 }
+
+/* ── [glossary] shortcode ────────────────────────────────────────── */
+.ck-glossary dl{margin:0;padding:0;}
+.ck-glossary__group{margin:0 0 2em;}
+.ck-glossary__group-title{margin:0 0 .6em;padding-bottom:.35em;border-bottom:1px solid currentColor;font-size:1.05em;}
+.ck-glossary__term{padding:.85em 0;border-bottom:1px solid rgba(0,0,0,.12);}
+.ck-glossary__term:last-child{border-bottom:0;}
+.ck-glossary__name{margin:0 0 .25em;font-weight:700;}
+.ck-glossary__aliases{font-weight:400;opacity:.7;font-size:.9em;}
+.ck-glossary__definition{margin:0;}
+.ck-glossary__examples{margin:.5em 0 0 1.2em;padding:0;font-size:.92em;opacity:.85;}
+.ck-glossary__related{margin:.5em 0 0;font-size:.9em;opacity:.8;}

@@ -43,7 +43,9 @@
 							},
 						} ),
 						el( 'p', { style: { fontSize: '12px', color: '#757575', marginTop: '8px' } },
-							__( 'Citation style is set for the whole post under "Citation Style" in the document sidebar.', 'reference-manager' )
+							( window.citekitAjax && window.citekitAjax.premium )
+								? __( 'Citation style is set for the whole post under "Citation Style" in the document sidebar.', 'reference-manager' )
+								: __( 'Citation style follows the site-wide setting in CiteKit Settings.', 'reference-manager' )
 						)
 					)
 				),

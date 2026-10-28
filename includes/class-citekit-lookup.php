@@ -19,8 +19,9 @@
  *   citekit_lookup_pubmed  — NCBI E-utilities
  *   citekit_lookup_search  — Crossref title/keyword search (returns a list)
  *
- * These call third-party APIs with wp_remote_get and never trust their output
- * beyond the fields we explicitly read.
+ * Fixed third-party APIs are called with wp_remote_get; user-supplied page
+ * URLs are fetched with wp_safe_remote_get so they cannot reach loopback or
+ * private-network hosts. Output is never trusted beyond the fields we read.
  */
 
 if ( ! defined( 'ABSPATH' ) ) { exit; }
@@ -63,16 +64,16 @@ final class CiteKit_Lookup {
 			wp_send_json_error( [ 'message' => 'Please enter a valid URL.' ] );
 		}
 
-		if ( preg_match( '/youtube\.com|youtu\.be/i', $url ) ) {
+		$host = strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) );
+		if ( preg_match( '/(^|\.)(youtube\.com|youtu\.be)$/', $host ) ) {
 			$this->lookup_youtube( $url );
 			return;
 		}
 
-		$response = wp_remote_get( $url, [
-			'timeout'    => 12,
-			'user-agent' => 'CiteKit/1.0 (citation metadata scraper)',
-			'sslverify'  => false,
-		] );
+		// wp_safe_remote_get() refuses loopback, private and link-local hosts
+		// (and non-standard ports), so a writer cannot use the lookup to read
+		// internal services or cloud metadata. TLS is verified as normal.
+		$response = wp_safe_remote_get( $url, self::fetch_args( 12, 'CiteKit/1.0 (citation metadata scraper)' ) );
 		if ( is_wp_error( $response ) ) {
 			wp_send_json_error( [ 'message' => 'Could not reach that URL.' ] );
 		}
@@ -96,7 +97,7 @@ final class CiteKit_Lookup {
 			wp_send_json_error( [ 'message' => 'Video not found or title unavailable.' ] );
 		}
 		$year = '';
-		$page = wp_remote_get( $url, [ 'timeout' => 10, 'user-agent' => 'Mozilla/5.0 (compatible; CiteKit/1.0)' ] );
+		$page = wp_safe_remote_get( $url, self::fetch_args( 10, 'Mozilla/5.0 (compatible; CiteKit/1.0)' ) );
 		if ( ! is_wp_error( $page ) ) {
 			$body = wp_remote_retrieve_body( $page );
 			if ( preg_match( '/"publishDate"\s*:\s*"(\d{4})-/', $body, $m ) ) {
@@ -114,6 +115,16 @@ final class CiteKit_Lookup {
 			'type'      => 'webpage',
 			'site_name' => 'YouTube',
 		] );
+	}
+
+	/** Request arguments for fetching a user-supplied page. */
+	private static function fetch_args( int $timeout, string $user_agent ): array {
+		return [
+			'timeout'             => $timeout,
+			'redirection'         => 3,
+			'user-agent'          => $user_agent,
+			'limit_response_size' => 2 * MB_IN_BYTES, // metadata lives in <head>
+		];
 	}
 
 	private function extract_metadata( string $html, string $url ): array {

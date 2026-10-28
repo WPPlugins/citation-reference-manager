@@ -1079,3 +1079,10 @@ tr.citebox-more > td {
 	border-color: #2F6FA3;
 	color: #2F6FA3;
 }
+
+/* Creator type control in the CiteBox row. */
+.citebox .ck-author-type {
+	margin-top: 4px;
+	max-width: 100%;
+	font-size: 12px;
+}

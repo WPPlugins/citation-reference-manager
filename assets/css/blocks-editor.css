@@ -317,3 +317,39 @@
 	padding: 2px 8px;
 	border-radius: 4px;
 }
+
+/* ── GLOSSARY BLOCK ─────────────────────────────────────── */
+
+.citekit-glossary-block {
+	border: 1px dashed #d1d5db;
+	border-radius: 8px;
+	padding: 16px 20px;
+	background: #f9fafb;
+}
+
+.ck-glossary-editor-preview {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	color: #374151;
+}
+
+.ck-glossary-editor-icon {
+	display: flex;
+	align-items: center;
+	color: #2F6FA3;
+	flex-shrink: 0;
+}
+
+.ck-glossary-editor-label {
+	font-size: 14px;
+	font-weight: 600;
+	color: #111827;
+}
+
+.ck-glossary-editor-note {
+	font-size: 12px;
+	color: #6b7280;
+	margin-left: auto;
+	text-align: right;
+}

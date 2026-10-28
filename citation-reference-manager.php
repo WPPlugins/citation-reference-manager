@@ -1,12 +1,13 @@
 <?php
 
 /**
- * Plugin Name:       CiteKit – Footnotes, Tooltips, Citations, Bibliography & References Manager
+ * Plugin Name:       CiteKit Reference Manager with Footnotes, Citations, Bibliographies, Tooltips and Glossary
  * Plugin URI:        https://citekit.com
- * Description:       Manage references and sources in one place, with inline citations, footnotes, tooltip notes, and auto-generated bibliographies (APA, MLA, Chicago, Harvard, IEEE, Vancouver, AMA).
- * Version:           4.2.0
+ * Description:       Manage references, sources, and glossary terms in one place, with inline citations, footnotes, tooltip notes, and auto-generated bibliographies (APA, MLA, Chicago, Harvard, IEEE, Vancouver, AMA).
+ * Version:           4.3.1
  * Author:            writerspress
  * Author URI:        https://profiles.wordpress.org/writerspress/
+ * Requires at least: 6.3
  * Requires PHP:      7.4
  * Text Domain:       citation-reference-manager
  * License:           GPLv2 or later
@@ -61,12 +62,18 @@ if ( function_exists( 'crm_fs' ) ) {
         if ( get_option( 'citekit_delete_on_uninstall' ) === '1' ) {
             $table = $wpdb->prefix . 'citekit_citations';
             $wpdb->query( "DROP TABLE IF EXISTS `{$table}`" );
+            $wpdb->query( "DROP TABLE IF EXISTS `{$wpdb->prefix}citekit_glossary`" );
         }
+        delete_option( 'citekit_glossary_db_version' );
+        delete_option( 'citekit_glossary_schema' );
+        delete_option( 'citekit_glossary_page' );
         delete_option( 'citekit_db_version' );
         delete_option( 'citekit_bib_style' );
         delete_option( 'citekit_bib_title' );
         delete_option( 'citekit_delete_on_uninstall' );
         delete_option( 'citekit_default_open' );
+        delete_option( 'citekit_show_badge' );
+        delete_option( 'citekit_cite_tag_repair' );
         delete_option( 'citekit_cap_grandfathered' );
     }
 
@@ -129,12 +136,29 @@ if ( function_exists( 'crm_fs' ) ) {
             $this->dir = plugin_dir_path( __FILE__ );
             add_action( 'wp_enqueue_scripts', [$this, 'enqueue_front'] );
             add_action( 'init', [$this, 'register_style_meta'] );
+            // Priority 5: the owner column must exist before any request — AJAX,
+            // REST or front end — can write a reference.
+            add_action( 'init', [$this, 'maybe_add_owner_column'], 5 );
+            add_action(
+                'deleted_user',
+                [$this, 'reassign_reference_owner'],
+                10,
+                2
+            );
             add_action( 'admin_init', [$this, 'redirect_disabled_pricing'] );
             add_action( 'admin_enqueue_scripts', [$this, 'enqueue_admin'] );
             register_activation_hook( __FILE__, [$this, 'activate'] );
             add_action(
                 'save_post',
                 [$this, 'process_post'],
+                10,
+                3
+            );
+            add_action( 'admin_init', [$this, 'maybe_repair_cite_tags'], 20 );
+            // Citations deleted by editing the text: see on_post_updated().
+            add_action(
+                'post_updated',
+                [$this, 'on_post_updated'],
                 10,
                 3
             );
@@ -177,6 +201,10 @@ if ( function_exists( 'crm_fs' ) ) {
                 'news'            => __( 'News article', 'citation-reference-manager' ),
                 'thesis'          => __( 'Thesis', 'citation-reference-manager' ),
                 'ai'              => __( 'AI / LLM', 'citation-reference-manager' ),
+                'video'           => __( 'Video', 'citation-reference-manager' ),
+                'social'          => __( 'Social post', 'citation-reference-manager' ),
+                'wiki'            => __( 'Wiki article', 'citation-reference-manager' ),
+                'code'            => __( 'Code repository', 'citation-reference-manager' ),
                 'dataset'         => __( 'Dataset', 'citation-reference-manager' ),
                 'standard'        => __( 'Standard', 'citation-reference-manager' ),
             ];
@@ -212,6 +240,15 @@ if ( function_exists( 'crm_fs' ) ) {
                 'news'            => ['journal'],
                 'thesis'          => ['publisher', 'place'],
                 'ai'              => ['model', 'prompt', 'accessed'],
+                'video'           => ['journal', 'genre', 'accessed'],
+                'social'          => ['journal', 'number', 'accessed'],
+                'wiki'            => ['journal', 'version', 'accessed'],
+                'code'            => [
+                    'journal',
+                    'version',
+                    'doi',
+                    'accessed'
+                ],
                 'dataset'         => ['publisher', 'version', 'doi'],
                 'standard'        => ['publisher', 'number'],
             ];
@@ -283,6 +320,10 @@ if ( function_exists( 'crm_fs' ) ) {
             foreach ( $cols as $c ) {
                 $row[$c] = ( isset( $data[$c] ) ? (string) $data[$c] : '' );
             }
+            $row = self::sanitize_reference_row( $row );
+            if ( $this->owner_column() ) {
+                $row['created_by'] = get_current_user_id();
+            }
             $ok = $wpdb->insert( $t, $row );
             if ( $ok === false ) {
                 return '';
@@ -311,9 +352,9 @@ if ( function_exists( 'crm_fs' ) ) {
             return array_merge( $custom, $links );
         }
 
-        private const DB_VERSION = '4.2.1';
+        private const DB_VERSION = '4.3.0';
 
-        public const VERSION = '4.2.0';
+        public const VERSION = '4.3.1';
 
         public function activate() : void {
             $this->maybe_upgrade_db();
@@ -328,6 +369,53 @@ if ( function_exists( 'crm_fs' ) ) {
             update_option( 'citekit_db_version', self::DB_VERSION );
             // Usage counts stored under an older, narrower post-type scope are stale.
             $this->recalculate_all_post_counts();
+            $this->backfill_creators();
+        }
+
+        /**
+         * Give every existing reference a creators document.
+         *
+         * Deliberately classifies nothing: each creator is stored with its name and
+         * no type, because a record written before creator typing never captured
+         * the answer and it cannot be recovered from the string. Untyped creators
+         * still render through the comma rule, so output is unchanged by this
+         * migration — what changes is that there is now somewhere to put the answer
+         * when a user, a [cite] payload or an import supplies one.
+         *
+         * Runs in batches so a large library does not exhaust memory on the admin
+         * request that triggers the upgrade.
+         */
+        private function backfill_creators() : void {
+            if ( !class_exists( 'CiteKit_Reference_Schema' ) ) {
+                return;
+            }
+            global $wpdb;
+            $t = $wpdb->prefix . self::TABLE;
+            // The column may not exist yet on a failed dbDelta; bail rather than error.
+            $cols = $wpdb->get_col( "SHOW COLUMNS FROM `{$t}`" );
+            if ( !is_array( $cols ) || !in_array( 'creators', $cols, true ) ) {
+                return;
+            }
+            $batch = 200;
+            for ($guard = 0; $guard < 500; $guard++) {
+                $rows = $wpdb->get_results( $wpdb->prepare( "SELECT uuid, author, editor FROM `{$t}`\n\t\t\t\t WHERE creators IS NULL OR creators = ''\n\t\t\t\t LIMIT %d", $batch ), ARRAY_A );
+                if ( !$rows ) {
+                    return;
+                }
+                foreach ( $rows as $row ) {
+                    $json = CiteKit_Reference_Schema::rebuild_creators( (string) ($row['author'] ?? ''), (string) ($row['editor'] ?? ''), '' );
+                    // A reference with no creators at all would be re-selected
+                    // forever; mark it done with an empty list rather than NULL.
+                    $wpdb->update( $t, [
+                        'creators' => ( $json !== '' ? $json : '[]' ),
+                    ], [
+                        'uuid' => $row['uuid'],
+                    ] );
+                }
+                if ( count( $rows ) < $batch ) {
+                    return;
+                }
+            }
         }
 
         private function maybe_grandfather_cap() : void {
@@ -356,7 +444,7 @@ if ( function_exists( 'crm_fs' ) ) {
         public function create_table() : void {
             global $wpdb;
             $t = $wpdb->prefix . self::TABLE;
-            $sql = "CREATE TABLE `{$t}` (\n\t\t\tuuid            CHAR(36)      PRIMARY KEY,\n\t\t\tsource_type     VARCHAR(32)   NOT NULL DEFAULT 'webpage',\n\t\t\tauthor          VARCHAR(255)  DEFAULT '',\n\t\t\ttitle           TEXT,\n\t\t\tyear            VARCHAR(10)   DEFAULT '',\n\t\t\turl             TEXT,\n\t\t\tlink_status     VARCHAR(10)   DEFAULT '',\n\t\t\tlink_checked_at DATETIME      DEFAULT NULL,\n\t\t\tpost_count      SMALLINT      NOT NULL DEFAULT 0,\n\t\t\tjournal         VARCHAR(500)  DEFAULT NULL,\n\t\t\tjournal_abbrev  VARCHAR(500)  DEFAULT NULL,\n\t\t\tvolume          VARCHAR(50)   DEFAULT NULL,\n\t\t\tissue           VARCHAR(50)   DEFAULT NULL,\n\t\t\tpages           VARCHAR(50)   DEFAULT NULL,\n\t\t\tpublisher       VARCHAR(500)  DEFAULT NULL,\n\t\t\tplace           VARCHAR(255)  DEFAULT NULL,\n\t\t\teditor          VARCHAR(500)  DEFAULT NULL,\n\t\t\tedition         VARCHAR(50)   DEFAULT NULL,\n\t\t\tdoi             VARCHAR(255)  DEFAULT NULL,\n\t\t\tmodel           VARCHAR(255)  DEFAULT NULL,\n\t\t\tprompt          TEXT,\n\t\t\taccessed        VARCHAR(32)   DEFAULT NULL,\n\t\t\tissued          VARCHAR(32)   DEFAULT NULL,\n\t\t\tnumber          VARCHAR(100)  DEFAULT NULL,\n\t\t\tgenre           VARCHAR(160)  DEFAULT NULL,\n\t\t\tversion         VARCHAR(100)  DEFAULT NULL,\n\t\t\tisbn            VARCHAR(20)   DEFAULT NULL,\n\t\t\tissn            VARCHAR(20)   DEFAULT NULL,\n\t\t\tpmid            VARCHAR(20)   DEFAULT NULL,\n\t\t\tlanguage        VARCHAR(20)   DEFAULT NULL,\n\t\t\tnote            TEXT\n\t\t) {$wpdb->get_charset_collate()};";
+            $sql = "CREATE TABLE `{$t}` (\n\t\t\tuuid            CHAR(36)      PRIMARY KEY,\n\t\t\tsource_type     VARCHAR(32)   NOT NULL DEFAULT 'webpage',\n\t\t\tauthor          VARCHAR(255)  DEFAULT '',\n\t\t\ttitle           TEXT,\n\t\t\tyear            VARCHAR(10)   DEFAULT '',\n\t\t\turl             TEXT,\n\t\t\tlink_status     VARCHAR(10)   DEFAULT '',\n\t\t\tlink_checked_at DATETIME      DEFAULT NULL,\n\t\t\tpost_count      SMALLINT      NOT NULL DEFAULT 0,\n\t\t\tjournal         VARCHAR(500)  DEFAULT NULL,\n\t\t\tjournal_abbrev  VARCHAR(500)  DEFAULT NULL,\n\t\t\tvolume          VARCHAR(50)   DEFAULT NULL,\n\t\t\tissue           VARCHAR(50)   DEFAULT NULL,\n\t\t\tpages           VARCHAR(50)   DEFAULT NULL,\n\t\t\tpublisher       VARCHAR(500)  DEFAULT NULL,\n\t\t\tplace           VARCHAR(255)  DEFAULT NULL,\n\t\t\teditor          VARCHAR(500)  DEFAULT NULL,\n\t\t\tcreators        LONGTEXT      DEFAULT NULL,\n\t\t\tedition         VARCHAR(50)   DEFAULT NULL,\n\t\t\tdoi             VARCHAR(255)  DEFAULT NULL,\n\t\t\tmodel           VARCHAR(255)  DEFAULT NULL,\n\t\t\tprompt          TEXT,\n\t\t\taccessed        VARCHAR(32)   DEFAULT NULL,\n\t\t\tissued          VARCHAR(32)   DEFAULT NULL,\n\t\t\tnumber          VARCHAR(100)  DEFAULT NULL,\n\t\t\tgenre           VARCHAR(160)  DEFAULT NULL,\n\t\t\tversion         VARCHAR(100)  DEFAULT NULL,\n\t\t\tisbn            VARCHAR(20)   DEFAULT NULL,\n\t\t\tissn            VARCHAR(20)   DEFAULT NULL,\n\t\t\tpmid            VARCHAR(20)   DEFAULT NULL,\n\t\t\tlanguage        VARCHAR(20)   DEFAULT NULL,\n\t\t\tnote            TEXT,\n\t\t\tcreated_by      BIGINT UNSIGNED NOT NULL DEFAULT 0\n\t\t) {$wpdb->get_charset_collate()};";
             require_once ABSPATH . 'wp-admin/includes/upgrade.php';
             dbDelta( $sql );
             $table_exists = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $t ) );
@@ -391,6 +479,7 @@ if ( function_exists( 'crm_fs' ) ) {
                 'pmid'            => "VARCHAR(20) DEFAULT NULL",
                 'language'        => "VARCHAR(20) DEFAULT NULL",
                 'note'            => "TEXT",
+                'created_by'      => "BIGINT UNSIGNED NOT NULL DEFAULT 0",
             ];
             $needs_recount = false;
             foreach ( $to_add as $col => $def ) {
@@ -413,11 +502,11 @@ if ( function_exists( 'crm_fs' ) ) {
         private function recalculate_all_post_counts() : void {
             global $wpdb;
             $t = $wpdb->prefix . self::TABLE;
-            $posts = $wpdb->get_results( "SELECT ID, post_content FROM {$wpdb->posts}\n\t\t\t  WHERE post_status NOT IN('trash','auto-draft','inherit')\n\t\t\t    AND post_type IN({$this->post_types_in_sql()})\n\t\t\t    AND ( post_content LIKE '%[cite %'\n\t\t\t       OR post_content LIKE '%ck-cite-token%'\n\t\t\t       OR post_content LIKE '%\"citationId\":%' )", ARRAY_A );
+            $posts = $wpdb->get_results( "SELECT ID, post_author, post_content FROM {$wpdb->posts}\n\t\t\t  WHERE post_status NOT IN('trash','auto-draft','inherit')\n\t\t\t    AND post_type IN({$this->post_types_in_sql()})\n\t\t\t    AND ( post_content LIKE '%[cite %'\n\t\t\t       OR post_content LIKE '%ck-cite-token%'\n\t\t\t       OR post_content LIKE '%\"citationId\":%' )", ARRAY_A );
             foreach ( $posts as $p ) {
                 $ids = $this->extract_ids( $p['post_content'] );
                 foreach ( $ids as $uuid ) {
-                    $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO `{$t}` (uuid) VALUES (%s)", $uuid ) );
+                    $this->insert_placeholder( (string) $uuid, (int) $p['post_author'] );
                 }
             }
             $uuids = $wpdb->get_col( "SELECT uuid FROM `{$t}`" );
@@ -481,7 +570,7 @@ if ( function_exists( 'crm_fs' ) ) {
             global $wpdb;
             $t = $wpdb->prefix . self::TABLE;
             foreach ( $ids as $uuid ) {
-                $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO `{$t}` (uuid) VALUES (%s)", $uuid ) );
+                $this->insert_placeholder( (string) $uuid, (int) $post->post_author );
                 $this->update_post_count( $uuid );
             }
         }
@@ -656,12 +745,130 @@ if ( function_exists( 'crm_fs' ) ) {
             }
         }
 
+        /**
+         * Shortcodes damaged by CiteKit 4.3.0 and earlier.
+         *
+         * Those versions assigned ids to anything starting with "[cite", so other
+         * shortcodes were saved as, e.g., [cite id="<uuid>"_this_article] instead of
+         * [cite_this_article]. The damaged form is unmistakable: a generated uuid
+         * followed directly by the rest of a shortcode name, with no space. Real
+         * [cite] output always has a space or "]" after the id.
+         */
+        const MANGLED_CITE_TAG = '/\\[cite id="([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"(?=[A-Za-z0-9_-])([^\\]]*)\\]/';
+
+        /**
+         * Undo that damage in a block of content.
+         *
+         * @return array{content:string,count:int,uuids:string[]}
+         */
+        public static function restore_mangled_cite_tags( string $content ) : array {
+            $uuids = [];
+            $content = (string) preg_replace_callback( self::MANGLED_CITE_TAG, static function ( $m ) use(&$uuids) {
+                $uuids[] = $m[1];
+                return '[cite' . $m[2] . ']';
+            }, $content );
+            return [
+                'content' => $content,
+                'count'   => count( $uuids ),
+                'uuids'   => $uuids,
+            ];
+        }
+
+        /**
+         * One-time repair after updating from 4.3.0 or earlier: restore damaged
+         * shortcodes in every post, then delete the empty placeholder references
+         * the damage created in the Reference Library. Runs once, in the admin;
+         * the result is kept in the citekit_cite_tag_repair option.
+         */
+        public function maybe_repair_cite_tags() : void {
+            if ( false !== get_option( 'citekit_cite_tag_repair', false ) ) {
+                return;
+            }
+            if ( !current_user_can( 'edit_posts' ) ) {
+                return;
+            }
+            // Claim the run first, so two admin requests can't repair at once.
+            update_option( 'citekit_cite_tag_repair', [
+                'status' => 'running',
+                'time'   => time(),
+            ] );
+            update_option( 'citekit_cite_tag_repair', $this->repair_cite_tags() );
+        }
+
+        /**
+         * @return array{posts:int,tags:int,references_removed:int,time:int}
+         */
+        public function repair_cite_tags() : array {
+            global $wpdb;
+            $t = $wpdb->prefix . self::TABLE;
+            $posts = 0;
+            $tags = 0;
+            $uuids = [];
+            $last = 0;
+            $like = '%' . $wpdb->esc_like( '[cite id="' ) . '%';
+            do {
+                $rows = $wpdb->get_results( $wpdb->prepare( "SELECT ID, post_content FROM {$wpdb->posts}\n\t\t\t\t  WHERE ID > %d AND post_type <> 'revision' AND post_content LIKE %s\n\t\t\t\t  ORDER BY ID ASC LIMIT 200", $last, $like ) );
+                foreach ( $rows as $row ) {
+                    $last = (int) $row->ID;
+                    $fix = self::restore_mangled_cite_tags( (string) $row->post_content );
+                    if ( !$fix['count'] ) {
+                        continue;
+                    }
+                    // Direct update: no revision, no modified date, no save hooks.
+                    $wpdb->update(
+                        $wpdb->posts,
+                        [
+                            'post_content' => $fix['content'],
+                        ],
+                        [
+                            'ID' => $last,
+                        ],
+                        ['%s'],
+                        ['%d']
+                    );
+                    clean_post_cache( $last );
+                    $posts++;
+                    $tags += $fix['count'];
+                    $uuids = array_merge( $uuids, $fix['uuids'] );
+                }
+            } while ( count( $rows ) === 200 );
+            // The damage also created an empty reference for each generated id.
+            // Delete only rows that are completely empty and cited nowhere.
+            $removed = 0;
+            foreach ( array_unique( $uuids ) as $u ) {
+                $row = $wpdb->get_row( $wpdb->prepare( "SELECT title, author FROM `{$t}` WHERE uuid = %s", $u ) );
+                if ( $row && '' === trim( (string) $row->title ) && '' === trim( (string) $row->author ) && !$this->uuid_in_use( $u ) ) {
+                    $removed += (int) $wpdb->delete( $t, [
+                        'uuid' => $u,
+                    ], ['%s'] );
+                }
+            }
+            return [
+                'posts'              => $posts,
+                'tags'               => $tags,
+                'references_removed' => $removed,
+                'time'               => time(),
+            ];
+        }
+
         public function process_post( int $post_id, WP_Post $post, bool $update ) : void {
             if ( wp_is_post_autosave( $post_id ) || wp_is_post_revision( $post_id ) ) {
                 return;
             }
             $changed = false;
-            $new_html = preg_replace_callback( '/\\[cite(?![^]]*id=)([^]]*)\\]/i', function ( $m ) use(&$changed) {
+            // Restore shortcodes an earlier version damaged (see repair_cite_tags()),
+            // e.g. content brought back from an old revision.
+            $restored = self::restore_mangled_cite_tags( (string) $post->post_content );
+            if ( $restored['count'] ) {
+                $post->post_content = $restored['content'];
+                $changed = true;
+            }
+            // Only the [cite] shortcode itself: the name must end at whitespace, "]"
+            // or "/", as WordPress parses shortcode names. Without that, other
+            // shortcodes starting with "cite" ([cite_this_article],
+            // [citekit_citation], [citekit_author_box], [cite-note]) were rewritten
+            // on save into broken [cite id="…"_this_article] tags.
+            $new_html = preg_replace_callback( '/\\[cite(?=[\\s\\]\\/])(?![^\\]]*\\bid\\s*=)([^\\]]*)\\]/i', function ( $m ) use(&$changed) {
                 $changed = true;
                 return '[cite id="' . wp_generate_uuid4() . '"' . $m[1] . ']';
             }, $post->post_content );
@@ -687,22 +894,42 @@ if ( function_exists( 'crm_fs' ) ) {
                     3
                 );
             }
+            // save_post runs after the save, so $post already holds the new
+            // content: this pass handles citations that are present. Citations
+            // removed by the edit are handled in on_post_updated().
+            foreach ( $this->extract_ids( $new_html ) as $u ) {
+                $this->insert_placeholder( (string) $u, get_current_user_id() );
+                $this->update_post_count( (string) $u );
+            }
+        }
+
+        /**
+         * Citations removed by editing a post's content.
+         *
+         * WordPress passes the content from before and after the save here, which
+         * save_post never sees. Each removed reference gets its usage count
+         * refreshed. A record is deleted only if nothing cites it any more AND it
+         * is an empty placeholder that was never filled in; real references stay
+         * in the library to be reused or deleted there.
+         */
+        public function on_post_updated( int $post_id, WP_Post $after, WP_Post $before ) : void {
+            if ( wp_is_post_autosave( $post_id ) || wp_is_post_revision( $post_id ) ) {
+                return;
+            }
+            $removed = array_diff( $this->extract_ids( (string) $before->post_content ), $this->extract_ids( (string) $after->post_content ) );
+            if ( !$removed ) {
+                return;
+            }
             global $wpdb;
             $t = $wpdb->prefix . self::TABLE;
-            $now = $this->extract_ids( $new_html );
-            $all_affected = array_unique( array_merge( $now, $this->extract_ids( $post->post_content ) ) );
-            foreach ( $now as $u ) {
-                $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO `{$t}` (uuid) VALUES (%s)", $u ) );
-            }
-            foreach ( $all_affected as $u ) {
+            foreach ( $removed as $u ) {
+                $u = (string) $u;
                 $this->update_post_count( $u );
-                if ( !in_array( $u, $now, true ) ) {
-                    $count = (int) $wpdb->get_var( $wpdb->prepare( "SELECT post_count FROM `{$t}` WHERE uuid=%s", $u ) );
-                    if ( $count === 0 ) {
-                        $wpdb->delete( $t, [
-                            'uuid' => $u,
-                        ], ['%s'] );
-                    }
+                $row = $wpdb->get_row( $wpdb->prepare( "SELECT title, author, post_count FROM `{$t}` WHERE uuid = %s", $u ) );
+                if ( $row && (int) $row->post_count === 0 && trim( (string) $row->title ) === '' && trim( (string) $row->author ) === '' ) {
+                    $wpdb->delete( $t, [
+                        'uuid' => $u,
+                    ], ['%s'] );
                 }
             }
         }
@@ -730,6 +957,11 @@ if ( function_exists( 'crm_fs' ) ) {
         }
 
         private function resolve_post_style( string $block_override = '' ) : string {
+            // Multi-style switching is Premium: free sites use the one site-wide
+            // style, whatever a post's meta, block, or shortcode asks for.
+            if ( !$this->is_premium_active() ) {
+                return get_option( 'citekit_bib_style', 'apa' );
+            }
             $allowed = apply_filters( 'citekit_allowed_styles', self::STYLES );
             global $post;
             if ( $post instanceof WP_Post ) {
@@ -879,13 +1111,20 @@ if ( function_exists( 'crm_fs' ) ) {
                 }
                 $short = ( strlen( $u ) > 13 ? substr( $u, 0, 8 ) . '…' : $u );
                 $current_type = ( $r->source_type ?: 'webpage' );
+                $declared_author_type = $this->declared_types( $r, 'author' );
                 printf(
                     '<tr class="citebox" data-uuid="%1$s">
 				   <td><span class="ck-ref-id" title="%1$s">%6$s</span></td>
-				   <td><input name="ck_author[%1$s]" value="%2$s" class="regular-text" placeholder="%7$s"></td>
-				   <td><input name="ck_title[%1$s]"  value="%3$s" class="regular-text"></td>
-				   <td><input name="ck_year[%1$s]"   value="%4$s" style="width:70px"></td>
-				   <td><input name="ck_url[%1$s]"    value="%5$s" class="regular-text"></td>
+				   <td><input name="ck_author[%1$s]" value="%2$s" class="regular-text" placeholder="%7$s">
+				       <input type="hidden" name="ck_orig_author[%1$s]" value="%2$s">
+				       <select name="ck_author_type[%1$s]" class="ck-author-type">%10$s</select>
+				       <input type="hidden" name="ck_orig_author_type[%1$s]" value="%11$s"></td>
+				   <td><input name="ck_title[%1$s]"  value="%3$s" class="regular-text">
+				       <input type="hidden" name="ck_orig_title[%1$s]" value="%3$s"></td>
+				   <td><input name="ck_year[%1$s]"   value="%4$s" style="width:70px">
+				       <input type="hidden" name="ck_orig_year[%1$s]" value="%4$s"></td>
+				   <td><input name="ck_url[%1$s]"    value="%5$s" class="regular-text">
+				       <input type="hidden" name="ck_orig_url[%1$s]" value="%5$s"></td>
 				   <td>
 				     <button type="button" class="button ck-toggle-more" data-uuid="%1$s" aria-expanded="false">%8$s</button>
 				     <button type="button" class="button ck-remove" data-uuid="%1$s">%9$s</button>
@@ -900,8 +1139,15 @@ if ( function_exists( 'crm_fs' ) ) {
                     esc_html( $short ),
                     esc_attr__( 'Smith, J.; Doe, A.', 'citation-reference-manager' ),
                     esc_html__( 'More fields', 'citation-reference-manager' ),
-                    esc_html__( 'Remove', 'citation-reference-manager' )
+                    esc_html__( 'Remove', 'citation-reference-manager' ),
+                    $this->author_type_options( $declared_author_type ),
+                    esc_attr( $declared_author_type )
                 );
+                // Shared record this user may not change: say so rather than let
+                // save_meta_box() skip their edits silently.
+                if ( !$this->user_can_modify_reference( (string) $u ) ) {
+                    echo '<tr class="citebox-locked" data-uuid="' . esc_attr( $u ) . '"><td colspan="6">' . '<div class="notice notice-warning inline"><p>' . esc_html__( 'This reference was added by someone else or appears in posts you can\'t edit, so changes to it here won\'t be saved. Ask an editor or administrator to update it.', 'citation-reference-manager' ) . '</p></div></td></tr>';
+                }
                 echo '<tr class="citebox-more" data-uuid="' . esc_attr( $u ) . '" hidden>';
                 echo '<td colspan="6"><div class="ck-more-fields">';
                 echo '<div class="ck-field-group ck-field-group--full">';
@@ -935,6 +1181,21 @@ if ( function_exists( 'crm_fs' ) ) {
                         esc_attr( $u ),
                         esc_attr( $r->{$field} ?? '' )
                     );
+                    // Editors are credited the same way authors are, so they get the
+                    // same control, immediately after the names they describe.
+                    if ( $field === 'editor' ) {
+                        $declared_editor_type = $this->declared_types( $r, 'editor' );
+                        printf(
+                            '<div class="ck-field-group ck-field-editor_type" data-used-in="%s" %s>' . '<label>%s</label>' . '<select name="ck_editor_type[%s]" class="ck-author-type">%s</select>' . '<input type="hidden" name="ck_orig_editor_type[%s]" value="%s">' . '</div>',
+                            esc_attr( implode( ',', $used_in ) ),
+                            ( $visible ? '' : 'hidden' ),
+                            esc_html__( 'Editor type', 'citation-reference-manager' ),
+                            esc_attr( $u ),
+                            $this->author_type_options( $declared_editor_type ),
+                            esc_attr( $u ),
+                            esc_attr( $declared_editor_type )
+                        );
+                    }
                 }
                 echo '</div></td></tr>';
             }
@@ -949,6 +1210,29 @@ if ( function_exists( 'crm_fs' ) ) {
             $titles = ( isset( $_POST['ck_title'] ) ? array_map( 'sanitize_text_field', wp_unslash( $_POST['ck_title'] ) ) : [] );
             $years = ( isset( $_POST['ck_year'] ) ? array_map( 'sanitize_text_field', wp_unslash( $_POST['ck_year'] ) ) : [] );
             $urls = ( isset( $_POST['ck_url'] ) ? array_map( 'esc_url_raw', wp_unslash( $_POST['ck_url'] ) ) : [] );
+            /*
+             * What the form was rendered WITH, submitted back alongside what it is
+             * being submitted AS. The metabox is drawn from the database at page
+             * load, so an untouched field carries a snapshot that may be minutes or
+             * hours old. Writing it back unconditionally means any save of this post
+             * re-asserts that snapshot over whatever has happened since — a
+             * [cite] payload ingested moments earlier at priority 20, or an edit
+             * made in the Reference Library from another tab. Comparing against the
+             * original lets us write only the fields a human actually changed here.
+             *
+             * This is the same guard ck_more_touched already applies to the extended
+             * fields, done server-side so it does not depend on a JS event firing.
+             */
+            $author_types = ( isset( $_POST['ck_author_type'] ) ? array_map( 'sanitize_text_field', wp_unslash( $_POST['ck_author_type'] ) ) : [] );
+            $orig_author_types = ( isset( $_POST['ck_orig_author_type'] ) ? array_map( 'sanitize_text_field', wp_unslash( $_POST['ck_orig_author_type'] ) ) : [] );
+            $editor_types = ( isset( $_POST['ck_editor_type'] ) ? array_map( 'sanitize_text_field', wp_unslash( $_POST['ck_editor_type'] ) ) : [] );
+            $orig_editor_types = ( isset( $_POST['ck_orig_editor_type'] ) ? array_map( 'sanitize_text_field', wp_unslash( $_POST['ck_orig_editor_type'] ) ) : [] );
+            $originals = [
+                'author' => ( isset( $_POST['ck_orig_author'] ) ? array_map( 'sanitize_text_field', wp_unslash( $_POST['ck_orig_author'] ) ) : [] ),
+                'title'  => ( isset( $_POST['ck_orig_title'] ) ? array_map( 'sanitize_text_field', wp_unslash( $_POST['ck_orig_title'] ) ) : [] ),
+                'year'   => ( isset( $_POST['ck_orig_year'] ) ? array_map( 'sanitize_text_field', wp_unslash( $_POST['ck_orig_year'] ) ) : [] ),
+                'url'    => ( isset( $_POST['ck_orig_url'] ) ? array_map( 'esc_url_raw', wp_unslash( $_POST['ck_orig_url'] ) ) : [] ),
+            ];
             $types = ( isset( $_POST['ck_source_type'] ) ? array_map( 'sanitize_text_field', wp_unslash( $_POST['ck_source_type'] ) ) : [] );
             $journals = ( isset( $_POST['ck_journal'] ) ? array_map( 'sanitize_text_field', wp_unslash( $_POST['ck_journal'] ) ) : [] );
             $journal_abbrevs = ( isset( $_POST['ck_journal_abbrev'] ) ? array_map( 'sanitize_text_field', wp_unslash( $_POST['ck_journal_abbrev'] ) ) : [] );
@@ -965,14 +1249,34 @@ if ( function_exists( 'crm_fs' ) ) {
             $post = get_post( $post_id );
             $ids = $this->extract_ids( $post->post_content );
             $touched = ( isset( $_POST['ck_more_touched'] ) && is_array( $_POST['ck_more_touched'] ) ? array_map( 'sanitize_text_field', wp_unslash( $_POST['ck_more_touched'] ) ) : [] );
+            // One query for every reference in this post, instead of one per row.
+            $this->preload_creator_rows( $ids );
             foreach ( $ids as $u ) {
+                // Shared record: never let this post's form rewrite a reference
+                // that also renders in posts this user cannot edit.
+                if ( !$this->user_can_modify_reference( (string) $u ) ) {
+                    continue;
+                }
                 $row_touched = isset( $touched[$u] ) && $touched[$u] === '1';
-                $data = [
+                $submitted = [
                     'author' => sanitize_text_field( $authors[$u] ?? '' ),
                     'title'  => sanitize_text_field( $titles[$u] ?? '' ),
                     'year'   => sanitize_text_field( $years[$u] ?? '' ),
                     'url'    => esc_url_raw( $urls[$u] ?? '' ),
                 ];
+                $data = [];
+                foreach ( $submitted as $field => $value ) {
+                    // A form with no original for this field is one rendered before
+                    // this version, or otherwise incomplete. Write it as before
+                    // rather than silently refusing to save anything.
+                    if ( !array_key_exists( $u, $originals[$field] ) ) {
+                        $data[$field] = $value;
+                        continue;
+                    }
+                    if ( $value !== $originals[$field][$u] ) {
+                        $data[$field] = $value;
+                    }
+                }
                 if ( $row_touched ) {
                     $type = sanitize_text_field( $types[$u] ?? 'webpage' );
                     if ( !in_array( $type, self::SOURCE_TYPES, true ) ) {
@@ -990,13 +1294,46 @@ if ( function_exists( 'crm_fs' ) ) {
                     $data['editor'] = sanitize_text_field( $editors[$u] ?? '' );
                     $data['doi'] = sanitize_text_field( $dois[$u] ?? '' );
                 }
+                // The creator-type control is an edit like any other: it counts only
+                // when the chosen value differs from what the form was rendered with.
+                $type_now = $author_types[$u] ?? '';
+                $type_was = $orig_author_types[$u] ?? '';
+                $type_edit = ( $type_now !== $type_was && $type_now !== 'mixed' ? $type_now : '' );
+                $etype_now = $editor_types[$u] ?? '';
+                $etype_was = $orig_editor_types[$u] ?? '';
+                $etype_edit = ( $etype_now !== $etype_was && $etype_now !== 'mixed' ? $etype_now : '' );
+                // Nothing edited in this row: leave the record entirely alone.
+                if ( !$data && $type_edit === '' && $etype_edit === '' ) {
+                    continue;
+                }
+                // A changed author, editor or declared type means the canonical
+                // list is now stale.
+                if ( $type_edit !== '' || $etype_edit !== '' ) {
+                    $this->sync_creators(
+                        $u,
+                        $data,
+                        $this->broadcast_type( $type_edit, (string) ($data['author'] ?? $submitted['author'] ?? '') ),
+                        $this->broadcast_type( $etype_edit, (string) ($data['editor'] ?? $submitted['editor'] ?? '') )
+                    );
+                } else {
+                    $this->sync_creators( $u, $data );
+                }
+                if ( !$data ) {
+                    continue;
+                }
+                // sync_creators declined to write anything
                 $cols = array_keys( $data );
-                $placeholders = implode( ', ', array_fill( 0, count( $cols ) + 1, '%s' ) );
-                $col_list = '`' . implode( '`, `', array_merge( ['uuid'], $cols ) ) . '`';
+                // created_by is written on INSERT only; ON DUPLICATE KEY UPDATE
+                // never touches it, so editing a record never changes its owner.
+                $owner_cols = ( $this->owner_column() ? ['created_by'] : [] );
+                $placeholders = implode( ', ', array_fill( 0, count( $cols ) + 1, '%s' ) ) . (( $owner_cols ? ', %d' : '' ));
+                $col_list = '`' . implode( '`, `', array_merge( ['uuid'], $cols, $owner_cols ) ) . '`';
                 $updates = [];
                 $update_args = [];
                 foreach ( $data as $col => $val ) {
-                    if ( $col === 'source_type' ) {
+                    if ( $col === 'source_type' || $col === 'creators' ) {
+                        // creators is derived from this write, so an empty value is
+                        // a real one — the IF() guard would pin a stale list.
                         $updates[] = "`{$col}` = %s";
                         $update_args[] = $val;
                     } else {
@@ -1006,9 +1343,18 @@ if ( function_exists( 'crm_fs' ) ) {
                     }
                 }
                 $sql = "INSERT INTO `{$t}` ({$col_list}) VALUES ({$placeholders}) " . "ON DUPLICATE KEY UPDATE " . implode( ', ', $updates );
-                $args = array_merge( [$u], array_values( $data ), $update_args );
+                $args = array_merge(
+                    [$u],
+                    array_values( $data ),
+                    ( $owner_cols ? [get_current_user_id()] : [] ),
+                    $update_args
+                );
                 $wpdb->query( $wpdb->prepare( $sql, $args ) );
+                // This row's stored state has changed; drop it so a later call in
+                // the same request re-reads rather than trusting the preload.
+                unset($this->creator_row_cache[$u]);
             }
+            $this->clear_creator_rows();
         }
 
         public function ajax_remove_cite() : void {
@@ -1021,6 +1367,9 @@ if ( function_exists( 'crm_fs' ) ) {
             if ( !$uuid ) {
                 wp_send_json_error();
             }
+            // Decided before this post changes, so "every citing post is mine"
+            // reflects the reference as it stood.
+            $may_delete = $this->user_can_modify_reference( $uuid );
             $post = get_post( $post_id );
             $new = preg_replace(
                 '/\\[cite\\s+id="' . preg_quote( $uuid, '/' ) . '"[^\\]]*]/i',
@@ -1047,7 +1396,9 @@ if ( function_exists( 'crm_fs' ) ) {
             $this->update_post_count( $uuid );
             global $wpdb;
             $count = (int) $wpdb->get_var( $wpdb->prepare( "SELECT post_count FROM `{$wpdb->prefix}" . self::TABLE . "` WHERE uuid=%s", $uuid ) );
-            if ( $count === 0 ) {
+            // Garbage-collect only a reference this request actually uncited, and
+            // only if the user could have edited it — never an unrelated entry.
+            if ( $count === 0 && $hits && $may_delete ) {
                 $wpdb->delete( $wpdb->prefix . self::TABLE, [
                     'uuid' => $uuid,
                 ], ['%s'] );
@@ -1072,17 +1423,24 @@ if ( function_exists( 'crm_fs' ) ) {
             ], true ) ) {
                 wp_send_json_error();
             }
+            if ( !$this->user_can_modify_reference( $uuid ) ) {
+                wp_send_json_error( [
+                    'message' => 'You can\'t change this reference: someone else added it to the library, or it appears in posts you can\'t edit. Ask an editor or administrator to update it.',
+                ], 403 );
+            }
             global $wpdb;
             $t = $wpdb->prefix . self::TABLE;
+            $data = [
+                $field => $val,
+            ];
+            $this->sync_creators( $uuid, $data );
             $wpdb->update(
                 $t,
-                [
-                    $field => $val,
-                ],
+                $data,
                 [
                     'uuid' => $uuid,
                 ],
-                ['%s'],
+                array_fill( 0, count( $data ), '%s' ),
                 ['%s']
             );
             do_action( 'citekit_ref_changed', $uuid );
@@ -1100,7 +1458,7 @@ if ( function_exists( 'crm_fs' ) ) {
             }
             global $wpdb;
             $t = $wpdb->prefix . self::TABLE;
-            $row = $wpdb->get_row( $wpdb->prepare( "SELECT uuid, author, title, year, url, source_type, journal, journal_abbrev, volume, issue, pages, publisher, place, editor, edition, doi, model, prompt, accessed, issued, number, genre, version, isbn, issn, pmid, language, note\n\t\t\t FROM `{$t}` WHERE uuid = %s", $uuid ), ARRAY_A );
+            $row = $wpdb->get_row( $wpdb->prepare( "SELECT uuid, author, title, year, url, source_type, journal, journal_abbrev, volume, issue, pages, publisher, place, editor, edition, doi, model, prompt, accessed, issued, number, genre, version, isbn, issn, pmid, language, note, creators\n\t\t\t FROM `{$t}` WHERE uuid = %s", $uuid ), ARRAY_A );
             $empty = [
                 'author'         => '',
                 'title'          => '',
@@ -1134,12 +1492,30 @@ if ( function_exists( 'crm_fs' ) ) {
                 wp_send_json_success( $empty );
                 return;
             }
+            // The declared creator type, so the editor's control opens on the stored
+            // value rather than always showing "Not specified". A record whose
+            // creators disagree with one another reports 'mixed', which the control
+            // shows as unset — a single select cannot express two answers.
+            $empty['author_type'] = '';
+            $empty['editor_type'] = '';
             $out = [];
             foreach ( $empty as $k => $default ) {
+                if ( $k === 'author_type' || $k === 'editor_type' ) {
+                    $declared = $this->declared_types( (object) $row, ( $k === 'editor_type' ? 'editor' : 'author' ) );
+                    $out[$k] = ( in_array( $declared, ['person', 'organization'], true ) ? $declared : '' );
+                    continue;
+                }
                 $out[$k] = ( $row[$k] !== null ? (string) $row[$k] : $default );
             }
             if ( $out['source_type'] === '' ) {
                 $out['source_type'] = 'webpage';
+            }
+            // Notes and prompts are private working data: only for users who may
+            // edit this record.
+            if ( !$this->user_can_modify_reference( $uuid ) ) {
+                $out['note'] = '';
+                $out['prompt'] = '';
+                $out['readonly'] = true;
             }
             wp_send_json_success( $out );
         }
@@ -1189,9 +1565,30 @@ if ( function_exists( 'crm_fs' ) ) {
             $type_was_sent = isset( $_POST['source_type'] );
             global $wpdb;
             $t = $wpdb->prefix . self::TABLE;
+            // This endpoint writes author/editor as plain text, so the canonical
+            // list has to be rebuilt from them in the same statement. A declared
+            // type from the form is applied to the whole field: one control cannot
+            // describe a mixed list, and the drawer does not offer one.
+            $valid = ['person', 'organization'];
+            $author_type = ( isset( $_POST['author_type'] ) ? sanitize_text_field( wp_unslash( $_POST['author_type'] ) ) : '' );
+            $editor_type = ( isset( $_POST['editor_type'] ) ? sanitize_text_field( wp_unslash( $_POST['editor_type'] ) ) : '' );
+            if ( !in_array( $author_type, $valid, true ) ) {
+                $author_type = '';
+            }
+            if ( !in_array( $editor_type, $valid, true ) ) {
+                $editor_type = '';
+            }
+            $this->sync_creators(
+                $uuid,
+                $data,
+                $this->broadcast_type( $author_type, (string) ($data['author'] ?? '') ),
+                $this->broadcast_type( $editor_type, (string) ($data['editor'] ?? '') )
+            );
             $cols = array_keys( $data );
-            $placeholders = implode( ', ', array_fill( 0, count( $cols ) + 1, '%s' ) );
-            $col_list = '`' . implode( '`, `', array_merge( ['uuid'], $cols ) ) . '`';
+            // created_by is written on INSERT only (see save_meta_box).
+            $owner_cols = ( $this->owner_column() ? ['created_by'] : [] );
+            $placeholders = implode( ', ', array_fill( 0, count( $cols ) + 1, '%s' ) ) . (( $owner_cols ? ', %d' : '' ));
+            $col_list = '`' . implode( '`, `', array_merge( ['uuid'], $cols, $owner_cols ) ) . '`';
             $updates = [];
             $update_args = [];
             foreach ( $data as $col => $val ) {
@@ -1200,6 +1597,12 @@ if ( function_exists( 'crm_fs' ) ) {
                         $updates[] = "`{$col}` = %s";
                         $update_args[] = $val;
                     }
+                } elseif ( $col === 'creators' ) {
+                    // Unconditional: creators is derived from what this write sets,
+                    // so an empty value is a real value. The IF() guard below would
+                    // leave a stale list pinned to superseded names.
+                    $updates[] = "`{$col}` = %s";
+                    $update_args[] = $val;
                 } else {
                     $updates[] = "`{$col}` = IF(%s != '', %s, `{$col}`)";
                     $update_args[] = $val;
@@ -1207,6 +1610,11 @@ if ( function_exists( 'crm_fs' ) ) {
                 }
             }
             $is_new = !(int) $wpdb->get_var( $wpdb->prepare( "SELECT COUNT(*) FROM `{$t}` WHERE uuid = %s", $uuid ) );
+            if ( !$is_new && !$this->user_can_modify_reference( $uuid ) ) {
+                wp_send_json_error( [
+                    'message' => 'You can\'t change this reference: someone else added it to the library, or it appears in posts you can\'t edit. Ask an editor or administrator to update it.',
+                ], 403 );
+            }
             if ( $is_new && $this->free_cap_reached() ) {
                 wp_send_json_error( array(
                     'message'     => sprintf( 'Reference limit reached (%d). Upgrade to CiteKit Premium for unlimited references.', self::FREE_REF_CAP ),
@@ -1214,7 +1622,12 @@ if ( function_exists( 'crm_fs' ) ) {
                 ) );
             }
             $sql = "INSERT INTO `{$t}` ({$col_list}) VALUES ({$placeholders}) " . "ON DUPLICATE KEY UPDATE " . implode( ', ', $updates );
-            $args = array_merge( [$uuid], array_values( $data ), $update_args );
+            $args = array_merge(
+                [$uuid],
+                array_values( $data ),
+                ( $owner_cols ? [get_current_user_id()] : [] ),
+                $update_args
+            );
             $wpdb->query( $wpdb->prepare( $sql, $args ) );
             do_action( 'citekit_ref_changed', $uuid );
             wp_send_json_success();
@@ -1272,19 +1685,18 @@ if ( function_exists( 'crm_fs' ) ) {
                     'cap_reached' => true,
                 ) );
             }
-            $wpdb->insert( $t, [
+            $new = [
                 'uuid'   => $uuid,
                 'title'  => $title,
                 'author' => $author,
                 'year'   => $year,
                 'url'    => $url,
-            ], [
-                '%s',
-                '%s',
-                '%s',
-                '%s',
-                '%s'
-            ] );
+            ];
+            $this->sync_creators( $uuid, $new );
+            if ( $this->owner_column() ) {
+                $new['created_by'] = get_current_user_id();
+            }
+            $wpdb->insert( $t, $new );
             wp_send_json_success( [
                 'uuid' => $uuid,
             ] );
@@ -1336,14 +1748,17 @@ if ( function_exists( 'crm_fs' ) ) {
             }
             global $wpdb;
             $table = $wpdb->prefix . self::TABLE;
-            $wpdb->insert( $table, [
+            $owner = ( $this->owner_column() ? [
+                'created_by' => get_current_user_id(),
+            ] : [] );
+            $wpdb->insert( $table, $owner + [
                 'uuid'   => $uuid_who,
                 'author' => 'World Health Organization',
                 'title'  => 'Global Antimicrobial Resistance Report',
                 'year'   => '2024',
                 'url'    => 'https://www.who.int/',
             ] );
-            $wpdb->insert( $table, [
+            $wpdb->insert( $table, $owner + [
                 'uuid'   => $uuid_smith,
                 'author' => 'Smith, J.',
                 'title'  => 'Climate and Health',
@@ -1450,7 +1865,7 @@ if ( function_exists( 'crm_fs' ) ) {
             ];
             $host = strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) );
             if ( 'doi.org' === $host || 'dx.doi.org' === $host ) {
-                $resolver = wp_remote_head( $url, array_merge( $args, [
+                $resolver = wp_safe_remote_head( $url, array_merge( $args, [
                     'redirection' => 0,
                 ] ) );
                 if ( !is_wp_error( $resolver ) ) {
@@ -1463,11 +1878,15 @@ if ( function_exists( 'crm_fs' ) ) {
                     }
                 }
             }
-            $response = wp_remote_head( $url, $args );
+            // Safe variants: stored URLs are user-supplied, so never probe loopback
+            // or private-network hosts from the server.
+            $response = wp_safe_remote_head( $url, $args );
             $code = ( is_wp_error( $response ) ? 0 : (int) wp_remote_retrieve_response_code( $response ) );
             // Plenty of servers refuse HEAD outright; retry once with GET.
             if ( is_wp_error( $response ) || $code >= 400 ) {
-                $response = wp_remote_get( $url, $args );
+                $response = wp_safe_remote_get( $url, array_merge( $args, [
+                    'limit_response_size' => 256 * KB_IN_BYTES,
+                ] ) );
                 $code = ( is_wp_error( $response ) ? 0 : (int) wp_remote_retrieve_response_code( $response ) );
             }
             if ( is_wp_error( $response ) ) {
@@ -1706,6 +2125,13 @@ if ( function_exists( 'crm_fs' ) ) {
                 },
                 'default'           => '1',
             ] );
+            register_setting( 'citekit_settings', 'citekit_show_badge', [
+                'type'              => 'string',
+                'sanitize_callback' => function ( $val ) {
+                    return ( $val ? '1' : '0' );
+                },
+                'default'           => $this->badge_default(),
+            ] );
             register_setting( 'citekit_settings', 'citekit_delete_on_uninstall', [
                 'type'              => 'boolean',
                 'sanitize_callback' => function ( $val ) {
@@ -1789,7 +2215,13 @@ if ( function_exists( 'crm_fs' ) ) {
             }
             ?>
 									</select>
-									<p class="ck-setting-hint">Override per-post with <code>[bibliography style="mla"]</code></p>
+									<?php 
+            if ( $this->is_premium_active() ) {
+                ?>
+										<p class="ck-setting-hint">Override per post in the editor's Citation Style panel, or with <code>[bibliography style="mla"]</code></p>
+									<?php 
+            }
+            ?>
 								</div>
 							</div>
 							<div class="ck-setting-row">
@@ -1816,6 +2248,18 @@ if ( function_exists( 'crm_fs' ) ) {
             ?>>Closed (collapsed)</option>
 									</select>
 									<p class="ck-setting-hint">Whether the bibliography and footnotes boxes start expanded. Override per-post with <code>[footnotes open="0"]</code>.</p>
+								</div>
+							</div>
+							<div class="ck-setting-row">
+								<label class="ck-setting-label">CiteKit badge</label>
+								<div class="ck-setting-control">
+									<label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+										<input type="checkbox" name="citekit_show_badge" value="1"
+											<?php 
+            checked( '1', get_option( 'citekit_show_badge', $this->badge_default() ) );
+            ?>>
+										Show the CiteKit logo, linked to citekit.com, under bibliographies and footnotes
+									</label>
 								</div>
 							</div>
 						</div>
@@ -1927,16 +2371,16 @@ if ( function_exists( 'crm_fs' ) ) {
                     'icon'  => 'dashicons-editor-code',
                 ],
                 [
+                    'title' => 'Multi-Style Switching',
+                    'desc'  => 'Give any post its own citation style — APA on one article, MLA on another — instead of one style for the whole site.',
+                    'url'   => admin_url( 'post-new.php' ),
+                    'icon'  => 'dashicons-randomize',
+                ],
+                [
                     'title' => 'Rich Footnotes & Tooltips',
                     'desc'  => 'A native rich footnote and tooltip editor: add formatting, links, lists, images, alt text, and captions directly in WordPress, without writing custom markup.',
                     'url'   => admin_url( 'post-new.php' ),
                     'icon'  => 'dashicons-editor-bold',
-                ],
-                [
-                    'title' => 'Web Sync',
-                    'desc'  => 'Sync references to CiteKit Web so one edit updates every site you connect.',
-                    'url'   => admin_url( 'admin.php?page=citekit-web-sync' ),
-                    'icon'  => 'dashicons-update',
                 ],
                 [
                     'title' => 'Custom Post Types',
@@ -2878,7 +3322,7 @@ if ( function_exists( 'crm_fs' ) ) {
             if ( !$post instanceof WP_Post ) {
                 return false;
             }
-            $meta = strtolower( trim( (string) get_post_meta( $post->ID, self::META_STYLE, true ) ) );
+            $meta = ( $this->is_premium_active() ? strtolower( trim( (string) get_post_meta( $post->ID, self::META_STYLE, true ) ) ) : '' );
             if ( $meta !== '' ) {
                 return $meta === 'chicago-nb';
             }
@@ -2902,7 +3346,7 @@ if ( function_exists( 'crm_fs' ) ) {
             }
             $this->footnotes[$post_id][] = $note;
             $n = count( $this->footnotes[$post_id] );
-            return '<sup class="ck-footnote ck-cite-note" id="fnref-' . $n . '" tabindex="0" data-ck-popup="' . esc_attr( $note ) . '">' . '<a href="#fn-' . $n . '" class="ck-footnote-ref">' . $n . '</a>' . '</sup>';
+            return '<sup class="ck-footnote ck-cite-note" id="fnref-' . $n . '" tabindex="0" data-ck-popup="' . self::popup_attr( $note ) . '">' . '<a href="#fn-' . $n . '" class="ck-footnote-ref">' . $n . '</a>' . '</sup>';
         }
 
         public function reset_notes_for_render( string $content ) : string {
@@ -2941,9 +3385,11 @@ if ( function_exists( 'crm_fs' ) ) {
 
         public function sc_tooltip( $atts, string $content = '' ) : string {
             $atts = shortcode_atts( [
-                'style' => 'dashed',
-                'tip'   => '',
+                'style'    => 'dashed',
+                'tip'      => '',
+                'glossary' => '',
             ], $atts );
+            $glossary_attr = ( (int) $atts['glossary'] > 0 ? ' data-ck-glossary="' . (int) $atts['glossary'] . '"' : '' );
             $style = trim( (string) $atts['style'] );
             if ( $style === '' ) {
                 $style = 'dashed';
@@ -2958,10 +3404,10 @@ if ( function_exists( 'crm_fs' ) ) {
                 if ( $definition === '' ) {
                     return '<span class="ck-tooltip ck-tooltip-' . esc_attr( $style ) . '">' . $term . '</span>';
                 }
-                return '<span class="ck-tooltip ck-tooltip-' . esc_attr( $style ) . '" tabindex="0" data-ck-popup="' . esc_attr( $definition ) . '">' . $term . '</span>';
+                return '<span class="ck-tooltip ck-tooltip-' . esc_attr( $style ) . '" tabindex="0" data-ck-popup="' . self::popup_attr( $definition ) . '"' . $glossary_attr . '>' . $term . '</span>';
             }
             $marker = wp_strip_all_tags( $style );
-            $marker = mb_substr( $marker, 0, 10 );
+            $marker = $this->mb_cut( $marker, 0, 10 );
             if ( $marker === '' ) {
                 $marker = '*';
             }
@@ -2969,7 +3415,7 @@ if ( function_exists( 'crm_fs' ) ) {
             if ( $tip === '' ) {
                 return '';
             }
-            return '<span class="ck-tooltip ck-tooltip-symbol" tabindex="0" data-ck-popup="' . esc_attr( $tip ) . '">' . '<sup>' . esc_html( $marker ) . '</sup>' . '</span>';
+            return '<span class="ck-tooltip ck-tooltip-symbol" tabindex="0" data-ck-popup="' . self::popup_attr( $tip ) . '">' . '<sup>' . esc_html( $marker ) . '</sup>' . '</span>';
         }
 
         public function sc_footnote( $atts, string $content = '' ) : string {
@@ -2987,7 +3433,7 @@ if ( function_exists( 'crm_fs' ) ) {
             }
             $this->footnotes[$post_id][] = $text;
             $n = count( $this->footnotes[$post_id] );
-            return '<sup class="ck-footnote" id="fnref-' . $n . '" tabindex="0" data-ck-popup="' . esc_attr( $text ) . '">' . '<a href="#fn-' . $n . '" class="ck-footnote-ref">' . $n . '</a>' . '</sup>';
+            return '<sup class="ck-footnote" id="fnref-' . $n . '" tabindex="0" data-ck-popup="' . self::popup_attr( $text ) . '">' . '<a href="#fn-' . $n . '" class="ck-footnote-ref">' . $n . '</a>' . '</sup>';
         }
 
         private function render_footnotes_box(
@@ -3164,13 +3610,26 @@ if ( function_exists( 'crm_fs' ) ) {
             return '<section class="ck-bibliography" aria-label="' . esc_attr( $label ) . '">' . '<details class="ck-bibliography__details"' . (( $open ? ' open' : '' )) . '>' . '<summary class="ck-bibliography__summary">' . '<span class="ck-bibliography__title">' . '<span class="ck-bibliography__count">' . esc_html( $count ) . '</span> ' . '<span class="ck-bibliography__label">' . esc_html( $label ) . '</span>' . '</span>' . $caret . '</summary>' . '<div class="ck-bibliography__content">' . $desc_html . '<ol class="ck-bibliography__list">' . $list . '</ol>' . $this->bibliography_footer() . '</div></details></section>';
         }
 
+        /**
+         * Default for the CiteKit badge before the site owner has chosen: on, in
+         * every edition. Site owners can turn it off in Settings.
+         */
+        public function badge_default() : string {
+            return '1';
+        }
+
         private function bibliography_footer() : string {
-            $url = 'https://citekit.com';
-            if ( (bool) apply_filters( 'citekit_is_premium', false ) ) {
-                $logo = '<svg class="ck-bibliography__logo-svg" viewBox="0 0 400 400" role="img" aria-label="CiteKit" focusable="false">' . '<path fill="currentColor" d="M34 34 H122 C127 34 130 37 130 42 V46 C130 51 127 54 122 54 H84 C78 54 74 58 74 64 V332 C74 338 78 342 84 342 H122 C127 342 130 345 130 350 V354 C130 359 127 362 122 362 H34 C29 362 26 359 26 354 V42 C26 37 29 34 34 34 Z"/>' . '<path fill="currentColor" d="M253 105 L246 107 L239 113 L233 113 L220 107 L204 104 L174 107 L163 111 L146 121 L136 130 L126 143 L118 159 L112 181 L111 202 L114 224 L119 239 L128 255 L142 270 L162 282 L184 288 L217 288 L235 283 L253 273 L268 256 L273 243 L273 233 L266 230 L261 234 L254 246 L246 254 L236 260 L221 264 L210 264 L190 258 L175 245 L169 236 L163 221 L159 197 L160 170 L167 146 L173 136 L181 128 L195 121 L210 120 L229 126 L245 141 L258 164 L264 166 L269 164 L272 160 L272 156 L258 110 Z"/>' . '<path fill="currentColor" d="M366 34 H278 C273 34 270 37 270 42 V46 C270 51 273 54 278 54 H316 C322 54 326 58 326 64 V332 C326 338 322 342 316 342 H278 C273 342 270 345 270 350 V354 C270 359 273 362 278 362 H366 C371 362 374 359 374 354 V42 C374 37 371 34 366 34 Z"/>' . '</svg>';
-                return '<div class="ck-bibliography__footer">' . '<a class="ck-bibliography__logo" href="' . esc_url( $url ) . '" target="_blank" rel="noopener" aria-label="CiteKit">' . $logo . '</a></div>';
+            // On unless the site owner turns it off. See badge_default().
+            if ( '1' !== get_option( 'citekit_show_badge', $this->badge_default() ) ) {
+                return '';
             }
-            return '<div class="ck-bibliography__footer">' . '<a class="ck-bibliography__powered" href="' . esc_url( $url ) . '" target="_blank" rel="noopener">' . 'Powered by <strong>CiteKit</strong></a></div>';
+            $url = 'https://citekit.com/bibliography-generator/?utm_source=embed_plugin&utm_medium=referral&utm_campaign=powered_by_badge';
+            $src = plugins_url( 'assets/img/citekit-badge.svg', __FILE__ );
+            $alt = 'CiteKit Bibliography Generator';
+            // An <img> rather than inline SVG: the link's text is the image's alt.
+            // The SVG handles light/dark itself (see assets/img/citekit-badge.svg).
+            // nofollow because the link appears on other people's sites.
+            return '<div class="ck-bibliography__footer">' . '<a class="ck-bibliography__logo" href="' . esc_url( $url ) . '" title="' . esc_attr( $alt ) . '" target="_blank" rel="nofollow noopener">' . '<img class="ck-bibliography__logo-img" src="' . esc_url( $src ) . '" alt="' . esc_attr( $alt ) . '" width="22" height="22" loading="lazy" decoding="async">' . '</a></div>';
         }
 
         private function extract_ids( string $html ) : array {
@@ -3207,6 +3666,211 @@ if ( function_exists( 'crm_fs' ) ) {
             $list = array_values( $this->extract_ids( $post->post_content ) );
             $idx = array_search( $uuid, $list, true );
             return ( $idx === false ? 0 : $idx + 1 );
+        }
+
+        /**
+         * Encode sanitized popup HTML for a data-ck-popup attribute.
+         *
+         * tooltip.js reads the attribute back and assigns it with innerHTML, so the
+         * attribute must decode to exactly the sanitized HTML and nothing more.
+         * esc_attr() deliberately does NOT double-encode existing entities, which
+         * lets text such as "&lt;img onerror=…&gt;" decode into live markup. This
+         * always encodes, so entity text stays text.
+         */
+        private static function popup_attr( string $html ) : string {
+            return htmlspecialchars(
+                $html,
+                ENT_QUOTES,
+                'UTF-8',
+                true
+            );
+        }
+
+        /**
+         * Sanitize a reference row from an untrusted channel (file import, cloud
+         * sync, [cite] payloads) the same way the editor save handlers do.
+         * Structural columns (uuid, creators JSON, counters, sync bookkeeping) are
+         * left to their own handling.
+         */
+        public static function sanitize_reference_row( array $row ) : array {
+            $multiline = ['note', 'prompt'];
+            $skip = [
+                'uuid',
+                'sync_uuid',
+                'creators',
+                'source_type',
+                'post_count',
+                'updated_at',
+                'synced_at',
+                'dirty',
+                'deleted',
+                'created_by'
+            ];
+            foreach ( $row as $col => $val ) {
+                if ( in_array( $col, $skip, true ) || !is_scalar( $val ) ) {
+                    continue;
+                }
+                if ( 'url' === $col ) {
+                    $row[$col] = esc_url_raw( (string) $val );
+                } elseif ( in_array( $col, $multiline, true ) ) {
+                    $row[$col] = sanitize_textarea_field( (string) $val );
+                } else {
+                    $row[$col] = sanitize_text_field( (string) $val );
+                }
+            }
+            return $row;
+        }
+
+        /**
+         * Whether the current user may manage the shared reference library as a
+         * whole. Filterable so a site can map it to a custom capability.
+         */
+        public function can_manage_references() : bool {
+            $cap = (string) apply_filters( 'citekit_manage_references_capability', 'edit_others_posts' );
+            return current_user_can( $cap );
+        }
+
+        /**
+         * Whether the current user may change or delete an existing reference.
+         *
+         * References are shared: one record renders in every post that cites it.
+         * Library managers may edit any record. Anyone else needs both:
+         *
+         *  1. every post citing it is one they can edit, so the change can never
+         *     alter what renders in someone else's post; and
+         *  2. they created it — a reference someone else added to the library stays
+         *     theirs even while only your draft cites it.
+         *
+         * Rows from before owners were recorded (created_by = 0) fall back to
+         * rule 1 alone, but only while at least one post cites them: an unused
+         * legacy library entry belongs to the library managers.
+         */
+        public function user_can_modify_reference( string $uuid ) : bool {
+            if ( $this->can_manage_references() ) {
+                return true;
+            }
+            $citing = $this->posts_citing( $uuid );
+            foreach ( $citing as $pid ) {
+                if ( !current_user_can( 'edit_post', (int) $pid ) ) {
+                    return false;
+                }
+            }
+            $owner = $this->reference_owner( $uuid );
+            if ( null === $owner ) {
+                return true;
+            }
+            // no record yet: this is a creation
+            if ( $owner > 0 ) {
+                return $owner === get_current_user_id();
+            }
+            return !empty( $citing );
+            // legacy row, no recorded owner
+        }
+
+        /**
+         * Add the created_by column to existing installs. Guarded by an autoloaded
+         * flag, so after the one-time ALTER this costs nothing per request.
+         * Existing rows keep 0 = "no recorded owner" (see user_can_modify_reference).
+         */
+        public function maybe_add_owner_column() : void {
+            if ( $this->owner_column() ) {
+                return;
+            }
+            // A host that refuses ALTER must not be retried on every request.
+            if ( get_transient( 'citekit_owner_column_retry' ) ) {
+                return;
+            }
+            global $wpdb;
+            $t = $wpdb->prefix . self::TABLE;
+            if ( !$wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $t ) ) ) {
+                return;
+            }
+            if ( !$this->column_exists( 'created_by' ) ) {
+                $wpdb->query( "ALTER TABLE `{$t}` ADD COLUMN `created_by` BIGINT UNSIGNED NOT NULL DEFAULT 0" );
+            }
+            if ( $this->column_exists( 'created_by' ) ) {
+                update_option( 'citekit_owner_column', '1', true );
+            } else {
+                set_transient( 'citekit_owner_column_retry', 1, HOUR_IN_SECONDS );
+            }
+        }
+
+        /**
+         * Whether created_by is available. Every write that sets an owner checks
+         * this, so if the column could not be added (e.g. no ALTER privilege) saves
+         * keep working and records simply have no recorded owner.
+         */
+        private function owner_column() : bool {
+            return get_option( 'citekit_owner_column' ) === '1';
+        }
+
+        /** Portable column check: selecting a missing column is an error. */
+        private function column_exists( string $col ) : bool {
+            global $wpdb;
+            $suppress = $wpdb->suppress_errors( true );
+            $ok = false !== $wpdb->query( "SELECT `" . esc_sql( $col ) . "` FROM `{$wpdb->prefix}" . self::TABLE . "` LIMIT 1" );
+            $wpdb->suppress_errors( $suppress );
+            return $ok;
+        }
+
+        /** The recorded creator of a reference: user ID, 0 if none, null if no row. */
+        private function reference_owner( string $uuid ) : ?int {
+            global $wpdb;
+            $t = "`{$wpdb->prefix}" . self::TABLE . "`";
+            if ( !$this->owner_column() ) {
+                // No owner data at all: every existing row is "no recorded owner".
+                $exists = $wpdb->get_var( $wpdb->prepare( "SELECT uuid FROM {$t} WHERE uuid = %s", $uuid ) );
+                return ( null === $exists ? null : 0 );
+            }
+            $owner = $wpdb->get_var( $wpdb->prepare( "SELECT created_by FROM {$t} WHERE uuid = %s", $uuid ) );
+            return ( null === $owner ? null : (int) $owner );
+        }
+
+        /**
+         * When a user is deleted, move their references to the user who inherits
+         * their content, or back to "no recorded owner".
+         */
+        public function reassign_reference_owner( int $user_id, $reassign = null ) : void {
+            if ( !$this->owner_column() ) {
+                return;
+            }
+            global $wpdb;
+            $wpdb->update(
+                $wpdb->prefix . self::TABLE,
+                [
+                    'created_by' => ( $reassign ? (int) $reassign : 0 ),
+                ],
+                [
+                    'created_by' => $user_id,
+                ],
+                ['%d'],
+                ['%d']
+            );
+        }
+
+        /** Ensure a (placeholder) row exists for $uuid, recording $owner if possible. */
+        private function insert_placeholder( string $uuid, int $owner ) : void {
+            global $wpdb;
+            $t = $wpdb->prefix . self::TABLE;
+            if ( $this->owner_column() ) {
+                $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO `{$t}` (uuid, created_by) VALUES (%s, %d)", $uuid, $owner ) );
+            } else {
+                $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO `{$t}` (uuid) VALUES (%s)", $uuid ) );
+            }
+        }
+
+        /** IDs of posts whose content cites $uuid. */
+        private function posts_citing( string $uuid ) : array {
+            global $wpdb;
+            $sc_like = '%[cite id="' . $wpdb->esc_like( $uuid ) . '"%';
+            $block_like = '%"citationId":"' . $wpdb->esc_like( $uuid ) . '"%';
+            $token_like = '%data-id="' . $wpdb->esc_like( $uuid ) . '"%';
+            return array_map( 'intval', (array) $wpdb->get_col( $wpdb->prepare(
+                "SELECT ID FROM {$wpdb->posts}\n\t\t\t  WHERE post_status NOT IN('trash','auto-draft','inherit')\n\t\t\t    AND post_type IN({$this->post_types_in_sql()})\n\t\t\t    AND ( post_content LIKE %s OR post_content LIKE %s OR post_content LIKE %s )",
+                $sc_like,
+                $block_like,
+                $token_like
+            ) ) );
         }
 
         private function uuid_in_use( string $uuid ) : bool {
@@ -3268,7 +3932,7 @@ if ( function_exists( 'crm_fs' ) ) {
         private function format_entry( stdClass $r, string $style, string $uuid = '' ) : string {
             $type = ( isset( $r->source_type ) && $r->source_type ? $r->source_type : 'webpage' );
             $link = '';
-            $author = $this->format_authors( (string) ($r->author ?? ''), $style );
+            $author = $this->format_authors( (string) ($r->author ?? ''), $style, (string) ($r->creators ?? '') );
             if ( $type === 'ai' ) {
                 $out = '<span class="ck-bib-entry ck-bib-' . esc_attr( $style ) . ' ck-bib-type-ai">' . $this->format_ai_entry( $r, $style ) . '</span>';
                 return apply_filters(
@@ -3479,21 +4143,213 @@ if ( function_exists( 'crm_fs' ) ) {
             return $d . ' ' . ($map[$m] ?? '') . ' ' . $y;
         }
 
-        private function format_authors( string $raw, string $style ) : string {
-            $raw = trim( $raw );
-            if ( $raw === '' ) {
+        /**
+         * Format a credited list for one style.
+         *
+         * When the record carries a `creators` document, that is the truth: each
+         * creator's declared type decides whether it is split or kept whole, and
+         * people are handed to the style helpers in canonical "Family, Given" form.
+         * Without it — records written before the column existed — the flat string
+         * is split as before and the comma rule applies.
+         */
+        /**
+         * Keep `creators` in step after a plain-text write to author/editor.
+         *
+         * Every writer that edits the flat columns calls this with the values it is
+         * about to store; the canonical list is rebuilt from them, carrying over any
+         * type already declared. Without this the two representations diverge, which
+         * is the failure this column exists to end.
+         */
+        /**
+         * The declared type of a record's creators, as a `;` token list, or '' when
+         * nothing has been declared. Used to preselect the metabox control.
+         */
+        /** Options for the metabox creator-type control. */
+        private function author_type_options( string $current ) : string {
+            $choices = [
+                ''             => __( 'Not specified', 'citation-reference-manager' ),
+                'person'       => __( 'Person', 'citation-reference-manager' ),
+                'organization' => __( 'Organization', 'citation-reference-manager' ),
+            ];
+            // Only offered when the record already holds a mixed list, so choosing
+            // it is a no-op rather than a way to create one from a single control.
+            if ( $current === 'mixed' ) {
+                $choices['mixed'] = __( 'Mixed — edit in the Library', 'citation-reference-manager' );
+            }
+            $out = '';
+            foreach ( $choices as $val => $label ) {
+                $out .= sprintf(
+                    '<option value="%s"%s>%s</option>',
+                    esc_attr( $val ),
+                    selected( $current, $val, false ),
+                    esc_html( $label )
+                );
+            }
+            return $out;
+        }
+
+        /**
+         * Repeat a single declared type once per creator in a `;`-separated field.
+         *
+         * One control describes a whole field, so the choice applies to every name
+         * in it. Returns '' when nothing was chosen, which leaves that role alone.
+         */
+        private function broadcast_type( string $type, string $names ) : string {
+            if ( $type === '' ) {
                 return '';
             }
-            $parts = array_filter( array_map( 'trim', preg_split( '/\\s*;\\s*/', $raw ) ) );
+            $count = count( array_filter( array_map( 'trim', preg_split( '/\\s*;\\s*/', $names ) ) ) );
+            return implode( ';', array_fill( 0, max( 1, $count ), $type ) );
+        }
+
+        private function declared_types( $row, string $role = 'author' ) : string {
+            $raw = json_decode( (string) ($row->creators ?? ''), true );
+            if ( !is_array( $raw ) ) {
+                return '';
+            }
+            $out = [];
+            foreach ( $raw as $c ) {
+                if ( !is_array( $c ) ) {
+                    continue;
+                }
+                if ( (( ($c['role'] ?? 'author') === 'editor' ? 'editor' : 'author' )) !== $role ) {
+                    continue;
+                }
+                $out[] = ( !empty( $c['type'] ) ? (string) $c['type'] : '' );
+            }
+            // A mixed list cannot be shown in a single control; report it as such so
+            // the form can say so instead of silently flattening it.
+            $set = array_unique( $out );
+            if ( count( $set ) === 1 && $out ) {
+                return (string) reset( $set );
+            }
+            return ( $out ? 'mixed' : '' );
+        }
+
+        /**
+         * Rows preloaded for a batch of sync_creators() calls, keyed by uuid.
+         *
+         * Saving a post syncs every reference it cites. Left alone that is one
+         * SELECT per citation; preload_creator_rows() fetches them in a single
+         * query and sync_creators() reads from here instead.
+         */
+        private $creator_row_cache = null;
+
+        /** Fetch the current state of many references at once. */
+        private function preload_creator_rows( array $uuids ) : void {
+            $uuids = array_values( array_unique( array_filter( $uuids ) ) );
+            if ( !$uuids ) {
+                $this->creator_row_cache = [];
+                return;
+            }
+            global $wpdb;
+            $t = $wpdb->prefix . self::TABLE;
+            $placeholders = implode( ', ', array_fill( 0, count( $uuids ), '%s' ) );
+            $rows = $wpdb->get_results( $wpdb->prepare( "SELECT uuid, author, editor, creators FROM `{$t}` WHERE uuid IN ({$placeholders})", $uuids ), ARRAY_A );
+            $this->creator_row_cache = [];
+            foreach ( (array) $rows as $row ) {
+                $this->creator_row_cache[$row['uuid']] = $row;
+            }
+        }
+
+        /** Drop the preloaded rows once a batch is finished. */
+        private function clear_creator_rows() : void {
+            $this->creator_row_cache = null;
+        }
+
+        private function sync_creators(
+            string $uuid,
+            array &$data,
+            string $author_type = '',
+            string $editor_type = ''
+        ) : void {
+            if ( !class_exists( 'CiteKit_Reference_Schema' ) ) {
+                return;
+            }
+            $declared = $author_type !== '' || $editor_type !== '';
+            if ( !$declared && !array_key_exists( 'author', $data ) && !array_key_exists( 'editor', $data ) ) {
+                return;
+            }
+            global $wpdb;
+            $t = $wpdb->prefix . self::TABLE;
+            if ( is_array( $this->creator_row_cache ) ) {
+                // A row absent from the cache is one that does not exist yet, which
+                // is the same as having no stored values.
+                $row = $this->creator_row_cache[$uuid] ?? [];
+            } else {
+                $row = $wpdb->get_row( $wpdb->prepare( "SELECT author, editor, creators FROM `{$t}` WHERE uuid=%s LIMIT 1", $uuid ), ARRAY_A );
+            }
+            $author = ( array_key_exists( 'author', $data ) ? (string) $data['author'] : (string) ($row['author'] ?? '') );
+            $editor = ( array_key_exists( 'editor', $data ) ? (string) $data['editor'] : (string) ($row['editor'] ?? '') );
+            if ( $declared ) {
+                // A type was chosen in a form: normalize the pair together so the
+                // declaration and the names are read by the same code that reads a
+                // [cite] payload.
+                $res = CiteKit_Reference_Schema::normalize( [
+                    'id'          => $uuid,
+                    'title'       => 'x',
+                    'url'         => 'https://example.invalid',
+                    'author'      => $author,
+                    'editor'      => $editor,
+                    'author_type' => $author_type,
+                    'editor_type' => $editor_type,
+                ], 'form' );
+                $data['creators'] = CiteKit_Reference_Schema::creators_to_json( $res['reference'] );
+                return;
+            }
+            $data['creators'] = CiteKit_Reference_Schema::rebuild_creators( $author, $editor, (string) ($row['creators'] ?? '') );
+        }
+
+        private function format_authors(
+            string $raw,
+            string $style,
+            string $creators_json = '',
+            string $role = 'author'
+        ) : string {
+            $raw = trim( $raw );
+            $parts = [];
+            $orgs = [];
+            $creators = ( $creators_json !== '' && class_exists( 'CiteKit_Reference_Schema' ) ? CiteKit_Reference_Schema::creators_from_json( $creators_json ) : [] );
+            if ( $creators && !empty( $creators[$role] ) ) {
+                foreach ( $creators[$role] as $n ) {
+                    if ( !empty( $n['literal'] ) ) {
+                        $parts[] = $n['literal'];
+                        $orgs[] = true;
+                        continue;
+                    }
+                    $name = trim( (string) ($n['family'] ?? '') );
+                    if ( !empty( $n['given'] ) ) {
+                        $name .= ', ' . $n['given'];
+                    }
+                    if ( !empty( $n['suffix'] ) ) {
+                        $name .= ', ' . $n['suffix'];
+                    }
+                    if ( $name === '' ) {
+                        continue;
+                    }
+                    $parts[] = $name;
+                    $orgs[] = false;
+                }
+            } else {
+                if ( $raw === '' ) {
+                    return '';
+                }
+                $parts = array_values( array_filter( array_map( 'trim', preg_split( '/\\s*;\\s*/', $raw ) ) ) );
+                // No declared types: the comma rule decides, as it did before.
+                foreach ( $parts as $part ) {
+                    $orgs[] = $this->looks_like_organization( $part );
+                }
+            }
             if ( !$parts ) {
                 return '';
             }
+            $this->author_is_org = $orgs;
             if ( $style === 'ieee' ) {
-                $formatted = array_map( [$this, 'author_to_initials_first'], $parts );
+                $formatted = $this->map_creator_names( $parts, 'author_to_initials_first' );
                 return $this->join_authors_oxford( array_map( 'esc_html', $formatted ), 'ieee' );
             }
             if ( $style === 'vancouver' || $style === 'ama' ) {
-                $formatted = array_map( 'esc_html', array_map( [$this, 'author_to_surname_initials'], $parts ) );
+                $formatted = array_map( 'esc_html', $this->map_creator_names( $parts, 'author_to_surname_initials' ) );
                 if ( count( $formatted ) > 6 ) {
                     $keep = ( $style === 'ama' ? 3 : 6 );
                     return implode( ', ', array_slice( $formatted, 0, $keep ) ) . ', et al';
@@ -3501,22 +4357,65 @@ if ( function_exists( 'crm_fs' ) ) {
                 return implode( ', ', $formatted );
             }
             if ( $style === 'apa' ) {
-                $formatted = array_map( [$this, 'author_to_initials_last'], $parts );
+                $formatted = $this->map_creator_names( $parts, 'author_to_initials_last' );
                 return $this->join_authors_oxford( array_map( 'esc_html', $formatted ), 'apa' );
             }
             if ( $style === 'chicago-note' ) {
-                $formatted = array_map( 'esc_html', array_map( [$this, 'normalize_first_last'], $parts ) );
+                $formatted = array_map( 'esc_html', $this->map_creator_names( $parts, 'normalize_first_last' ) );
                 if ( count( $formatted ) >= 4 ) {
                     return $formatted[0] . ' et al.';
                 }
                 return $this->join_authors_oxford( $formatted, 'chicago' );
             }
-            $first = $this->normalize_last_first( array_shift( $parts ) );
-            if ( !$parts ) {
+            $inverted = $this->map_creator_names( $parts, 'normalize_last_first' );
+            $natural = $this->map_creator_names( $parts, 'normalize_first_last' );
+            $first = array_shift( $inverted );
+            array_shift( $natural );
+            if ( !$natural ) {
                 return esc_html( $first );
             }
-            $rest = array_map( [$this, 'normalize_first_last'], $parts );
-            return $this->join_authors_oxford( array_map( 'esc_html', array_merge( [$first], $rest ) ), $style );
+            return $this->join_authors_oxford( array_map( 'esc_html', array_merge( [$first], $natural ) ), $style );
+        }
+
+        /**
+         * Apply a name helper to each creator, leaving organizations untouched.
+         *
+         * A declared organization is never split, inverted or initialised, whatever
+         * the style asks for — there is no family name to move.
+         */
+        private function map_creator_names( array $parts, string $method ) : array {
+            $out = [];
+            foreach ( array_values( $parts ) as $i => $part ) {
+                $out[] = ( !empty( $this->author_is_org[$i] ) ? $part : $this->{$method}( $part ) );
+            }
+            return $out;
+        }
+
+        /** Per-creator organization flags for the list being formatted. */
+        private $author_is_org = [];
+
+        /**
+         * Multibyte-safe helpers with plain fallbacks.
+         *
+         * mbstring is near-universal but not guaranteed, and an unguarded mb_* call
+         * is a fatal, not a degraded citation. The schema renderer was guarded in
+         * 3.13.1; these are the sites that fix missed. Every mb_* use in this class
+         * goes through here so the guard cannot be forgotten again.
+         */
+        private function mb_cut( string $str, int $start, ?int $len = null ) : string {
+            if ( function_exists( 'mb_substr' ) ) {
+                return ( $len === null ? mb_substr( $str, $start ) : mb_substr( $str, $start, $len ) );
+            }
+            return ( $len === null ? substr( $str, $start ) : substr( $str, $start, $len ) );
+        }
+
+        private function mb_upper( string $str ) : string {
+            return ( function_exists( 'mb_strtoupper' ) ? mb_strtoupper( $str ) : strtoupper( $str ) );
+        }
+
+        /** First character of a word, upper-cased — the initial in every style. */
+        private function initial_of( string $word ) : string {
+            return $this->mb_upper( $this->mb_cut( $word, 0, 1 ) );
         }
 
         private function author_to_initials_last( string $name ) : string {
@@ -3544,7 +4443,7 @@ if ( function_exists( 'crm_fs' ) ) {
                 if ( $b === '' ) {
                     continue;
                 }
-                $initials .= mb_strtoupper( mb_substr( $b, 0, 1 ) ) . '. ';
+                $initials .= $this->initial_of( $b ) . '. ';
             }
             $initials = trim( $initials );
             return ( $initials !== '' ? $last . ', ' . $initials : $last );
@@ -3575,63 +4474,39 @@ if ( function_exists( 'crm_fs' ) ) {
                 if ( $b === '' ) {
                     continue;
                 }
-                $initials .= mb_strtoupper( mb_substr( $b, 0, 1 ) );
+                $initials .= $this->initial_of( $b );
             }
             return ( $initials !== '' ? $last . ' ' . $initials : $last );
         }
 
+        /**
+         * Is this stored author string an organization rather than a person?
+         *
+         * One rule, the same one CiteKit_Reference_Schema uses on the way in: a
+         * comma separates family from given, so a name *without* a comma and with
+         * more than one word is an institutional name and must never be split.
+         * "Citation Style Language" is an organization; "Patashnik, Oren" is a
+         * person. A single token needs no decision — every caller passes it
+         * through untouched.
+         *
+         * This replaced a keyword whitelist (Foundation, Agency, Institute, …),
+         * which could only recognise organizations whose names happened to contain
+         * one of its words and silently mangled the rest into initials.
+         */
         private function looks_like_organization( string $name ) : bool {
             if ( strpos( $name, ',' ) !== false ) {
                 return false;
             }
-            $org_markers = [
-                'Organization',
-                'Organisation',
-                'Association',
-                'University',
-                'College',
-                'Institute',
-                'Foundation',
-                'Government',
-                'Department',
-                'Ministry',
-                'Agency',
-                'Bureau',
-                'Commission',
-                'Committee',
-                'Council',
-                'Society',
-                'Center',
-                'Centre',
-                'Group',
-                'Office',
-                'Authority',
-                'Board',
-                'Service',
-                'Trust',
-                'Inc.',
-                'Inc',
-                'Ltd.',
-                'Ltd',
-                'LLC',
-                'Corp.',
-                'Corp',
-                'Co.',
-                'GmbH',
-                'plc'
-            ];
-            foreach ( $org_markers as $w ) {
-                if ( stripos( $name, $w ) !== false ) {
-                    return true;
-                }
-            }
-            return false;
+            return (bool) preg_match( '/\\s/', $name );
         }
 
         private function normalize_last_first( string $name ) : string {
             $name = trim( $name );
             if ( $name === '' ) {
                 return '';
+            }
+            if ( $this->looks_like_organization( $name ) ) {
+                return $name;
             }
             if ( strpos( $name, ',' ) !== false ) {
                 return $name;
@@ -3649,6 +4524,9 @@ if ( function_exists( 'crm_fs' ) ) {
             if ( $name === '' ) {
                 return '';
             }
+            if ( $this->looks_like_organization( $name ) ) {
+                return $name;
+            }
             if ( strpos( $name, ',' ) === false ) {
                 return $name;
             }
@@ -3664,6 +4542,9 @@ if ( function_exists( 'crm_fs' ) ) {
             if ( $name === '' ) {
                 return '';
             }
+            if ( $this->looks_like_organization( $name ) ) {
+                return $name;
+            }
             if ( strpos( $name, ',' ) !== false ) {
                 $parts = array_map( 'trim', explode( ',', $name, 2 ) );
                 $last = $parts[0];
@@ -3678,7 +4559,7 @@ if ( function_exists( 'crm_fs' ) ) {
                 if ( $b === '' ) {
                     continue;
                 }
-                $initials .= mb_strtoupper( mb_substr( $b, 0, 1 ) ) . '. ';
+                $initials .= $this->initial_of( $b ) . '. ';
             }
             return trim( $initials . $last );
         }
@@ -3710,7 +4591,7 @@ if ( function_exists( 'crm_fs' ) ) {
 
         private function format_note_entry( stdClass $r ) : string {
             $type = ( $r->source_type ?: 'webpage' );
-            $author = $this->format_authors( (string) ($r->author ?? ''), 'chicago-note' );
+            $author = $this->format_authors( (string) ($r->author ?? ''), 'chicago-note', (string) ($r->creators ?? '') );
             $title = esc_html( (string) ($r->title ?? '') );
             $year = esc_html( (string) ($r->year ?? '') );
             $out = '';
@@ -3757,7 +4638,12 @@ if ( function_exists( 'crm_fs' ) ) {
                         $out .= '<em>' . esc_html( $r->journal ) . '</em>';
                     }
                     if ( $r->editor ) {
-                        $out .= ', ed. ' . $this->format_authors( (string) $r->editor, 'chicago-note' );
+                        $out .= ', ed. ' . $this->format_authors(
+                            (string) $r->editor,
+                            'chicago-note',
+                            (string) ($r->creators ?? ''),
+                            'editor'
+                        );
                     }
                     $pub = $this->paren_pub( $r );
                     if ( $pub !== '' ) {
@@ -3916,6 +4802,23 @@ if ( function_exists( 'crm_fs' ) ) {
                     }
                     $out .= $link;
                     break;
+                // Web family — video, social posts, wiki articles, code repos. They
+                // behave like a web page but carry a container (channel, platform,
+                // wiki or host) that identifies where the source lives, which the
+                // plain web-page branch below has no reason to print.
+                case 'video':
+                case 'social':
+                case 'wiki':
+                case 'code':
+                    $out .= '<em>' . $title . '</em>. ';
+                    if ( $r->journal ) {
+                        $out .= esc_html( $r->journal ) . '. ';
+                    }
+                    if ( $r->version ) {
+                        $out .= esc_html( $r->version ) . '. ';
+                    }
+                    $out .= $link;
+                    break;
                 default:
                     $out .= '<em>' . $title . '</em>. ' . $link;
             }
@@ -4007,6 +4910,23 @@ if ( function_exists( 'crm_fs' ) ) {
                     }
                     if ( $year ) {
                         $out .= $year . '. ';
+                    }
+                    $out .= $link;
+                    break;
+                // Web family — video, social posts, wiki articles, code repos. They
+                // behave like a web page but carry a container (channel, platform,
+                // wiki or host) that identifies where the source lives, which the
+                // plain web-page branch below has no reason to print.
+                case 'video':
+                case 'social':
+                case 'wiki':
+                case 'code':
+                    $out .= '&ldquo;' . $title . '.&rdquo; ';
+                    if ( $r->journal ) {
+                        $out .= '<em>' . esc_html( $r->journal ) . '</em>, ';
+                    }
+                    if ( $year ) {
+                        $out .= $year . ', ';
                     }
                     $out .= $link;
                     break;
@@ -4359,6 +5279,23 @@ if ( function_exists( 'crm_fs' ) ) {
                         $out .= $this->editors_phrase( $r->editor, 'ieee' ) . ' ';
                     }
                     break;
+                // Web family — video, social posts, wiki articles, code repos. They
+                // behave like a web page but carry a container (channel, platform,
+                // wiki or host) that identifies where the source lives, which the
+                // plain web-page branch below has no reason to print.
+                case 'video':
+                case 'social':
+                case 'wiki':
+                case 'code':
+                    $out .= '&ldquo;' . $title . ',&rdquo; ';
+                    if ( $r->journal ) {
+                        $out .= '<em>' . esc_html( $r->journal ) . '</em>. ';
+                    }
+                    if ( $year ) {
+                        $out .= $year . '. ';
+                    }
+                    $out .= '[Online]. Available: ' . $link;
+                    break;
                 default:
                     $out .= '&ldquo;' . $title . ',&rdquo; ';
                     if ( $year ) {
@@ -4446,6 +5383,23 @@ if ( function_exists( 'crm_fs' ) ) {
                         $out .= ' p. ' . esc_html( $r->pages ) . '.';
                     }
                     $out .= ' ' . $link;
+                    break;
+                // Web family — video, social posts, wiki articles, code repos. They
+                // behave like a web page but carry a container (channel, platform,
+                // wiki or host) that identifies where the source lives, which the
+                // plain web-page branch below has no reason to print.
+                case 'video':
+                case 'social':
+                case 'wiki':
+                case 'code':
+                    $out .= $title . '. ';
+                    if ( $r->journal ) {
+                        $out .= esc_html( $r->journal ) . '. ';
+                    }
+                    if ( $year ) {
+                        $out .= $year . '. ';
+                    }
+                    $out .= $link;
                     break;
                 default:
                     $out .= $title . '. ';
@@ -4535,6 +5489,23 @@ if ( function_exists( 'crm_fs' ) ) {
                     }
                     $out .= '. ' . $link;
                     break;
+                // Web family — video, social posts, wiki articles, code repos. They
+                // behave like a web page but carry a container (channel, platform,
+                // wiki or host) that identifies where the source lives, which the
+                // plain web-page branch below has no reason to print.
+                case 'video':
+                case 'social':
+                case 'wiki':
+                case 'code':
+                    $out .= $title . '. ';
+                    if ( $r->journal ) {
+                        $out .= esc_html( $r->journal ) . '. ';
+                    }
+                    if ( $year ) {
+                        $out .= $year . '. ';
+                    }
+                    $out .= $link;
+                    break;
                 default:
                     $out .= $title . '. ';
                     if ( $year ) {
@@ -4561,6 +5532,14 @@ if ( function_exists( 'crm_fs' ) ) {
     require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-interop.php';
     new CiteKit_Interop(CiteKit_Manager::instance());
     // [cite] payload ingestion (seeds the library at save time, never at render).
+    // Free, alongside the Glossary it describes: a glossary that emits no
+    // structured data is a glossary with its point removed, and the feature is
+    // un-gated, so its markup is too.
+    require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-glossary-schema.php';
+    CiteKit_Glossary_Schema::instance();
     require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-cite-ingest.php';
     new CiteKit_Cite_Ingest(CiteKit_Manager::instance());
+    // Glossary — structured terminology alongside references (own table, own admin page).
+    require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-glossary.php';
+    CiteKit_Glossary::instance();
 }

@@ -149,11 +149,12 @@ $crm_upgrade  = function_exists( 'crm_fs' ) ? crm_fs()->get_upgrade_url() : '#';
       <h2 class="feat-title">CiteKit Premium for serious publishers</h2>
       <ul class="features">
         <li><span class="fn">[1]</span><div><h3>Custom Citation Style Builder</h3><p>Build your own in-text and bibliography formats &mdash; author order, punctuation, italics, separators &mdash; with a live preview. Apply it site-wide, to one post type, or to a single post.</p></div></li>
-        <li><span class="fn">[2]</span><div><h3>Global citation editing</h3><p>Edit a reference straight from your Reference Library and the change propagates to every post that cites it &mdash; fix an author, title, or URL in one place, without opening a single post.</p></div></li>
-        <li><span class="fn">[3]</span><div><h3>In-post reference search</h3><p>Search your Reference Library and insert a predefined reference right from the post editor &mdash; pick from sources you&rsquo;ve already added instead of re-entering them.</p></div></li>
-        <li><span class="fn">[4]</span><div><h3>Custom post type support</h3><p>Use CiteKit on all posts, pages, and custom post types &mdash; products, reviews, docs, courses, or your own &mdash; and apply a custom-built citation style per post.</p></div></li>
-        <li><span class="fn">[5]</span><div><h3>Citation metadata</h3><p>Output <code>schema.org</code> / JSON-LD data for every cited source, so search engines and reference tools can read, verify, and credit them &mdash; structured data that helps your SEO.</p></div></li>
-        <li><span class="fn">[6]</span><div><h3>Rich footnotes &amp; tooltips</h3><p>A native rich footnote and tooltip editor &mdash; add formatting, links, lists, images, alt text, and captions directly in WordPress, without writing custom markup.</p></div></li>
+        <li><span class="fn">[2]</span><div><h3>Multi-style switching</h3><p>Give any post its own citation style &mdash; APA on one article, MLA on another &mdash; instead of one style for the whole site. Set it in the post editor or on the bibliography.</p></div></li>
+        <li><span class="fn">[3]</span><div><h3>Global citation editing</h3><p>Edit a reference straight from your Reference Library and the change propagates to every post that cites it &mdash; fix an author, title, or URL in one place, without opening a single post.</p></div></li>
+        <li><span class="fn">[4]</span><div><h3>In-post reference search</h3><p>Search your Reference Library and insert a predefined reference right from the post editor &mdash; pick from sources you&rsquo;ve already added instead of re-entering them.</p></div></li>
+        <li><span class="fn">[5]</span><div><h3>Custom post type support</h3><p>Use CiteKit on all posts, pages, and custom post types &mdash; products, reviews, docs, courses, or your own &mdash; and apply a custom-built citation style per post.</p></div></li>
+        <li><span class="fn">[6]</span><div><h3>Citation metadata</h3><p>Output <code>schema.org</code> / JSON-LD data for every cited source, so search engines and reference tools can read, verify, and credit them &mdash; structured data that helps your SEO.</p></div></li>
+        <li><span class="fn">[7]</span><div><h3>Rich footnotes &amp; tooltips</h3><p>A native rich footnote and tooltip editor &mdash; add formatting, links, lists, images, alt text, and captions directly in WordPress, without writing custom markup.</p></div></li>
       </ul>
 
     </div>

@@ -33,14 +33,14 @@ final class CiteKit_Reference_Schema {
 
 	/** Canonical bibliographic fields (v1). */
 	const FIELDS = [
-		'id', 'type', 'author', 'editor', 'title', 'container', 'publisher', 'place',
+		'id', 'type', 'author', 'author_type', 'editor', 'editor_type', 'title', 'container', 'publisher', 'place',
 		'year', 'date', 'accessed', 'volume', 'issue', 'pages', 'edition', 'number',
 		'genre', 'version', 'doi', 'isbn', 'issn', 'pmid', 'url', 'language', 'note',
 	];
 
 	/** Attributes [cite] officially accepts (issn/note/journal are not taught). */
 	const CITE_ATTRS = [
-		'id', 'type', 'author', 'editor', 'title', 'container', 'publisher', 'place',
+		'id', 'type', 'author', 'author_type', 'editor', 'editor_type', 'title', 'container', 'publisher', 'place',
 		'year', 'date', 'accessed', 'volume', 'issue', 'pages', 'edition', 'number',
 		'genre', 'version', 'doi', 'isbn', 'pmid', 'url', 'language',
 	];
@@ -60,6 +60,10 @@ final class CiteKit_Reference_Schema {
 		'dataset'  => 'dataset',
 		'standard' => 'standard',
 		'ai'       => 'ai',
+		'video'    => 'video',
+		'social'   => 'social',
+		'wiki'     => 'wiki',
+		'code'     => 'code',
 	];
 
 	/** Stored slug => canonical type (includes legacy slugs typed directly). */
@@ -74,6 +78,10 @@ final class CiteKit_Reference_Schema {
 		'dataset'         => 'dataset',
 		'standard'        => 'standard',
 		'ai'              => 'ai',
+		'video'           => 'video',
+		'social'          => 'social',
+		'wiki'            => 'wiki',
+		'code'            => 'code',
 	];
 
 	/** Canonical type => CSL item type. */
@@ -88,6 +96,10 @@ final class CiteKit_Reference_Schema {
 		'dataset'  => 'dataset',
 		'standard' => 'standard',
 		'ai'       => 'webpage',
+		'video'    => 'motion_picture',
+		'social'   => 'post',
+		'wiki'     => 'entry-encyclopedia',
+		'code'     => 'software',
 	];
 
 	/** CSL item type => canonical type. */
@@ -105,6 +117,12 @@ final class CiteKit_Reference_Schema {
 		'thesis'            => 'thesis',
 		'dataset'           => 'dataset',
 		'standard'          => 'standard',
+		'motion_picture'    => 'video',
+		'broadcast'         => 'video',
+		'post'              => 'social',
+		'entry-encyclopedia' => 'wiki',
+		'entry'             => 'wiki',
+		'software'          => 'code',
 	];
 
 	/** Canonical field => storage column (only where the names differ). */
@@ -162,6 +180,10 @@ final class CiteKit_Reference_Schema {
 		'dataset'  => [ 'title' ],
 		'standard' => [ 'title' ],
 		'ai'       => [ 'title' ],
+		'video'    => [ 'title', 'url' ],
+		'social'   => [ 'title', 'url' ],
+		'wiki'     => [ 'title', 'url' ],
+		'code'     => [ 'title', 'url' ],
 	];
 
 	/** Recommended-but-optional fields, surfaced as warnings. */
@@ -176,6 +198,10 @@ final class CiteKit_Reference_Schema {
 		'dataset'  => [ 'author', 'year', 'publisher' ],
 		'standard' => [ 'year', 'number' ],
 		'ai'       => [ 'author', 'year', 'version' ],
+		'video'    => [ 'author', 'date', 'container' ],
+		'social'   => [ 'author', 'date', 'container' ],
+		'wiki'     => [ 'container', 'version', 'accessed' ],
+		'code'     => [ 'author', 'container', 'version' ],
 	];
 
 	/* ================================================================
@@ -243,14 +269,73 @@ final class CiteKit_Reference_Schema {
 		}
 		$ref['type'] = $type;
 
+		/* -- 3a. Creator types ------------------------------------------ */
+		foreach ( [ 'author_type', 'editor_type' ] as $key ) {
+			if ( ! isset( $resolved[ $key ] ) || trim( (string) $resolved[ $key ] ) === '' ) continue;
+			foreach ( explode( ';', (string) $resolved[ $key ] ) as $tok ) {
+				$tok = strtolower( trim( $tok ) );
+				if ( $tok === '' || $tok === 'person' || $tok === 'organization' ) continue;
+				$errors[] = self::issue(
+					'INVALID_TYPE', $key,
+					sprintf( 'Unknown creator type "%s". Use person or organization.', $tok )
+				);
+			}
+		}
+
 		/* -- 3. Contributors ------------------------------------------- */
 		foreach ( [ 'author', 'editor' ] as $role ) {
 			if ( ! isset( $resolved[ $role ] ) ) continue;
-			$parsed = self::parse_contributors( $resolved[ $role ], $channel === 'shortcode' );
+
+			// author_type="organization" answers the exact question the strict
+			// ambiguity check exists to ask, so a declared list disarms it.
+			$declared = self::type_tokens( (string) ( $resolved[ $role . '_type' ] ?? '' ) );
+			$strict   = ( $channel === 'shortcode' ) && ! $declared;
+
+			$parsed = self::parse_contributors( $resolved[ $role ], $strict );
 			foreach ( $parsed['errors'] as $e ) {
 				$errors[] = self::issue( 'AMBIGUOUS_CONTRIBUTOR', $role, $e );
 			}
-			if ( $parsed['names'] ) $ref[ $role ] = $parsed['names'];
+			if ( ! $parsed['names'] ) continue;
+
+			$names = $parsed['names'];
+
+			if ( $declared ) {
+				if ( count( $declared ) > count( $names ) ) {
+					$errors[] = self::issue(
+						'TYPE_COUNT_MISMATCH', $role . '_type',
+						sprintf( '%s_type lists more entries than %s does.', $role, $role )
+					);
+				}
+				foreach ( $names as $i => $n ) {
+					$tok = $declared[ $i ] ?? '';
+					if ( $tok === 'organization' ) {
+						// Keep the whole name intact — including any comma the
+						// parser read as a family/given split.
+						$whole = ! empty( $n['literal'] )
+							? $n['literal']
+							: trim( ( $n['family'] ?? '' ) . ( ! empty( $n['given'] ) ? ', ' . $n['given'] : '' ) );
+						$names[ $i ] = [ 'literal' => $whole ];
+					} elseif ( $tok === 'person' && ! empty( $n['literal'] ) ) {
+						// Declared a person but written without a comma: take
+						// the last word as the family name. Safe only because
+						// the type is declared — this is not a guess about
+						// whether it is a person, only about where it splits.
+						$words  = preg_split( '/\s+/', trim( $n['literal'] ) );
+						$family = array_pop( $words );
+						$p      = [ 'family' => $family ];
+						if ( $words ) $p['given'] = implode( ' ', $words );
+						$names[ $i ] = $p;
+						if ( $words ) {
+							$warnings[] = self::issue(
+								'INFERRED_FAMILY_NAME', $role,
+								sprintf( 'Read "%s" as the family name in "%s". Write it as "Family, Given" to be certain.', $family, $n['literal'] )
+							);
+						}
+					}
+				}
+			}
+
+			$ref[ $role ] = $names;
 		}
 
 		/* -- 4. Dates --------------------------------------------------- */
@@ -366,6 +451,176 @@ final class CiteKit_Reference_Schema {
 	 * "literal:" marks an organization, "\;" escapes a literal semicolon.
 	 * A multi-word name with no comma and no literal: is ambiguous.
 	 */
+	/* ================================================================
+	 * CREATORS  — the canonical credited list
+	 * ================================================================
+	 * One JSON document holds every creator with its own role and type:
+	 *
+	 *   [ { "role":"author", "type":"organization", "name":"Acme Institute" },
+	 *     { "role":"author", "type":"person", "family":"James", "given":"Jordan" } ]
+	 *
+	 * `type` is declared, never guessed. An entry with no type is
+	 * unclassified, which is not the same as person: unclassified falls back
+	 * to the comma rule, so records written before this column existed render
+	 * exactly as they always did.
+	 *
+	 * The flat author/editor columns remain as a display copy for the Library
+	 * list, sorting and search. Every writer regenerates them from here.
+	 */
+
+	/**
+	 * Split an author_type="…" / editor_type="…" attribute into index-keyed
+	 * tokens. Only person and organization are recognised; an empty slot means
+	 * "not declared" and leaves that creator to the comma rule.
+	 */
+	public static function type_tokens( string $raw ): array {
+		if ( trim( $raw ) === '' ) return [];
+		$out = [];
+		foreach ( explode( ';', $raw ) as $i => $tok ) {
+			$tok = strtolower( trim( $tok ) );
+			if ( $tok === 'person' || $tok === 'organization' ) $out[ $i ] = $tok;
+		}
+		return $out;
+	}
+
+	/**
+	 * Rebuild the canonical list after a writer changed the flat author/editor
+	 * strings without supplying types.
+	 *
+	 * The metabox, the Library form and the inline endpoints all edit plain
+	 * text. Leaving `creators` untouched would let the two disagree; discarding
+	 * it would silently un-type a record every time someone fixed a typo. So the
+	 * list is rebuilt from the new text, and a previously declared type is
+	 * carried over when the creator count is unchanged — an edit in place keeps
+	 * its classification, adding or removing a creator drops back to
+	 * unclassified for the affected role.
+	 */
+	public static function rebuild_creators( string $author, string $editor, string $previous = '' ): string {
+		$prev = self::creators_from_json( $previous );
+		$out  = [];
+
+		foreach ( [ 'author' => $author, 'editor' => $editor ] as $role => $raw ) {
+			$names = self::parse_contributors( $raw )['names'];
+			if ( ! $names ) continue;
+
+			$was    = $prev[ $role ] ?? [];
+			$carry  = $was && count( $was ) === count( $names );
+
+			foreach ( $names as $i => $n ) {
+				// Only a previously declared type is carried forward. Without
+				// one the entry is stored untyped — the comma rule still
+				// decides how it renders, but a guess is never recorded as
+				// though someone had answered the question.
+				if ( ! $carry ) {
+					$out[] = [
+						'role' => $role,
+						'name' => self::contributors_to_string( [ $n ] ),
+					];
+					continue;
+				}
+
+				$was_org = ! empty( $was[ $i ]['literal'] );
+				if ( $was_org ) {
+					$whole = ! empty( $n['literal'] )
+						? $n['literal']
+						: trim( ( $n['family'] ?? '' ) . ( ! empty( $n['given'] ) ? ', ' . $n['given'] : '' ) );
+					$out[] = [ 'role' => $role, 'type' => 'organization', 'name' => $whole ];
+					continue;
+				}
+
+				if ( ! empty( $n['literal'] ) ) {
+					$bits   = array_map( 'trim', explode( ',', (string) $n['literal'] ) );
+					$family = array_shift( $bits );
+					$given  = array_shift( $bits ) ?? '';
+					$entry  = [ 'role' => $role, 'type' => 'person', 'family' => $family ];
+					if ( $given !== '' ) $entry['given'] = $given;
+					$out[] = $entry;
+					continue;
+				}
+
+				$entry = [ 'role' => $role, 'type' => 'person', 'family' => (string) ( $n['family'] ?? '' ) ];
+				if ( ! empty( $n['given'] )  ) $entry['given']  = $n['given'];
+				if ( ! empty( $n['suffix'] ) ) $entry['suffix'] = $n['suffix'];
+				$out[] = $entry;
+			}
+		}
+
+		return $out ? (string) wp_json_encode( $out ) : '';
+	}
+
+	/** Build the canonical creator list from normalized author/editor arrays. */
+	public static function creators_to_json( array $ref ): string {
+		$out = [];
+		foreach ( [ 'author', 'editor' ] as $role ) {
+			foreach ( (array) ( $ref[ $role ] ?? [] ) as $n ) {
+				if ( ! is_array( $n ) ) continue;
+				$entry = [ 'role' => $role ];
+
+				if ( ! empty( $n['literal'] ) ) {
+					$entry['type'] = 'organization';
+					$entry['name'] = (string) $n['literal'];
+				} else {
+					$family = trim( (string) ( $n['family'] ?? '' ) );
+					$given  = trim( (string) ( $n['given']  ?? '' ) );
+					$suffix = trim( (string) ( $n['suffix'] ?? '' ) );
+					if ( $family === '' && $given === '' ) continue;
+					// A name split into parts is a person by construction.
+					$entry['type']   = 'person';
+					$entry['family'] = $family;
+					if ( $given  !== '' ) $entry['given']  = $given;
+					if ( $suffix !== '' ) $entry['suffix'] = $suffix;
+				}
+				$out[] = $entry;
+			}
+		}
+		return $out ? (string) wp_json_encode( $out ) : '';
+	}
+
+	/**
+	 * Read the canonical list back into per-role name arrays in the CSL shape
+	 * the renderers consume. Returns [] when the column is empty or unusable,
+	 * so callers fall back to parsing the flat string.
+	 */
+	public static function creators_from_json( string $raw ): array {
+		$raw = trim( $raw );
+		if ( $raw === '' ) return [];
+
+		$data = json_decode( $raw, true );
+		if ( ! is_array( $data ) ) return [];
+
+		$out = [ 'author' => [], 'editor' => [] ];
+		foreach ( $data as $c ) {
+			if ( ! is_array( $c ) ) continue;
+			$role = ( ( $c['role'] ?? 'author' ) === 'editor' ) ? 'editor' : 'author';
+			$type = strtolower( (string) ( $c['type'] ?? '' ) );
+			$name = trim( (string) ( $c['name'] ?? '' ) );
+
+			if ( $type === 'organization' ) {
+				if ( $name !== '' ) $out[ $role ][] = [ 'literal' => $name ];
+				continue;
+			}
+
+			$family = trim( (string) ( $c['family'] ?? '' ) );
+			$given  = trim( (string) ( $c['given']  ?? '' ) );
+			$suffix = trim( (string) ( $c['suffix'] ?? '' ) );
+
+			// Unclassified with only a bare name: hand it to the comma rule
+			// rather than inventing a split.
+			if ( $family === '' && $given === '' ) {
+				if ( $name === '' ) continue;
+				$parsed = self::parse_contributors( $name )['names'];
+				foreach ( $parsed as $n ) $out[ $role ][] = $n;
+				continue;
+			}
+
+			$n = [ 'family' => $family ];
+			if ( $given  !== '' ) $n['given']  = $given;
+			if ( $suffix !== '' ) $n['suffix'] = $suffix;
+			$out[ $role ][] = $n;
+		}
+		return $out;
+	}
+
 	public static function parse_contributors( $raw, bool $strict = false ): array {
 		if ( is_array( $raw ) ) {
 			// Already structured (e.g. from CSL) — pass through, trimmed.
@@ -417,8 +672,8 @@ final class CiteKit_Reference_Schema {
 			if ( preg_match( '/\s/', $part ) ) {
 				if ( $strict ) {
 					$errors[] = sprintf(
-						'Ambiguous contributor "%s". Use literal:%s for an organization, or Family, Given for a person.',
-						$part, $part
+						'Ambiguous contributor "%s". Add author_type="organization", or write it as "Family, Given" for a person.',
+						$part
 					);
 					continue;
 				}
@@ -654,6 +909,7 @@ final class CiteKit_Reference_Schema {
 			'source_type' => self::TYPE_TO_STORAGE[ $type ] ?? 'webpage',
 			'author'      => self::contributors_to_string( $ref['author'] ?? [] ),
 			'editor'      => self::contributors_to_string( $ref['editor'] ?? [] ),
+			'creators'    => self::creators_to_json( $ref ),
 			'title'       => (string) ( $ref['title'] ?? '' ),
 			'journal'     => (string) ( $ref['container'] ?? '' ),   // canonical container
 			'publisher'   => (string) ( $ref['publisher'] ?? '' ),
@@ -694,13 +950,16 @@ final class CiteKit_Reference_Schema {
 		$version = $g( 'version' );
 		if ( $version === '' && $type === 'ai' ) $version = $g( 'model' );
 
+		// creators is the source of truth; author/editor are its display copy.
+		$creators = self::creators_from_json( $g( 'creators' ) );
+
 		$ref = [
 			'schema_version' => self::SCHEMA_VERSION,
 			'id'             => $g( 'uuid' ),
 			'type'           => $type,
 			'title'          => $g( 'title' ),
-			'author'         => self::parse_contributors( $g( 'author' ) )['names'],
-			'editor'         => self::parse_contributors( $g( 'editor' ) )['names'],
+			'author'         => $creators ? $creators['author'] : self::parse_contributors( $g( 'author' ) )['names'],
+			'editor'         => $creators ? $creators['editor'] : self::parse_contributors( $g( 'editor' ) )['names'],
 			'container'      => $g( 'journal' ),
 			'publisher'      => $g( 'publisher' ),
 			'place'          => $g( 'place' ),

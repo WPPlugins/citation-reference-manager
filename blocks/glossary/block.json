@@ -1,0 +1,44 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/block.json",
+	"apiVersion": 3,
+	"name": "citekit/glossary",
+	"version": "1.0.0",
+	"title": "Glossary by CiteKit",
+	"category": "citekit",
+	"icon": "book",
+	"description": "Display your CiteKit glossary terms and definitions. Show every term or narrow the list to a single concept.",
+	"keywords": [
+		"glossary",
+		"terms",
+		"definitions",
+		"definition list",
+		"vocabulary",
+		"terminology"
+	],
+	"textdomain": "reference-manager",
+	"attributes": {
+		"view": {
+			"type": "string",
+			"default": "terms"
+		},
+		"group": {
+			"type": "string",
+			"default": "alphabetical"
+		},
+		"concept": {
+			"type": "string",
+			"default": ""
+		},
+		"examples": {
+			"type": "boolean",
+			"default": true
+		}
+	},
+	"supports": {
+		"html": false,
+		"multiple": false,
+		"inserter": true
+	},
+	"editorScript": "citekit-block-glossary-editor",
+	"viewScript": false
+}

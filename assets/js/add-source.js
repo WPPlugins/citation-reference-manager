@@ -53,8 +53,8 @@
 	var FIELDS_BY_TYPE = {
 		'webpage':         [],
 		'journal-article': [ 'journal', 'journal_abbrev', 'volume', 'issue', 'pages', 'doi' ],
-		'book':            [ 'editor', 'publisher', 'place', 'edition' ],
-		'chapter':         [ 'editor', 'journal', 'publisher', 'place', 'pages', 'edition' ],
+		'book':            [ 'editor', 'editor_type', 'publisher', 'place', 'edition' ],
+		'chapter':         [ 'editor', 'editor_type', 'journal', 'publisher', 'place', 'pages', 'edition' ],
 		'report':          [ 'publisher', 'place' ],
 		'news':            [ 'journal' ],
 		'thesis':          [ 'publisher', 'place' ],
@@ -70,10 +70,14 @@
 		publisher:      'Publisher',
 		place:          'Place',
 		editor:         'Editor(s)',
+		editor_type:    'Editor type',
 		edition:        'Edition',
 		doi:            'DOI',
 		model:          'Model',
 		prompt:         'Prompt',
+		version:        'Version / revision',
+		number:         'Number',
+		genre:          'Genre / format',
 		accessed:       'Date accessed'
 	};
 
@@ -85,7 +89,13 @@
 		[ 'report',          'Report' ],
 		[ 'news',            'News article' ],
 		[ 'thesis',          'Thesis' ],
-		[ 'ai',              'AI / LLM' ]
+		[ 'ai',              'AI / LLM' ],
+		[ 'dataset',         'Dataset' ],
+		[ 'standard',        'Standard' ],
+		[ 'video',           'Video' ],
+		[ 'social',          'Social post' ],
+		[ 'wiki',            'Wiki article' ],
+		[ 'code',            'Code repository' ]
 	];
 
 	/* Map a fetched meta object → the plugin reference field shape. */
@@ -114,8 +124,12 @@
 			publisher:      m.publisher || m.site_name || '',
 			place:          m.city || m.place || '',
 			editor:         '',
+			editor_type:    '',
 			edition:        '',
-			doi:            m.doi || ''
+			doi:            m.doi || '',
+			version:        m.version || '',
+			number:         m.number || '',
+			genre:          m.genre || ''
 		};
 	}
 
@@ -134,10 +148,19 @@
 		wrap.setAttribute( 'aria-label', 'Add source' );
 		wrap.setAttribute( 'aria-modal', 'true' );
 
+		var TYPE_SELECT =
+			'<option value="">Not specified</option>' +
+			'<option value="person">Person</option>' +
+			'<option value="organization">Organization</option>';
+
 		var extraHtml = Object.keys( EXTRA_LABELS ).map( function ( k ) {
+			// The creator-type fields are a fixed choice, not free text.
+			var control = ( k === 'editor_type' )
+				? '<select class="ck-as-inp" data-field="' + k + '">' + TYPE_SELECT + '</select>'
+				: '<input type="text" class="ck-as-inp" data-field="' + k + '">';
 			return '<div class="ck-as-field ck-as-x" data-field-wrap="' + k + '" hidden>' +
 				'<label>' + esc( EXTRA_LABELS[ k ] ) + '</label>' +
-				'<input type="text" class="ck-as-inp" data-field="' + k + '">' +
+				control +
 			'</div>';
 		} ).join( '' );
 
@@ -225,6 +248,12 @@
 					'<div class="ck-as-review-h">Details</div>' +
 					'<div class="ck-as-field"><label>Source type</label><select class="ck-as-inp" data-field="source_type">' + typeOpts + '</select></div>' +
 					'<div class="ck-as-field"><label>Author(s) <span class="ck-as-opt">(semicolon-separated: Smith, J.; Doe, A.)</span></label><input type="text" class="ck-as-inp" data-field="author"></div>' +
+					'<div class="ck-as-field"><label>Author type <span class="ck-as-opt">(a comma marks a person: Smith, Jane)</span></label>' +
+					'<select class="ck-as-inp" data-field="author_type">' +
+					'<option value="">Not specified</option>' +
+					'<option value="person">Person</option>' +
+					'<option value="organization">Organization</option>' +
+					'</select></div>' +
 					'<div class="ck-as-field"><label>Title</label><input type="text" class="ck-as-inp" data-field="title"></div>' +
 					'<div class="ck-as-row2">' +
 						'<div class="ck-as-field"><label>Year</label><input type="text" class="ck-as-inp" data-field="year"></div>' +
@@ -281,10 +310,10 @@
 
 	function fillReview( f ) {
 		f = f || {};
-		[ 'source_type', 'author', 'title', 'year', 'url',
+		[ 'source_type', 'author', 'author_type', 'title', 'year', 'url',
 		  'journal', 'journal_abbrev', 'volume', 'issue', 'pages',
-		  'publisher', 'place', 'editor', 'edition', 'doi',
-		  'model', 'prompt', 'accessed' ].forEach( function ( k ) {
+		  'publisher', 'place', 'editor', 'editor_type', 'edition', 'doi',
+		  'model', 'prompt', 'accessed', 'version', 'number', 'genre' ].forEach( function ( k ) {
 			setField( k, f[ k ] || ( k === 'source_type' ? 'webpage' : '' ) );
 		} );
 		applyTypeVisibility();
@@ -294,6 +323,7 @@
 		return {
 			source_type:    getField( 'source_type' ) || 'webpage',
 			author:         getField( 'author' ),
+			author_type:    getField( 'author_type' ),
 			title:          getField( 'title' ),
 			year:           getField( 'year' ),
 			url:            getField( 'url' ),
@@ -305,11 +335,15 @@
 			publisher:      getField( 'publisher' ),
 			place:          getField( 'place' ),
 			editor:         getField( 'editor' ),
+			editor_type:    getField( 'editor_type' ),
 			edition:        getField( 'edition' ),
 			doi:            getField( 'doi' ),
 			model:          getField( 'model' ),
 			prompt:         getField( 'prompt' ),
-			accessed:       getField( 'accessed' )
+			accessed:       getField( 'accessed' ),
+			version:        getField( 'version' ),
+			number:         getField( 'number' ),
+			genre:          getField( 'genre' )
 		};
 	}
 
@@ -385,7 +419,7 @@
 			if ( ! items.length ) { if ( box ) box.innerHTML = '<div class="ck-as-hint">No matches found.</div>'; return; }
 			SEARCH_ITEMS = items;
 			box.innerHTML = items.map( function ( r, i ) {
-				var meta = ( ( r.authors || [] ).join( '; ' ) ) + ( r.year ? ' \u00b7 ' + r.year : '' ) + ( r.journal ? ' \u00b7 ' + esc( r.journal ) : '' );
+				var meta = ( ( r.authors || [] ).join( '; ' ) ) + ( r.year ? ' \u00b7 ' + r.year : '' ) + ( r.journal ? ' \u00b7 ' + r.journal : '' ); // escaped once, below
 				return '<button type="button" class="ck-as-result" data-pick="' + i + '">' +
 					'<span class="ck-as-result-t">' + esc( r.title || 'Untitled' ) + '</span>' +
 					'<span class="ck-as-result-m">' + esc( meta ) + '</span></button>';
@@ -419,6 +453,7 @@
 		fillReview( {
 			source_type: 'ai',
 			author:      company,
+			author_type: 'organization',
 			title:       tool,
 			model:       model,
 			year:        yr,
@@ -450,9 +485,9 @@
 		body.set( 'action', 'citekit_save_citation' );
 		body.set( 'nonce', cfg().box_nonce || '' );
 		body.set( 'uuid', uuid );
-		[ 'author', 'title', 'year', 'url', 'source_type', 'journal', 'journal_abbrev',
-		  'volume', 'issue', 'pages', 'publisher', 'place', 'editor', 'edition', 'doi',
-		  'model', 'prompt', 'accessed' ].forEach( function ( k ) {
+		[ 'author', 'author_type', 'title', 'year', 'url', 'source_type', 'journal', 'journal_abbrev',
+		  'volume', 'issue', 'pages', 'publisher', 'place', 'editor', 'editor_type', 'edition', 'doi',
+		  'model', 'prompt', 'accessed', 'version', 'number', 'genre' ].forEach( function ( k ) {
 			body.set( k, f[ k ] || '' );
 		} );
 		window.fetch( cfg().ajax_url, {

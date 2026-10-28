@@ -278,11 +278,21 @@ wp.domReady( function () {
 		// Only include extras that were actually provided, so we don't blank
 		// out stored data when the popover saves a 4-field update.
 		[ 'source_type', 'journal', 'journal_abbrev', 'volume', 'issue', 'pages',
-		  'publisher', 'place', 'editor', 'edition', 'doi', 'model', 'prompt', 'accessed' ].forEach( function ( k ) {
+		  'publisher', 'place', 'editor', 'edition', 'doi', 'model', 'prompt', 'accessed',
+		  'author_type', 'editor_type', 'version', 'number', 'genre' ].forEach( function ( k ) {
 			if ( extras[ k ] !== undefined ) payload[ k ] = extras[ k ] || '';
 		} );
 
-		ajaxPost( payload, function ( d ) { cb( d && d.success ); } );
+		ajaxPost( payload, function ( d ) { cb( d && d.success, d ); } );
+	}
+
+	// Surface a refused save (e.g. a shared reference the user may not edit)
+	// as an editor notice instead of failing silently.
+	function noticeIfRefused( ok, d ) {
+		if ( ok || ! d || ! d.data || ! d.data.message ) return;
+		if ( window.wp && wp.data && wp.data.dispatch( 'core/notices' ) ) {
+			wp.data.dispatch( 'core/notices' ).createNotice( 'warning', 'CiteKit: ' + d.data.message, { isDismissible: true } );
+		}
 	}
 
 	// ── Badge labelling (for accessibility / saved content correctness) ────────
@@ -392,6 +402,7 @@ wp.domReady( function () {
 // Citation fields — base
 			var citeId     = useState( '' );
 			var citeAuthor = useState( '' );
+			var citeAuthorType = useState( '' );
 			var citeTitle  = useState( '' );
 			var citeYear   = useState( '' );
 			var citeUrl    = useState( '' );
@@ -407,6 +418,10 @@ wp.domReady( function () {
 			var citePlace      = useState( '' );
 			var citeEdition    = useState( '' );
 			var citeEditor     = useState( '' );
+			var citeVersion    = useState( '' );
+			var citeNumber     = useState( '' );
+			var citeGenre      = useState( '' );
+			var citeEditorType = useState( '' );
 			var citeDoi        = useState( '' );
 			var citeModel      = useState( '' );
 			var citePrompt     = useState( '' );
@@ -417,6 +432,12 @@ wp.domReady( function () {
 			var tipSymbol     = useState( '\u2020' );  // used when style = "symbol"
 			var tipTerm       = useState( '' );        // visible inline word (underline modes)
 			var tipDefinition = useState( '' );        // the popup content
+			// Glossary link (underline modes only): the toggle, the linked term id/name, and request state
+			var tipGlossary     = useState( false );
+			var tipGlossaryId   = useState( 0 );
+			var tipGlossaryTerm = useState( '' );
+			var tipGlossaryBusy = useState( false );
+			var tipGlossaryErr  = useState( '' );
 
 			// Footnote fields
 			var fnText = useState( '' );
@@ -436,13 +457,14 @@ wp.domReady( function () {
 			var citeSearchTimer   = useRef( null );
 
 function resetCite() {
-				citeId[1]('');     citeAuthor[1](''); citeTitle[1]('');  citeYear[1](''); citeUrl[1]('');
+				citeId[1]('');     citeAuthor[1](''); citeAuthorType[1](''); citeTitle[1]('');  citeYear[1](''); citeUrl[1]('');
 				citeSourceType[1]( 'webpage' );
 				citeJournal[1]('');    citeVolume[1](''); citeIssue[1]('');  citePages[1]('');
-				citePublisher[1](''); citePlace[1]('');  citeEditor[1](''); citeEdition[1](''); citeDoi[1]('');
+				citePublisher[1](''); citePlace[1]('');  citeEditor[1](''); citeEditorType[1](''); citeEdition[1](''); citeDoi[1]('');
+				citeVersion[1]('');   citeNumber[1]('');   citeGenre[1]('');
 				citeModel[1]('');  citePrompt[1]('');  citeAccessed[1]('');
 				citeSearch[1](''); citeSearchResults[1]([]);
-			}			function resetTip()  { tipStyle[1]('dashed'); tipSymbol[1]('\u2020'); tipTerm[1](''); tipDefinition[1](''); }
+			}			function resetTip()  { tipStyle[1]('dashed'); tipSymbol[1]('\u2020'); tipTerm[1](''); tipDefinition[1](''); tipGlossary[1]( false ); tipGlossaryId[1]( 0 ); tipGlossaryTerm[1]( '' ); tipGlossaryBusy[1]( false ); tipGlossaryErr[1]( '' ); }
 			function resetFn()   { fnText[1](''); fnImg[1](''); fnAlt[1](''); fnCap[1](''); fnShowImg[1](false); }
 
 			function closeAllCite() { showCite[1]( false );     sidebarCiteOpen[1]( false ); isEditing[1]( false ); resetCite(); }
@@ -480,6 +502,7 @@ if ( citeSpan ) {
 						fetchSingleRef( id, function ( meta ) {
 							if ( ! meta ) return;
 							citeAuthor[1](     meta.author     || '' );
+							citeAuthorType[1]( meta.author_type || '' );
 							citeTitle[1](      meta.title      || '' );
 							citeYear[1](       meta.year       ? String( meta.year ) : '' );
 							citeUrl[1](        meta.url        || '' );
@@ -493,6 +516,10 @@ if ( citeSpan ) {
 							citePlace[1](      meta.place      || '' );
 							citeEdition[1](    meta.edition    || '' );
 							citeEditor[1](     meta.editor     || '' );
+							citeEditorType[1]( meta.editor_type || '' );
+							citeVersion[1](    meta.version    || '' );
+							citeNumber[1](     meta.number     || '' );
+							citeGenre[1](      meta.genre      || '' );
 							citeDoi[1](        meta.doi        || '' );
 							citeModel[1](      meta.model      || '' );
 							citePrompt[1](     meta.prompt     || '' );
@@ -509,6 +536,19 @@ if ( citeSpan ) {
 						var termAttr  = tipSpan.getAttribute( 'data-term' )  || tipSpan.getAttribute( 'data-text' ) || '';
 						var defAttr   = tipSpan.getAttribute( 'data-def'  )  || '';
 						var tipAttr   = tipSpan.getAttribute( 'data-tip'  )  || '';  // legacy: popup text
+						var glAttr    = parseInt( tipSpan.getAttribute( 'data-glossary' ) || '0', 10 ) || 0;
+						tipGlossaryErr[1]( '' );
+						if ( glAttr ) {
+							tipGlossary[1]( true );
+							tipGlossaryId[1]( glAttr );
+							tipGlossaryTerm[1]( '' );
+							ajaxPost( { action: 'citekit_glossary_lookup', id: glAttr }, function ( d ) {
+								if ( d && d.success && d.data ) { tipGlossaryTerm[1]( d.data.term || '' ); }
+								else { tipGlossaryTerm[1]( '' ); tipGlossaryErr[1]( __( 'The linked glossary term no longer exists. Saving will re-link or re-create it.', 'reference-manager' ) ); }
+							} );
+						} else {
+							tipGlossary[1]( false ); tipGlossaryId[1]( 0 ); tipGlossaryTerm[1]( '' );
+						}
 
 						var isUnderline = ( styleAttr === 'dashed' || styleAttr === 'dotted' );
 						origTipStyle.current = styleAttr;
@@ -596,10 +636,15 @@ if ( citeSpan ) {
 					place:       citePlace[0]      || '',
 					edition:     citeEdition[0]    || '',
 					editor:      citeEditor[0]     || '',
+					editor_type: citeEditorType[0] || '',
+					version:     citeVersion[0]    || '',
+					number:      citeNumber[0]     || '',
+					genre:       citeGenre[0]      || '',
 					doi:         citeDoi[0]        || '',
 					model:       citeModel[0]      || '',
 					prompt:      citePrompt[0]     || '',
 					accessed:    citeAccessed[0]   || '',
+					author_type: citeAuthorType[0] || '',
 				};
 			}
 
@@ -620,7 +665,7 @@ if ( citeSpan ) {
 			function doSaveCitation() {
 				saveCitationMeta(
 					citeId[0], citeAuthor[0], citeTitle[0], citeYear[0], citeUrl[0],
-					function () { triggerPostSave(); closeAllCite(); },
+					function ( ok, d ) { noticeIfRefused( ok, d ); triggerPostSave(); closeAllCite(); },
 					currentCiteExtras()
 				);
 			}
@@ -664,6 +709,7 @@ if ( citeSpan ) {
 			}
 			function fillCiteFromResolved( f ) {
 				citeAuthor[1](        f.author         || '' );
+				citeAuthorType[1](    f.author_type    || '' );
 				citeTitle[1](         f.title          || '' );
 				citeYear[1](          f.year ? String( f.year ) : '' );
 				citeUrl[1](           f.url            || '' );
@@ -677,6 +723,10 @@ if ( citeSpan ) {
 				citePlace[1](         f.place          || '' );
 				citeEdition[1](       f.edition        || '' );
 				citeEditor[1](        f.editor         || '' );
+				citeEditorType[1](    f.editor_type    || '' );
+				citeVersion[1](       f.version        || '' );
+				citeNumber[1](        f.number         || '' );
+				citeGenre[1](         f.genre          || '' );
 				citeDoi[1](           f.doi            || '' );
 				citeModel[1](         f.model          || '' );
 				citePrompt[1](        f.prompt         || '' );
@@ -734,25 +784,79 @@ if ( citeSpan ) {
 				var term       = tipTerm[0].trim();
 				var definition = tipDefinition[0].trim();
 				if ( ! term ) return null;
+				var glossaryId = ( tipGlossary[0] && tipGlossaryId[0] ) ? tipGlossaryId[0] : 0;
 				return '<span class="ck-tip-token" data-style="' + escAttr( style )
 				     + '" data-term="' + escAttr( term )
 				     + '" data-def="'  + escAttr( definition )
+				     + ( glossaryId ? '" data-glossary="' + glossaryId : '' )
 				     + '" contenteditable="false">' + escAttr( term ) + '</span>';
 			}
 
-			function doInsertTooltip() {
+			/**
+			 * Resolve the glossary link before a tooltip is written into content.
+			 *
+			 * Toggle off  → nothing to do (the token simply carries no data-glossary;
+			 *               the glossary term, if any, is left untouched — never deleted).
+			 * Toggle on   → ask the server to link: it reuses an existing term matched
+			 *               by normalized name / slug / alias, otherwise creates one, and
+			 *               (sync=1) writes the current definition to the linked term so
+			 *               the two never diverge. The returned id lands in the token.
+			 */
+			function withGlossaryLink( next ) {
+				if ( ! tipGlossary[0] || tipStyle[0] === 'symbol' ) { next(); return; }
+				var term = tipTerm[0].trim();
+				var def  = tipDefinition[0].trim();
+				if ( ! term ) { next(); return; }
+				tipGlossaryBusy[1]( true );
+				tipGlossaryErr[1]( '' );
+				ajaxPost( {
+					action:     'citekit_glossary_link',
+					id:         tipGlossaryId[0] || 0,
+					term:       term,
+					definition: def,
+					sync:       1,
+				}, function ( d ) {
+					tipGlossaryBusy[1]( false );
+					if ( d && d.success && d.data && d.data.id ) {
+						tipGlossaryId[1]( d.data.id );
+						tipGlossaryTerm[1]( d.data.term || term );
+						// Pass the id explicitly: state updates above are async.
+						next( d.data.id );
+					} else {
+						tipGlossaryErr[1]( ( d && d.data && d.data.message ) || __( 'Could not add this term to the glossary.', 'reference-manager' ) );
+					}
+				} );
+			}
+
+			// buildTipToken reads state; when a fresh id arrives from the link call we
+			// stamp it directly so the token written now carries it.
+			function tokenWithGlossary( id ) {
 				var token = buildTipToken();
-				if ( ! token ) return;
-				token += '\u200B';
-				var offset = caretOffset.current;
-				var current = String( props.attributes.content == null ? '' : props.attributes.content );
-				setAttributes( { content: offset !== null ? insertIntoHTML( current, offset, token ) : current + token } );
-				closeAllTip();
-				setTimeout( triggerPostSave, 0 );
+				if ( ! token ) return null;
+				if ( id && token.indexOf( 'data-glossary=' ) === -1 ) {
+					token = token.replace( '" contenteditable="false">', '" data-glossary="' + id + '" contenteditable="false">' );
+				}
+				return token;
+			}
+
+			function doInsertTooltip() {
+				withGlossaryLink( function ( glossaryId ) {
+					var token = tokenWithGlossary( glossaryId );
+					if ( ! token ) return;
+					token += '\u200B';
+					var offset = caretOffset.current;
+					var current = String( props.attributes.content == null ? '' : props.attributes.content );
+					setAttributes( { content: offset !== null ? insertIntoHTML( current, offset, token ) : current + token } );
+					closeAllTip();
+					setTimeout( triggerPostSave, 0 );
+				} );
 			}
 
 			function doSaveTooltip() {
-				var token = buildTipToken();
+				withGlossaryLink( function ( glossaryId ) { doSaveTooltipToken( tokenWithGlossary( glossaryId ) ); } );
+			}
+
+			function doSaveTooltipToken( token ) {
 				if ( ! token ) return;
 
 				try {
@@ -949,7 +1053,8 @@ if ( citeSpan ) {
 							onClick: openCiteLookup,
 						}, __( 'Look up a source \u2014 DOI, ISBN, PubMed, URL, AI', 'reference-manager' ) )
 					),
-					el( TextControl, {
+					// In-post library search is Premium; the lookup above stays free.
+					PREMIUM && el( TextControl, {
 						label: __( 'Search your library', 'reference-manager' ),
 						placeholder: __( 'Type to search references\u2026', 'reference-manager' ),
 						value: citeSearch[0],
@@ -966,13 +1071,14 @@ if ( citeSpan ) {
 						},
 						__nextHasNoMarginBottom: true,
 					} ),
-					citeSearchResults[0].length > 0 && el( 'div', { className: 'ck-search-results' },
+					PREMIUM && citeSearchResults[0].length > 0 && el( 'div', { className: 'ck-search-results' },
 						citeSearchResults[0].map( function ( ref ) {
 							return el( 'button', {
 								key: ref.uuid, type: 'button', className: 'ck-search-result',
 								onClick: function () {
 									citeId[1]( ref.uuid );
 									citeAuthor[1]( ref.author || '' );
+									citeAuthorType[1]( ref.author_type || '' );
 									citeTitle[1]( ref.title || '' );
 									citeYear[1]( ref.year || '' );
 									citeUrl[1]( ref.url || '' );
@@ -986,6 +1092,7 @@ if ( citeSpan ) {
 									citePlace[1]( ref.place || '' );
 									citeEdition[1]( ref.edition || '' );
 									citeEditor[1]( ref.editor || '' );
+									citeEditorType[1]( ref.editor_type || '' );
 									citeDoi[1]( ref.doi || '' );
 									citeModel[1]( ref.model || '' );
 									citePrompt[1]( ref.prompt || '' );
@@ -1040,13 +1147,45 @@ if ( citeSpan ) {
 						onChange:    function ( v ) { tipDefinition[1]( v ); },
 						rows: 3,
 						__nextHasNoMarginBottom: true,
-					} )
+					} ),
+					! isSymbol && renderGlossaryToggle()
 				);
 			}
 
-			var tipInsertDisabled = ( tipStyle[0] === 'symbol' )
+			// "Add to Glossary" — the bridge between a contextual tooltip and a reusable Glossary Term.
+			function renderGlossaryToggle() {
+				var linked  = tipGlossary[0] && tipGlossaryId[0] > 0;
+				var editUrl = ( window.citekitAjax && window.citekitAjax.ajax_url )
+					? window.citekitAjax.ajax_url.replace( /admin-ajax\.php.*$/, 'admin.php?page=citekit-glossary&edit=' + tipGlossaryId[0] )
+					: '';
+				return el( 'div', { className: 'ck-glossary-toggle', style: { marginTop: '10px', paddingTop: '10px', borderTop: '1px solid #e0e0e0' } },
+					el( ToggleControl, {
+						label:   __( 'Add to Glossary', 'reference-manager' ),
+						help:    tipGlossary[0]
+							? ( linked
+								? __( 'Saving updates the linked glossary definition to match this tooltip.', 'reference-manager' )
+								: __( 'On save, CiteKit links this term to an existing glossary term with the same name, or creates one.', 'reference-manager' ) )
+							: __( 'Off: this stays a tooltip only. Turning it on makes the definition a reusable glossary term.', 'reference-manager' ),
+						checked: tipGlossary[0],
+						onChange: function ( v ) {
+							tipGlossary[1]( v );
+							tipGlossaryErr[1]( '' );
+							// Off removes the link only; the glossary term itself is kept.
+						},
+						__nextHasNoMarginBottom: true
+					} ),
+					linked && el( 'div', { className: 'ck-glossary-linked', style: { marginTop: '6px', fontSize: '12px', color: '#50575e' } },
+						__( 'Linked to: ', 'reference-manager' ),
+						el( 'strong', null, tipGlossaryTerm[0] || ( '#' + tipGlossaryId[0] ) ),
+						editUrl && el( 'a', { href: editUrl, target: '_blank', rel: 'noopener', style: { marginLeft: '8px' } }, __( 'View glossary term', 'reference-manager' ) )
+					),
+					tipGlossaryErr[0] && el( 'div', { className: 'ck-glossary-error', style: { marginTop: '6px', fontSize: '12px', color: '#b32d2e' } }, tipGlossaryErr[0] )
+				);
+			}
+
+			var tipInsertDisabled = tipGlossaryBusy[0] || ( ( tipStyle[0] === 'symbol' )
 				? ! tipDefinition[0].trim()
-				: ! tipTerm[0].trim();
+				: ! tipTerm[0].trim() );
 
 			return el( Fragment, null,
 				el( BlockEdit, props ),
@@ -1071,6 +1210,7 @@ if ( citeSpan ) {
 							el( TextControl, { label: __( 'Citation ID', 'reference-manager' ), placeholder: 'e.g. who-2024', value: citeId[0], disabled: isEdit, onChange: function ( v ) { citeId[1]( v ); }, __nextHasNoMarginBottom: true } ),
 							el( 'div', { className: 'ck-popover-row' },
 								el( TextControl, { label: __( 'Author', 'reference-manager' ), placeholder: 'Last, First', value: citeAuthor[0], onChange: function ( v ) { citeAuthor[1]( v ); }, __nextHasNoMarginBottom: true } ),
+								el( SelectControl, { label: __( 'Author type', 'reference-manager' ), help: __( 'A comma marks a person: Smith, Jane', 'reference-manager' ), value: citeAuthorType[0], options: [ { label: __( 'Not specified', 'reference-manager' ), value: '' }, { label: __( 'Person', 'reference-manager' ), value: 'person' }, { label: __( 'Organization', 'reference-manager' ), value: 'organization' } ], onChange: function ( v ) { citeAuthorType[1]( v ); }, __nextHasNoMarginBottom: true } ),
 								el( TextControl, { label: __( 'Title', 'reference-manager' ), placeholder: __( 'Source title', 'reference-manager' ), value: citeTitle[0], onChange: function ( v ) { citeTitle[1]( v ); }, __nextHasNoMarginBottom: true } )
 							),
 							el( 'div', { className: 'ck-popover-row' },
@@ -1159,6 +1299,12 @@ el( PanelBody, {
 									{ label: __( 'News article',    'reference-manager' ), value: 'news' },
 									{ label: __( 'Thesis',          'reference-manager' ), value: 'thesis' },
 									{ label: __( 'AI / LLM',        'reference-manager' ), value: 'ai' },
+									{ label: __( 'Dataset',         'reference-manager' ), value: 'dataset' },
+									{ label: __( 'Standard',        'reference-manager' ), value: 'standard' },
+									{ label: __( 'Video',           'reference-manager' ), value: 'video' },
+									{ label: __( 'Social post',     'reference-manager' ), value: 'social' },
+									{ label: __( 'Wiki article',    'reference-manager' ), value: 'wiki' },
+									{ label: __( 'Code repository', 'reference-manager' ), value: 'code' },
 								],
 								onChange: function ( v ) {
 									// Clear fields not used by the new type.
@@ -1173,6 +1319,12 @@ el( PanelBody, {
 										'news':            [ 'journal' ],
 										'thesis':          [ 'publisher', 'place' ],
 										'ai':              [ 'model', 'prompt', 'accessed' ],
+						'dataset':         [ 'publisher', 'version', 'doi' ],
+										'standard':        [ 'publisher', 'number' ],
+										'video':           [ 'journal', 'genre', 'accessed' ],
+										'social':          [ 'journal', 'number', 'accessed' ],
+										'wiki':            [ 'journal', 'version', 'accessed' ],
+										'code':            [ 'journal', 'version', 'doi', 'accessed' ],
 									};
 									var keep = fieldsByType[ v ] || [];
 									if ( keep.indexOf( 'journal'   ) === -1 ) citeJournal[1]( '' );
@@ -1183,17 +1335,21 @@ el( PanelBody, {
 									if ( keep.indexOf( 'publisher' ) === -1 ) citePublisher[1]( '' );
 									if ( keep.indexOf( 'place'     ) === -1 ) citePlace[1]( '' );
 									if ( keep.indexOf( 'edition'   ) === -1 ) citeEdition[1]( '' );
-									if ( keep.indexOf( 'editor'    ) === -1 ) citeEditor[1]( '' );
+									if ( keep.indexOf( 'editor'    ) === -1 ) { citeEditor[1]( '' ); citeEditorType[1]( '' ); }
 									if ( keep.indexOf( 'doi'       ) === -1 ) citeDoi[1]( '' );
 									if ( keep.indexOf( 'model'     ) === -1 ) citeModel[1]( '' );
 									if ( keep.indexOf( 'prompt'    ) === -1 ) citePrompt[1]( '' );
 									if ( keep.indexOf( 'accessed'  ) === -1 ) citeAccessed[1]( '' );
+									if ( keep.indexOf( 'version'   ) === -1 ) citeVersion[1]( '' );
+									if ( keep.indexOf( 'number'    ) === -1 ) citeNumber[1]( '' );
+									if ( keep.indexOf( 'genre'     ) === -1 ) citeGenre[1]( '' );
 									citeSourceType[1]( v );
 								},
 								__nextHasNoMarginBottom: true,
 							} ),
 
 							el( TextControl, { label: __( 'Author(s)', 'reference-manager' ), placeholder: __( 'Smith, J.; Doe, A.', 'reference-manager' ), value: citeAuthor[0], onChange: function ( v ) { citeAuthor[1]( v ); }, __nextHasNoMarginBottom: true } ),
+							el( SelectControl, { label: __( 'Author type', 'reference-manager' ), help: __( 'A comma marks a person: Smith, Jane', 'reference-manager' ), value: citeAuthorType[0], options: [ { label: __( 'Not specified', 'reference-manager' ), value: '' }, { label: __( 'Person', 'reference-manager' ), value: 'person' }, { label: __( 'Organization', 'reference-manager' ), value: 'organization' } ], onChange: function ( v ) { citeAuthorType[1]( v ); }, __nextHasNoMarginBottom: true } ),
 							el( TextControl, { label: __( 'Title', 'reference-manager' ), placeholder: __( 'Source title', 'reference-manager' ), value: citeTitle[0], onChange: function ( v ) { citeTitle[1]( v ); }, __nextHasNoMarginBottom: true } ),
 							el( 'div', { className: 'ck-sidebar-row' },
 								el( TextControl, { label: __( 'Year', 'reference-manager' ), placeholder: '2024', value: citeYear[0], onChange: function ( v ) { citeYear[1]( v ); }, __nextHasNoMarginBottom: true } ),
@@ -1254,6 +1410,38 @@ el( PanelBody, {
 								help: __( 'Separate multiple editors with a semicolon.', 'reference-manager' ),
 								value: citeEditor[0],
 								onChange: function ( v ) { citeEditor[1]( v ); },
+								__nextHasNoMarginBottom: true,
+							} ),
+							[ 'wiki', 'code', 'dataset', 'ai' ].indexOf( citeSourceType[0] ) !== -1 && el( TextControl, {
+								label: __( 'Version / revision', 'reference-manager' ),
+								help: __( 'A wiki revision id, a commit or tag, a dataset version.', 'reference-manager' ),
+								value: citeVersion[0],
+								onChange: function ( v ) { citeVersion[1]( v ); },
+								__nextHasNoMarginBottom: true,
+							} ),
+							[ 'social', 'standard' ].indexOf( citeSourceType[0] ) !== -1 && el( TextControl, {
+								label: __( 'Number', 'reference-manager' ),
+								help: __( 'A post id, or a standard number.', 'reference-manager' ),
+								value: citeNumber[0],
+								onChange: function ( v ) { citeNumber[1]( v ); },
+								__nextHasNoMarginBottom: true,
+							} ),
+							[ 'video', 'thesis' ].indexOf( citeSourceType[0] ) !== -1 && el( TextControl, {
+								label: __( 'Genre / format', 'reference-manager' ),
+								value: citeGenre[0],
+								onChange: function ( v ) { citeGenre[1]( v ); },
+								__nextHasNoMarginBottom: true,
+							} ),
+							( citeSourceType[0] === 'book' || citeSourceType[0] === 'chapter' ) && el( SelectControl, {
+								label: __( 'Editor type', 'reference-manager' ),
+								help: __( 'A comma marks a person: Smith, Jane', 'reference-manager' ),
+								value: citeEditorType[0],
+								options: [
+									{ label: __( 'Not specified', 'reference-manager' ), value: '' },
+									{ label: __( 'Person', 'reference-manager' ), value: 'person' },
+									{ label: __( 'Organization', 'reference-manager' ), value: 'organization' },
+								],
+								onChange: function ( v ) { citeEditorType[1]( v ); },
 								__nextHasNoMarginBottom: true,
 							} ),
 							( citeSourceType[0] === 'book' || citeSourceType[0] === 'chapter' ) && el( TextControl, {

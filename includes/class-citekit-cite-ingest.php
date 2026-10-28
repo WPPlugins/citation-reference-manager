@@ -46,6 +46,12 @@ final class CiteKit_Cite_Ingest {
 		// ids to any bare [cite] shortcodes.
 		add_action( 'save_post', [ $this, 'ingest_post' ], 20, 3 );
 		add_action( 'admin_notices', [ $this, 'render_notices' ] );
+		// The block editor saves over REST and never reloads the page, so an
+		// admin_notices-only path reports nothing: the notice is written to post
+		// meta and then consumed by whatever page load happens next. These two
+		// deliver the same notices into the editor's own notice store instead.
+		add_action( 'rest_api_init', [ $this, 'register_rest_route' ] );
+		add_action( 'enqueue_block_editor_assets', [ $this, 'enqueue_editor_notices' ] );
 	}
 
 	/* ================================================================
@@ -108,6 +114,20 @@ final class CiteKit_Cite_Ingest {
 			}
 
 			if ( $existing ) {
+				// The stored record wins on every value it already holds. The
+				// one exception is a creator whose type has never been declared:
+				// filling a blank is not overwriting an answer, and it is how
+				// records written before creator typing get classified as the
+				// author touches them. A type already set is never changed.
+				if ( $this->fill_blank_creator_types( $id, $ref, $existing ) ) {
+					$notices[] = [
+						'level' => 'info',
+						'id'    => $id,
+						'title' => sprintf( 'Creator types recorded for "%s".', $id ),
+						'lines' => [ 'The stored reference had no person/organization type; this citation supplied one. No other value was changed.' ],
+					];
+				}
+
 				// The stored record wins. Report differences, change nothing.
 				$diff = $this->diff_against_stored( $ref, $existing );
 				if ( $diff ) {
@@ -199,11 +219,13 @@ final class CiteKit_Cite_Ingest {
 	/**
 	 * Pull every [cite …] shortcode carrying more than an id.
 	 * Uses WordPress's own attribute parser so quoting rules match the renderer.
+	 * The name must end at whitespace, "]" or "/", so [cite-note] and similar
+	 * shortcodes from other plugins aren't mistaken for [cite].
 	 */
 	public static function extract_payloads( string $content ): array {
 		if ( strpos( $content, '[cite' ) === false ) return [];
 		$out = [];
-		if ( ! preg_match_all( '/\[cite\b([^\]]*)\]/is', $content, $m ) ) return [];
+		if ( ! preg_match_all( '/\[cite(?=[\s\]\/])([^\]]*)\]/is', $content, $m ) ) return [];
 		foreach ( $m[1] as $attr_string ) {
 			$attrs = shortcode_parse_atts( $attr_string );
 			if ( ! is_array( $attrs ) ) continue;
@@ -252,7 +274,7 @@ final class CiteKit_Cite_Ingest {
 		$content = (string) $post->post_content;
 
 		$new = preg_replace_callback(
-			'/\[cite\b([^\]]*)\]/is',
+			'/\[cite(?=[\s\]\/])([^\]]*)\]/is',
 			static function ( $m ) use ( $remap ) {
 				$attrs = shortcode_parse_atts( $m[1] );
 				$id    = is_array( $attrs ) ? trim( (string) ( $attrs['id'] ?? '' ) ) : '';
@@ -291,7 +313,7 @@ final class CiteKit_Cite_Ingest {
 	private function fill_placeholder( string $uuid, array $ref ): bool {
 		global $wpdb;
 		$t   = $wpdb->prefix . 'citekit_citations';
-		$row = CiteKit_Reference_Schema::to_storage( $ref );
+		$row = CiteKit_Manager::sanitize_reference_row( CiteKit_Reference_Schema::to_storage( $ref ) );
 		unset( $row['uuid'] );
 
 		$columns = $wpdb->get_col( "SHOW COLUMNS FROM `$t`" );
@@ -373,12 +395,16 @@ final class CiteKit_Cite_Ingest {
 	public function render_notices(): void {
 		$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
 		if ( ! $screen || $screen->base !== 'post' ) return;
+		// On the block editor the JS path below delivers these. Rendering here
+		// too would show each notice twice, and clearing the meta here would
+		// swallow it before the editor could ask for it.
+		if ( method_exists( $screen, 'is_block_editor' ) && $screen->is_block_editor() ) return;
 
 		$post_id = get_the_ID();
 		if ( ! $post_id ) return;
 
-		$notices = get_post_meta( $post_id, self::NOTICE_META, true );
-		if ( ! is_array( $notices ) || ! $notices ) return;
+		$notices = $this->take_notices( (int) $post_id );
+		if ( ! $notices ) return;
 
 		foreach ( $notices as $n ) {
 			$class = 'notice notice-' . ( $n['level'] === 'error' ? 'error' : ( $n['level'] === 'warning' ? 'warning' : 'info' ) );
@@ -397,7 +423,177 @@ final class CiteKit_Cite_Ingest {
 			}
 			echo '</div>';
 		}
+	}
 
+	/**
+	 * Record a declared creator type on an existing reference, but only where
+	 * none is stored.
+	 *
+	 * Returns true when something was written. Names themselves are never
+	 * touched: if the payload disagrees with the stored name, that is a
+	 * difference for the conflict notice, not something to resolve here.
+	 */
+	private function fill_blank_creator_types( string $uuid, array $ref, $existing ): bool {
+		$stored_json = (string) ( $existing->creators ?? '' );
+		$stored      = CiteKit_Reference_Schema::creators_from_json( $stored_json );
+
+		// Decode once more in raw form: creators_from_json resolves untyped
+		// entries through the comma rule, which hides whether a type was
+		// actually declared. Only the raw document can answer that.
+		$raw = json_decode( $stored_json, true );
+		if ( ! is_array( $raw ) ) $raw = [];
+
+		$changed = false;
+		$index   = [ 'author' => 0, 'editor' => 0 ];
+
+		foreach ( $raw as $i => $entry ) {
+			if ( ! is_array( $entry ) ) continue;
+			$role = ( ( $entry['role'] ?? 'author' ) === 'editor' ) ? 'editor' : 'author';
+			$pos  = $index[ $role ]++;
+
+			if ( ! empty( $entry['type'] ) ) continue;               // already answered
+			$incoming = $ref[ $role ][ $pos ] ?? null;
+			if ( ! is_array( $incoming ) ) continue;
+
+			if ( ! empty( $incoming['literal'] ) ) {
+				$raw[ $i ] = [ 'role' => $role, 'type' => 'organization', 'name' => $incoming['literal'] ];
+				$changed   = true;
+			} elseif ( ! empty( $incoming['family'] ) ) {
+				$e = [ 'role' => $role, 'type' => 'person', 'family' => (string) $incoming['family'] ];
+				if ( ! empty( $incoming['given'] )  ) $e['given']  = $incoming['given'];
+				if ( ! empty( $incoming['suffix'] ) ) $e['suffix'] = $incoming['suffix'];
+				$raw[ $i ] = $e;
+				$changed   = true;
+			}
+		}
+
+		// Nothing stored at all: write the list the payload describes, but only
+		// when its names match what the record already displays.
+		if ( ! $raw && ( $ref['author'] || $ref['editor'] ) ) {
+			$same = CiteKit_Reference_Schema::contributors_to_string( $ref['author'] ?? [] )
+				=== trim( (string) ( $existing->author ?? '' ) );
+			if ( $same ) {
+				$json    = CiteKit_Reference_Schema::creators_to_json( $ref );
+				$changed = $json !== '';
+				$raw     = $changed ? json_decode( $json, true ) : [];
+			}
+		}
+
+		if ( ! $changed ) return false;
+
+		global $wpdb;
+		$t = $wpdb->prefix . 'citekit_citations';
+		$wpdb->update( $t, [ 'creators' => (string) wp_json_encode( array_values( $raw ) ) ], [ 'uuid' => $uuid ] );
+		do_action( 'citekit_ref_changed', $uuid );
+		return true;
+	}
+
+	/**
+	 * Read the pending notices for a post and clear them in the same step.
+	 *
+	 * Notices are one-shot: they describe what a particular save did, so they
+	 * are cleared once delivered. Reading and clearing together keeps the two
+	 * delivery paths from racing over the same meta.
+	 */
+	private function take_notices( int $post_id ): array {
+		$notices = get_post_meta( $post_id, self::NOTICE_META, true );
+		if ( ! is_array( $notices ) || ! $notices ) return [];
 		delete_post_meta( $post_id, self::NOTICE_META );
+		return $notices;
+	}
+
+	/* ================================================================
+	 * BLOCK EDITOR DELIVERY
+	 * ================================================================ */
+
+	/** GET /citekit/v1/ingest-notices/<post_id> — returns and clears. */
+	public function register_rest_route(): void {
+		register_rest_route(
+			'citekit/v1',
+			'/ingest-notices/(?P<id>\d+)',
+			[
+				'methods'             => 'GET',
+				'callback'            => [ $this, 'rest_notices' ],
+				'permission_callback' => static function ( $request ) {
+					return current_user_can( 'edit_post', (int) $request['id'] );
+				},
+				'args'                => [
+					'id' => [
+						'validate_callback' => static fn( $v ) => is_numeric( $v ),
+					],
+				],
+			]
+		);
+	}
+
+	public function rest_notices( $request ): array {
+		$notices = $this->take_notices( (int) $request['id'] );
+		$out     = [];
+		foreach ( $notices as $n ) {
+			$out[] = [
+				'level' => in_array( ( $n['level'] ?? '' ), [ 'error', 'warning', 'info' ], true ) ? $n['level'] : 'info',
+				'id'    => (string) ( $n['id'] ?? '' ),
+				'title' => (string) ( $n['title'] ?? '' ),
+				'lines' => array_values( array_map( 'strval', (array) ( $n['lines'] ?? [] ) ) ),
+			];
+		}
+		return $out;
+	}
+
+	/**
+	 * Ask for notices on load and after every non-autosave save, and raise them
+	 * as editor notices. Errors are made non-dismissible-by-timeout (standard
+	 * editor notices persist until dismissed) so a rejected payload cannot be
+	 * missed the way it currently is.
+	 */
+	public function enqueue_editor_notices(): void {
+		$post_id = (int) get_the_ID();
+		if ( ! $post_id || ! current_user_can( 'edit_post', $post_id ) ) return;
+		if ( ! in_array( get_post_type( $post_id ), $this->manager->supported_post_types(), true ) ) return;
+
+		$js = sprintf(
+			'( function ( wp, postId ) {
+	if ( ! wp || ! wp.data || ! wp.apiFetch || ! wp.data.dispatch( "core/notices" ) ) { return; }
+
+	var pending = false;
+
+	function show( notices ) {
+		if ( ! notices || ! notices.length ) { return; }
+		notices.forEach( function ( n, i ) {
+			var text = "CiteKit: " + n.title;
+			if ( n.lines && n.lines.length ) { text += " " + n.lines.join( " " ); }
+			if ( n.level === "warning" ) { text += " The stored reference was kept; edit it in the Reference Library if the incoming details are correct."; }
+			wp.data.dispatch( "core/notices" ).createNotice(
+				n.level === "error" ? "error" : ( n.level === "warning" ? "warning" : "info" ),
+				text,
+				{ id: "citekit-ingest-" + postId + "-" + i + "-" + Date.now(), isDismissible: true }
+			);
+		} );
+	}
+
+	function fetchNotices() {
+		if ( pending ) { return; }
+		pending = true;
+		wp.apiFetch( { path: "/citekit/v1/ingest-notices/" + postId } )
+			.then( function ( notices ) { pending = false; show( notices ); } )
+			.catch( function () { pending = false; } );
+	}
+
+	// Anything left from the save that produced this page load.
+	fetchNotices();
+
+	var wasSaving = false;
+	wp.data.subscribe( function () {
+		var editor = wp.data.select( "core/editor" );
+		if ( ! editor ) { return; }
+		var saving = editor.isSavingPost() && ! editor.isAutosavingPost();
+		if ( wasSaving && ! saving ) { fetchNotices(); }
+		wasSaving = saving;
+	} );
+} )( window.wp, %d );',
+			$post_id
+		);
+
+		wp_add_inline_script( 'wp-edit-post', $js );
 	}
 }

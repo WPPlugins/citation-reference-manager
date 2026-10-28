@@ -37,6 +37,33 @@ jQuery( function ( $ ) {
 		return popup;
 	}
 
+	// -- Defence in depth -----------------------------------------------------
+	// Popup HTML is sanitized with wp_kses_post() on the server. Before it is
+	// inserted it is parsed inside an inert <template> (nothing loads or runs
+	// there) and stripped of anything executable, so a server-side encoding
+	// slip can never turn popup text into live script.
+	var BLOCKED = /^(script|style|iframe|frame|frameset|object|embed|link|meta|base|svg|math)$/i;
+	var URL_ATTR = /^(href|src|xlink:href|action|formaction)$/i;
+	function safeFragment( html ) {
+		var tpl = document.createElement( 'template' );
+		tpl.innerHTML = String( html );
+		var walker = document.createTreeWalker( tpl.content, NodeFilter.SHOW_ELEMENT );
+		var remove = [], el;
+		while ( ( el = walker.nextNode() ) ) {
+			if ( BLOCKED.test( el.tagName ) ) { remove.push( el ); continue; }
+			for ( var i = el.attributes.length - 1; i >= 0; i-- ) {
+				var name = el.attributes[ i ].name;
+				var val  = el.attributes[ i ].value.replace( /[\s\u0000-\u001f]+/g, '' ).toLowerCase();
+				if ( /^on/i.test( name ) ||
+				     ( URL_ATTR.test( name ) && /^(javascript|vbscript|data):/.test( val ) ) ) {
+					el.removeAttribute( name );
+				}
+			}
+		}
+		remove.forEach( function ( n ) { n.parentNode && n.parentNode.removeChild( n ); } );
+		return tpl.content;
+	}
+
 	var activeMarker = null;
 	var hideTimer    = null;
 
@@ -69,7 +96,9 @@ jQuery( function ( $ ) {
 			activeMarker.removeAttribute( 'aria-describedby' );
 		}
 		activeMarker = marker;
-		p.innerHTML = content;         // sanitized server-side via wp_kses_post()
+		var frag = safeFragment( content );              // sanitized server-side; re-checked here
+		while ( p.firstChild ) p.removeChild( p.firstChild );
+		p.appendChild( frag );
 		p.classList.add( 'is-open' );  // visible + measurable
 		positionPopup( marker );       // same tick -> no flash at 0,0
 		marker.setAttribute( 'aria-describedby', 'ck-shared-popup' );
