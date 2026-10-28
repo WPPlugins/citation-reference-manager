@@ -4,13 +4,19 @@ Tags: citations, footnotes, bibliography, references, tooltips
 Requires at least: 6.3
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 4.0.1
+Stable tag: 4.2.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
 Add footnotes, citations, tooltips, and bibliographies - and improve your content’s credibility with CiteKit, the WordPress reference manager for online publishers.
 
 == Description ==
+
+**Documentation & Support**
+
+- [Documentation](https://citekit.com/docs/citation-reference-manager/)
+- [Support](https://citekit.com/support/)
+- [Changelog](https://citekit.com/changelog/citation-reference-manager/)
 
 CiteKit is a WordPress reference manager for online publishers who want to improve content credibility with transparent, structured sourcing.
 
@@ -21,6 +27,22 @@ Create reusable references with custom IDs like [cite id="who-2024"], or let Cit
 Publish references in APA, MLA, Chicago Author-Date, Chicago Notes-Bibliography, Harvard, IEEE, Vancouver, or AMA. Add in-text citations, numbered footnotes, and hover tooltips with shortcodes or block-editor toolbar controls, then generate a formatted bibliography with [bibliography] or the Bibliography by CiteKit block.
 
 Version 4.0 adds Chicago Notes-Bibliography, Vancouver and AMA styles, post-level citation style controls, richer footnote support, and expanded reference fields — giving publishers a more complete system for managing and publishing credible, source-backed content
+
+**Free citation tools at CiteKit.com**
+
+- [Citation generator](https://citekit.com/citation-generator/)
+- [Bibliography generator](https://citekit.com/bibliography-generator/)
+- [Reference library](https://citekit.com/reference-library/)
+- [Citation link checker](https://citekit.com/citation-link-checker/)
+- [Citation schema generator](https://citekit.com/citation-schema-generator/)
+- [Cite a GitHub repository in Harvard](https://citekit.com/cite-github-harvard/)
+- [Cite a Reddit post in Vancouver](https://citekit.com/cite-reddit-vancouver/)
+- [Cite a trademark in APA](https://citekit.com/cite-trademark-apa/)
+- [Cite an SEC filing in APA](https://citekit.com/cite-sec-filing-apa/)
+- [Cite a website in MLA](https://citekit.com/cite-website-mla/)
+- [Cite a YouTube video in IEEE](https://citekit.com/cite-youtube-ieee/)
+- [Cite a book in AMA](https://citekit.com/cite-book-ama/)
+- [Cite ChatGPT in APA](https://citekit.com/cite-chatgpt-apa/)
 
 **Built for content that cites its sources:**
 
@@ -187,6 +209,25 @@ After activation, go to **CiteKit Library → Getting Started** for a step-by-st
 9. Go to **CiteKit Library → Settings** to set your preferred default bibliography style and heading
 
 == Changelog ==
+
+= 4.2.0 =
+* New: Portable citations — a [cite] shortcode can now carry a full reference payload, and CiteKit creates the library record for you when the post is saved. Write [cite id="nist-genai-2024" type="report" author="Autio, Chloe; Schwartz, Reva" title="..." year="2024" doi="10.6028/NIST.AI.600-1"] once, then simply [cite id="nist-genai-2024"] everywhere after. Both forms render identically.
+* New: Articles can now carry their own sources. Paste in content written elsewhere — by a person, a script, or an AI research assistant — and the references it cites are reconstructed in your library automatically, with the bibliography working straight away. No separate import step, and no rebuilding references by hand.
+* New: CiteKit Reference Schema v1 — one canonical reference model underneath everything. Citations, footnotes, bibliographies, imports, and exports now all speak the same vocabulary, with structured authors, structured dates, and normalized identifiers (DOI, ISBN, ISSN, PubMed ID).
+* New: Reference reuse. If an incoming citation carries a DOI, PubMed ID, or ISBN that already exists in your library, CiteKit points the citation at that reference instead of creating a near-duplicate under a new ID — even when the identifier is written differently (a doi.org link, or an ISBN with hyphens). Matching is exact only: references that merely share a title, author, year, or journal stay separate, because collapsing two genuinely different works is worse than keeping the occasional duplicate.
+* New: Your Reference Library stays authoritative. A payload can create a reference, but it can never overwrite one. If a pasted citation disagrees with a reference you already have, CiteKit keeps your stored version, renders it, and tells you in the editor exactly which fields differed — nothing changes until you decide it should.
+* New: Organization authors are explicit. Write author="literal:World Health Organization" to record a corporate author, and author="Smith, John; Chen, Alice" for people. Where a name is genuinely ambiguous, CiteKit asks rather than guessing.
+* New: Dataset and Standard source types.
+* Improved: Validation before creation. A mistyped attribute is reported with a suggestion ("Did you mean url?") and the reference isn't created until it's fixed, so a typo can't quietly lose half a reference's metadata.
+* Fixed: Restored the plugin's original main file name after a release changed it. Sites that installed the affected version migrate back automatically on update — CiteKit stays active, nothing needs reactivating, and no duplicate plugin appears. Sites already deactivated by the earlier change will need to be activated once by hand.
+* Note: Adding a reference isn't the same as verifying it. Anything CiteKit ingests from pasted content should be reviewed before you publish, especially when the metadata comes from an AI tool.
+
+= 4.1.0 =
+* New: Add a source by looking it up. Paste a URL (or a YouTube link), a DOI, an ISBN, or a PubMed ID — or search by title — and CiteKit fetches the details, fills them in, and lets you edit anything before saving. No more retyping a reference from a browser tab.
+* New: "Look up a source" in the citation tool. While writing, resolve a source and either Add to library or Add & cite — which saves the reference and drops the citation at your cursor in one step.
+* New: "Add source" button on the Reference Library page, opening the same lookup panel so you can build your library directly, without needing a post to cite from.
+* New: AI / LLM is a first-class source type. Cite ChatGPT, Claude, Gemini, and others with fields that actually fit — tool, model, company, date accessed, and the prompt — rendered correctly in all eight citation styles rather than being forced into the shape of a web page.
+* New: Import and export references as BibTeX, RIS, or CSL-JSON. Bring in a library from another reference manager, or take yours with you. Imported references become real records in your library, not format-specific blobs — so they're immediately citable, editable, and usable in a bibliography.
 
 = 4.0.1 =
 * Maintenance: clean 4.0.x package (no functional changes).

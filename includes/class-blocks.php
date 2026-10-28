@@ -15,6 +15,7 @@ final class CiteKit_Blocks {
 
 		add_action( 'init',                        [ $this, 'register_blocks'         ] );
 		add_action( 'enqueue_block_editor_assets', [ $this, 'enqueue_format_assets'   ] );
+		add_filter( 'allowed_block_types_all',     [ $this, 'filter_allowed_blocks'   ], 10, 2 );
 		add_action( 'rest_api_init',               [ $this, 'register_rest_routes'    ] );
 
 		add_filter( 'render_block', [ $this, 'process_token_spans' ], 10, 2 );
@@ -64,11 +65,71 @@ final class CiteKit_Blocks {
 		] );
 	}
 
+	/**
+	 * Is CiteKit's editing UI enabled for the post type being edited?
+	 *
+	 * Screens with no post type (site editor, widgets) are left alone rather
+	 * than guessed at.
+	 */
+	private function editor_is_supported( string $post_type = '' ): bool {
+		if ( $post_type === '' && function_exists( 'get_current_screen' ) ) {
+			$screen     = get_current_screen();
+			$post_type  = $screen ? (string) $screen->post_type : '';
+		}
+		if ( $post_type === '' ) return true;
+		return in_array( $post_type, $this->manager->supported_post_types(), true );
+	}
+
+	/**
+	 * Keep the CiteKit blocks out of the inserter on post types CiteKit isn't
+	 * enabled for, so the blocks match the inline tools and the metabox.
+	 */
+	public function filter_allowed_blocks( $allowed, $context ) {
+		$post_type = '';
+		if ( is_object( $context ) && ! empty( $context->post ) && $context->post instanceof WP_Post ) {
+			$post_type = $context->post->post_type;
+		}
+		if ( $post_type === '' || $this->editor_is_supported( $post_type ) ) return $allowed;
+
+		$ours = [ 'citekit/bibliography', 'citekit/footnotes' ];
+
+		if ( is_array( $allowed ) ) {
+			return array_values( array_diff( $allowed, $ours ) );
+		}
+		if ( true === $allowed && class_exists( 'WP_Block_Type_Registry' ) ) {
+			$all = array_keys( WP_Block_Type_Registry::get_instance()->get_all_registered() );
+			return array_values( array_diff( $all, $ours ) );
+		}
+		return $allowed;
+	}
+
 	public function enqueue_format_assets(): void {
+		// The inline cite/tooltip/footnote tools follow the same post-type
+		// setting as the rest of CiteKit's editing UI.
+		if ( ! $this->editor_is_supported() ) return;
+
+		// Shared "Add source" drawer — loaded before formats.js so the inline
+		// citation tool can open it. Also drives the document sidebar button.
+		wp_enqueue_style(
+			'citekit-add-source',
+			$this->url . 'assets/css/add-source.css',
+			[],
+			filemtime( $this->dir . 'assets/css/add-source.css' )
+		);
+		wp_enqueue_script(
+			'citekit-add-source',
+			$this->url . 'assets/js/add-source.js',
+			[],
+			filemtime( $this->dir . 'assets/js/add-source.js' ),
+			true
+		);
+		wp_localize_script( 'citekit-add-source', 'citekitAddSource', $this->manager->add_source_config() );
+
 		wp_enqueue_script(
 			'citekit-formats',
 			$this->url . 'assets/js/formats.js',
 			[
+				'citekit-add-source',
 				'wp-dom-ready',
 				'wp-hooks',
 				'wp-compose',
@@ -255,7 +316,7 @@ public function rest_get_references( WP_REST_Request $request ): WP_REST_Respons
 			$like = '%' . $wpdb->esc_like( $search ) . '%';
 
 			$rows = $wpdb->get_results( $wpdb->prepare(
-				"SELECT uuid, author, title, year, url, source_type, journal, volume, issue, pages, publisher, place, editor, edition, doi
+				"SELECT uuid, author, title, year, url, source_type, journal, volume, issue, pages, publisher, place, editor, edition, doi, model, prompt, accessed
 				 FROM `$t` WHERE ( author LIKE %s OR title LIKE %s OR uuid LIKE %s )
 				 ORDER BY author, title LIMIT %d",
 				$like, $like, $like, $limit
@@ -263,7 +324,7 @@ public function rest_get_references( WP_REST_Request $request ): WP_REST_Respons
 		} else {
 
 			$rows = $wpdb->get_results( $wpdb->prepare(
-				"SELECT uuid, author, title, year, url, source_type, journal, volume, issue, pages, publisher, place, editor, edition, doi
+				"SELECT uuid, author, title, year, url, source_type, journal, volume, issue, pages, publisher, place, editor, edition, doi, model, prompt, accessed
 				 FROM `$t` ORDER BY author, title LIMIT %d",
 				$limit
 			), ARRAY_A );
@@ -287,7 +348,7 @@ public function rest_get_references( WP_REST_Request $request ): WP_REST_Respons
 		$uuid = sanitize_text_field( $request->get_param( 'uuid' ) );
 
 		$row = $wpdb->get_row( $wpdb->prepare(
-			"SELECT uuid, author, title, year, url, source_type, journal, volume, issue, pages, publisher, place, editor, edition, doi FROM `$t` WHERE uuid = %s", $uuid
+			"SELECT uuid, author, title, year, url, source_type, journal, volume, issue, pages, publisher, place, editor, edition, doi, model, prompt, accessed FROM `$t` WHERE uuid = %s", $uuid
 		), ARRAY_A );
 		if ( ! $row ) {
 			return new WP_REST_Response( null, 404 );
@@ -313,6 +374,9 @@ public function rest_get_references( WP_REST_Request $request ): WP_REST_Respons
 			'edition'     => (string) ( $r['edition']     ?? '' ),
 			'editor'      => (string) ( $r['editor']      ?? '' ),
 			'doi'         => (string) ( $r['doi']         ?? '' ),
+			'model'       => (string) ( $r['model']       ?? '' ),
+			'prompt'      => (string) ( $r['prompt']      ?? '' ),
+			'accessed'    => (string) ( $r['accessed']    ?? '' ),
 		];
 	}
 }

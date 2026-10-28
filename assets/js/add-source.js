@@ -1,0 +1,517 @@
+/**
+ * CiteKit — Add Source drawer (shared module)
+ *
+ * One self-contained "resolve a source" surface, opened from every context that
+ * needs it: the inline citation tool (formats.js), the Reference Library admin
+ * page, and the document sidebar. It knows how to FETCH and NORMALISE a source
+ * (URL/YouTube, DOI, ISBN, PubMed, title search, AI, manual) but it does NOT
+ * decide what happens with the result — each host passes callbacks:
+ *
+ *   window.CiteKitAddSource.open({
+ *     context : 'editor' | 'library',
+ *     onCite  : function ( fields ) { ... },   // editor only: save + insert [cite]
+ *     onSave  : function ( fields ) { ... },    // save to library, no insertion
+ *   });
+ *
+ * `fields` is the plugin's reference shape:
+ *   { source_type, author, title, year, url,
+ *     journal, journal_abbrev, volume, issue, pages,
+ *     publisher, place, editor, edition, doi }
+ *
+ * A helper is exposed for hosts that just need to persist (e.g. the library
+ * page): CiteKitAddSource.saveToLibrary( fields, cb ) posts through the same
+ * citekit_save_citation endpoint every other save path uses.
+ *
+ * Config comes from the localized `window.citekitAddSource`:
+ *   { ajax_url, lookup_nonce, box_nonce, premium, sourceTypeLabels }
+ *
+ * No build step — plain DOM, appended to <body> once and reused.
+ */
+( function () {
+	'use strict';
+
+	var DRAWER = null;      // root element, built lazily
+	var OPTS   = {};        // current open() options
+	var BUILT  = false;
+
+	function cfg() { return window.citekitAddSource || {}; }
+
+	function esc( s ) {
+		return String( s == null ? '' : s )
+			.replace( /&/g, '&amp;' ).replace( /</g, '&lt;' ).replace( />/g, '&gt;' )
+			.replace( /"/g, '&quot;' ).replace( /'/g, '&#39;' );
+	}
+
+	function genId() {
+		return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace( /[xy]/g, function ( c ) {
+			var r = Math.random() * 16 | 0;
+			return ( c === 'x' ? r : ( r & 0x3 | 0x8 ) ).toString( 16 );
+		} );
+	}
+
+	/* Fields visible per source type — mirrors the plugin's source_type_fields(). */
+	var FIELDS_BY_TYPE = {
+		'webpage':         [],
+		'journal-article': [ 'journal', 'journal_abbrev', 'volume', 'issue', 'pages', 'doi' ],
+		'book':            [ 'editor', 'publisher', 'place', 'edition' ],
+		'chapter':         [ 'editor', 'journal', 'publisher', 'place', 'pages', 'edition' ],
+		'report':          [ 'publisher', 'place' ],
+		'news':            [ 'journal' ],
+		'thesis':          [ 'publisher', 'place' ],
+		'ai':              [ 'model', 'prompt', 'accessed' ]
+	};
+
+	var EXTRA_LABELS = {
+		journal:        'Journal / Container',
+		journal_abbrev: 'Journal abbreviation',
+		volume:         'Volume',
+		issue:          'Issue',
+		pages:          'Pages',
+		publisher:      'Publisher',
+		place:          'Place',
+		editor:         'Editor(s)',
+		edition:        'Edition',
+		doi:            'DOI',
+		model:          'Model',
+		prompt:         'Prompt',
+		accessed:       'Date accessed'
+	};
+
+	var TYPE_OPTIONS = [
+		[ 'webpage',         'Web page' ],
+		[ 'journal-article', 'Journal article' ],
+		[ 'book',            'Book' ],
+		[ 'chapter',         'Book chapter' ],
+		[ 'report',          'Report' ],
+		[ 'news',            'News article' ],
+		[ 'thesis',          'Thesis' ],
+		[ 'ai',              'AI / LLM' ]
+	];
+
+	/* Map a fetched meta object → the plugin reference field shape. */
+	function metaToFields( m ) {
+		m = m || {};
+		var t = m.type || 'webpage';
+		var source_type =
+			t === 'journal' ? 'journal-article' :
+			t === 'book'    ? 'book' :
+			t === 'chapter' ? 'chapter' :
+			t === 'news'    ? 'news' : 'webpage';
+
+		var authors = ( m.authors || [] ).filter( function ( a ) { return a && String( a ).trim(); } );
+
+		return {
+			source_type:    source_type,
+			author:         authors.join( '; ' ),
+			title:          m.title || '',
+			year:           m.year ? String( m.year ) : '',
+			url:            m.url || '',
+			journal:        m.journal || m.bookTitle || '',
+			journal_abbrev: m.journal_abbrev || '',
+			volume:         m.volume || '',
+			issue:          m.issue || '',
+			pages:          m.pages || '',
+			publisher:      m.publisher || m.site_name || '',
+			place:          m.city || m.place || '',
+			editor:         '',
+			edition:        '',
+			doi:            m.doi || ''
+		};
+	}
+
+	/* ── Build the drawer DOM once ─────────────────────────────────── */
+	function build() {
+		if ( BUILT ) return;
+		BUILT = true;
+
+		var scrim = document.createElement( 'div' );
+		scrim.className = 'ck-as-scrim';
+		scrim.addEventListener( 'click', close );
+
+		var wrap = document.createElement( 'aside' );
+		wrap.className = 'ck-as-drawer';
+		wrap.setAttribute( 'role', 'dialog' );
+		wrap.setAttribute( 'aria-label', 'Add source' );
+		wrap.setAttribute( 'aria-modal', 'true' );
+
+		var extraHtml = Object.keys( EXTRA_LABELS ).map( function ( k ) {
+			return '<div class="ck-as-field ck-as-x" data-field-wrap="' + k + '" hidden>' +
+				'<label>' + esc( EXTRA_LABELS[ k ] ) + '</label>' +
+				'<input type="text" class="ck-as-inp" data-field="' + k + '">' +
+			'</div>';
+		} ).join( '' );
+
+		var typeOpts = TYPE_OPTIONS.map( function ( o ) {
+			return '<option value="' + esc( o[0] ) + '">' + esc( o[1] ) + '</option>';
+		} ).join( '' );
+
+		var presets = [
+			[ 'ChatGPT',    'OpenAI',        'https://chat.openai.com',       'GPT-4' ],
+			[ 'Claude',     'Anthropic',     'https://claude.ai',             'Claude' ],
+			[ 'Gemini',     'Google',        'https://gemini.google.com',     'Gemini' ],
+			[ 'Copilot',    'Microsoft',     'https://copilot.microsoft.com', 'Copilot' ],
+			[ 'Perplexity', 'Perplexity AI', 'https://www.perplexity.ai',     'Perplexity' ],
+			[ 'Grok',       'xAI',           'https://grok.com',              'Grok' ]
+		].map( function ( p, i ) {
+			return '<button type="button" class="ck-as-preset' + ( i === 0 ? ' on' : '' ) + '"' +
+				' data-tool="' + esc( p[0] ) + '" data-company="' + esc( p[1] ) + '"' +
+				' data-url="' + esc( p[2] ) + '" data-model="' + esc( p[3] ) + '">' + esc( p[0] ) + '</button>';
+		} ).join( '' );
+
+		wrap.innerHTML =
+			'<div class="ck-as-head">' +
+				'<div class="ck-as-title" id="ck-as-title">Add source</div>' +
+				'<button type="button" class="ck-as-x-btn" data-as="close" aria-label="Close">\u2715</button>' +
+			'</div>' +
+			'<div class="ck-as-body">' +
+				'<div class="ck-as-tabs" role="tablist">' +
+					'<button class="ck-as-tab on" data-tab="url">URL</button>' +
+					'<button class="ck-as-tab" data-tab="doi">DOI</button>' +
+					'<button class="ck-as-tab" data-tab="isbn">ISBN</button>' +
+					'<button class="ck-as-tab" data-tab="pubmed">PubMed</button>' +
+					'<button class="ck-as-tab" data-tab="search">Search</button>' +
+					'<button class="ck-as-tab" data-tab="ai">AI</button>' +
+					'<button class="ck-as-tab" data-tab="manual">Manual</button>' +
+				'</div>' +
+
+				'<div class="ck-as-pane" data-pane="url">' +
+					'<label class="ck-as-lbl">Webpage or YouTube URL</label>' +
+					'<div class="ck-as-row"><input type="url" class="ck-as-inp" data-lookup-input="url" placeholder="https://\u2026 or youtube.com/watch?v=\u2026">' +
+					'<button type="button" class="ck-as-btn ck-as-btn-dark" data-lookup="url">Fetch</button></div>' +
+				'</div>' +
+				'<div class="ck-as-pane" data-pane="doi" hidden>' +
+					'<label class="ck-as-lbl">DOI</label>' +
+					'<div class="ck-as-row"><input type="text" class="ck-as-inp" data-lookup-input="doi" placeholder="10.1037/0033-295X.84.2.191">' +
+					'<button type="button" class="ck-as-btn ck-as-btn-dark" data-lookup="doi">Look up</button></div>' +
+				'</div>' +
+				'<div class="ck-as-pane" data-pane="isbn" hidden>' +
+					'<label class="ck-as-lbl">ISBN</label>' +
+					'<div class="ck-as-row"><input type="text" class="ck-as-inp" data-lookup-input="isbn" placeholder="978-0-374-53557-1">' +
+					'<button type="button" class="ck-as-btn ck-as-btn-dark" data-lookup="isbn">Look up</button></div>' +
+				'</div>' +
+				'<div class="ck-as-pane" data-pane="pubmed" hidden>' +
+					'<label class="ck-as-lbl">PubMed ID</label>' +
+					'<div class="ck-as-row"><input type="text" class="ck-as-inp" data-lookup-input="pubmed" placeholder="33483767">' +
+					'<button type="button" class="ck-as-btn ck-as-btn-dark" data-lookup="pubmed">Look up</button></div>' +
+				'</div>' +
+				'<div class="ck-as-pane" data-pane="search" hidden>' +
+					'<label class="ck-as-lbl">Search by title or keywords</label>' +
+					'<div class="ck-as-row"><input type="text" class="ck-as-inp" data-lookup-input="search" placeholder="e.g. Thinking, Fast and Slow \u2014 Kahneman">' +
+					'<button type="button" class="ck-as-btn ck-as-btn-dark" data-lookup="search">Search</button></div>' +
+					'<div class="ck-as-results" data-results></div>' +
+				'</div>' +
+				'<div class="ck-as-pane" data-pane="ai" hidden>' +
+					'<label class="ck-as-lbl">Cite an AI tool</label>' +
+					'<div class="ck-as-presets">' + presets + '</div>' +
+					'<div class="ck-as-airow">' +
+						'<div class="ck-as-field"><label>AI tool</label><input type="text" class="ck-as-inp" data-ai="tool" value="ChatGPT"></div>' +
+						'<div class="ck-as-field"><label>Model</label><input type="text" class="ck-as-inp" data-ai="model" value="GPT-4"></div>' +
+					'</div>' +
+					'<div class="ck-as-airow">' +
+						'<div class="ck-as-field"><label>Company / publisher</label><input type="text" class="ck-as-inp" data-ai="company" value="OpenAI"></div>' +
+						'<div class="ck-as-field"><label>Date used</label><input type="text" class="ck-as-inp" data-ai="date" placeholder="YYYY-MM-DD"></div>' +
+					'</div>' +
+					'<div class="ck-as-field"><label>URL <span class="ck-as-opt">(optional)</span></label><input type="url" class="ck-as-inp" data-ai="url" value="https://chat.openai.com"></div>' +
+					'<div class="ck-as-field"><label>Prompt <span class="ck-as-opt">(optional)</span></label><input type="text" class="ck-as-inp" data-ai="prompt"></div>' +
+					'<button type="button" class="ck-as-btn ck-as-btn-dark" data-ai-use>Use this AI source</button>' +
+				'</div>' +
+				'<div class="ck-as-pane" data-pane="manual" hidden>' +
+					'<p class="ck-as-hint">Enter the source details in the fields below, then add it.</p>' +
+				'</div>' +
+
+				'<div class="ck-as-status" data-status></div>' +
+
+				'<div class="ck-as-review" data-review>' +
+					'<div class="ck-as-review-h">Details</div>' +
+					'<div class="ck-as-field"><label>Source type</label><select class="ck-as-inp" data-field="source_type">' + typeOpts + '</select></div>' +
+					'<div class="ck-as-field"><label>Author(s) <span class="ck-as-opt">(semicolon-separated: Smith, J.; Doe, A.)</span></label><input type="text" class="ck-as-inp" data-field="author"></div>' +
+					'<div class="ck-as-field"><label>Title</label><input type="text" class="ck-as-inp" data-field="title"></div>' +
+					'<div class="ck-as-row2">' +
+						'<div class="ck-as-field"><label>Year</label><input type="text" class="ck-as-inp" data-field="year"></div>' +
+						'<div class="ck-as-field"><label>URL</label><input type="text" class="ck-as-inp" data-field="url"></div>' +
+					'</div>' +
+					extraHtml +
+				'</div>' +
+			'</div>' +
+			'<div class="ck-as-foot">' +
+				'<button type="button" class="ck-as-btn ck-as-btn-ghost" data-as="close">Cancel</button>' +
+				'<span class="ck-as-foot-r">' +
+					'<button type="button" class="ck-as-btn ck-as-btn-secondary" data-commit="save">Add to library</button>' +
+					'<button type="button" class="ck-as-btn ck-as-btn-primary" data-commit="cite" data-cite-btn>Add &amp; cite</button>' +
+				'</span>' +
+			'</div>';
+
+		document.body.appendChild( scrim );
+		document.body.appendChild( wrap );
+		DRAWER = { scrim: scrim, wrap: wrap };
+
+		wrap.addEventListener( 'click', onClick );
+		wrap.addEventListener( 'change', onChange );
+		wrap.addEventListener( 'keydown', function ( e ) {
+			if ( e.key === 'Enter' ) {
+				var li = e.target.closest( '[data-lookup-input]' );
+				if ( li ) { e.preventDefault(); doLookup( li.getAttribute( 'data-lookup-input' ) ); }
+			}
+		} );
+		document.addEventListener( 'keydown', function ( e ) {
+			if ( e.key === 'Escape' && wrap.classList.contains( 'open' ) ) close();
+		} );
+	}
+
+	/* ── Field helpers ─────────────────────────────────────────────── */
+	function q( sel ) { return DRAWER.wrap.querySelector( sel ); }
+	function qa( sel ) { return Array.prototype.slice.call( DRAWER.wrap.querySelectorAll( sel ) ); }
+
+	function setField( k, v ) {
+		var el = q( '[data-field="' + k + '"]' );
+		if ( el ) el.value = ( v == null ? '' : v );
+	}
+	function getField( k ) {
+		var el = q( '[data-field="' + k + '"]' );
+		return el ? String( el.value || '' ).trim() : '';
+	}
+
+	function applyTypeVisibility() {
+		var type = getField( 'source_type' ) || 'webpage';
+		var keep = FIELDS_BY_TYPE[ type ] || [];
+		qa( '[data-field-wrap]' ).forEach( function ( w ) {
+			w.hidden = keep.indexOf( w.getAttribute( 'data-field-wrap' ) ) === -1;
+		} );
+	}
+
+	function fillReview( f ) {
+		f = f || {};
+		[ 'source_type', 'author', 'title', 'year', 'url',
+		  'journal', 'journal_abbrev', 'volume', 'issue', 'pages',
+		  'publisher', 'place', 'editor', 'edition', 'doi',
+		  'model', 'prompt', 'accessed' ].forEach( function ( k ) {
+			setField( k, f[ k ] || ( k === 'source_type' ? 'webpage' : '' ) );
+		} );
+		applyTypeVisibility();
+	}
+
+	function gather() {
+		return {
+			source_type:    getField( 'source_type' ) || 'webpage',
+			author:         getField( 'author' ),
+			title:          getField( 'title' ),
+			year:           getField( 'year' ),
+			url:            getField( 'url' ),
+			journal:        getField( 'journal' ),
+			journal_abbrev: getField( 'journal_abbrev' ),
+			volume:         getField( 'volume' ),
+			issue:          getField( 'issue' ),
+			pages:          getField( 'pages' ),
+			publisher:      getField( 'publisher' ),
+			place:          getField( 'place' ),
+			editor:         getField( 'editor' ),
+			edition:        getField( 'edition' ),
+			doi:            getField( 'doi' ),
+			model:          getField( 'model' ),
+			prompt:         getField( 'prompt' ),
+			accessed:       getField( 'accessed' )
+		};
+	}
+
+	/* ── Status / toast ────────────────────────────────────────────── */
+	function status( msg, isErr ) {
+		var s = q( '[data-status]' );
+		if ( ! s ) return;
+		s.textContent = msg || '';
+		s.className = 'ck-as-status' + ( isErr ? ' is-err' : '' ) + ( msg ? ' show' : '' );
+	}
+
+	/* ── Tabs ──────────────────────────────────────────────────────── */
+	function activateTab( name ) {
+		qa( '.ck-as-tab' ).forEach( function ( t ) { t.classList.toggle( 'on', t.getAttribute( 'data-tab' ) === name ); } );
+		qa( '.ck-as-pane' ).forEach( function ( p ) { p.hidden = p.getAttribute( 'data-pane' ) !== name; } );
+		var focusable = q( '.ck-as-pane[data-pane="' + name + '"] [data-lookup-input]' );
+		if ( focusable ) focusable.focus();
+	}
+
+	/* ── Lookup (fetch) ────────────────────────────────────────────── */
+	function ajaxAction( action, params ) {
+		var body = new URLSearchParams();
+		body.set( 'action', action );
+		body.set( 'nonce', cfg().lookup_nonce || '' );
+		Object.keys( params || {} ).forEach( function ( k ) { body.set( k, params[ k ] ); } );
+		return window.fetch( cfg().ajax_url, {
+			method: 'POST',
+			credentials: 'same-origin',
+			headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+			body: body.toString()
+		} ).then( function ( r ) { return r.json(); } );
+	}
+
+	function doLookup( kind ) {
+		var input = q( '[data-lookup-input="' + kind + '"]' );
+		var val   = input ? String( input.value || '' ).trim() : '';
+		if ( ! val ) { status( 'Enter a value first.', true ); return; }
+
+		if ( kind === 'search' ) { doSearch( val ); return; }
+
+		var actionMap = { url: 'citekit_lookup_url', doi: 'citekit_lookup_doi', isbn: 'citekit_lookup_isbn', pubmed: 'citekit_lookup_pubmed' };
+		var paramMap  = { url: 'url', doi: 'doi', isbn: 'isbn', pubmed: 'pmid' };
+		var p = {}; p[ paramMap[ kind ] ] = val;
+
+		status( 'Fetching\u2026' );
+		var btn = q( '[data-lookup="' + kind + '"]' );
+		if ( btn ) btn.disabled = true;
+
+		ajaxAction( actionMap[ kind ], p ).then( function ( j ) {
+			if ( j && j.success ) {
+				fillReview( metaToFields( j.data ) );
+				status( 'Found \u2014 review the details below.' );
+			} else {
+				status( ( j && j.data && j.data.message ) || 'Lookup failed.', true );
+			}
+		} ).catch( function () {
+			status( 'Lookup failed \u2014 network error.', true );
+		} ).then( function () {
+			if ( btn ) btn.disabled = false;
+		} );
+	}
+
+	function doSearch( qy ) {
+		var box = q( '[data-results]' );
+		if ( box ) box.innerHTML = '<div class="ck-as-hint">Searching\u2026</div>';
+		status( '' );
+		ajaxAction( 'citekit_lookup_search', { query: qy } ).then( function ( j ) {
+			if ( ! j || ! j.success ) {
+				if ( box ) box.innerHTML = '<div class="ck-as-hint">' + esc( ( j && j.data && j.data.message ) || 'Search failed.' ) + '</div>';
+				return;
+			}
+			var items = j.data || [];
+			if ( ! items.length ) { if ( box ) box.innerHTML = '<div class="ck-as-hint">No matches found.</div>'; return; }
+			SEARCH_ITEMS = items;
+			box.innerHTML = items.map( function ( r, i ) {
+				var meta = ( ( r.authors || [] ).join( '; ' ) ) + ( r.year ? ' \u00b7 ' + r.year : '' ) + ( r.journal ? ' \u00b7 ' + esc( r.journal ) : '' );
+				return '<button type="button" class="ck-as-result" data-pick="' + i + '">' +
+					'<span class="ck-as-result-t">' + esc( r.title || 'Untitled' ) + '</span>' +
+					'<span class="ck-as-result-m">' + esc( meta ) + '</span></button>';
+			} ).join( '' );
+		} ).catch( function () {
+			if ( box ) box.innerHTML = '<div class="ck-as-hint">Search failed \u2014 network error.</div>';
+		} );
+	}
+	var SEARCH_ITEMS = [];
+
+	/* ── AI tab ────────────────────────────────────────────────────── */
+	function applyPreset( btn ) {
+		qa( '.ck-as-preset' ).forEach( function ( b ) { b.classList.remove( 'on' ); } );
+		btn.classList.add( 'on' );
+		var set = function ( k, v ) { var el = q( '[data-ai="' + k + '"]' ); if ( el ) el.value = v; };
+		set( 'tool', btn.getAttribute( 'data-tool' ) );
+		set( 'company', btn.getAttribute( 'data-company' ) );
+		set( 'url', btn.getAttribute( 'data-url' ) );
+		set( 'model', btn.getAttribute( 'data-model' ) );
+	}
+
+	function useAi() {
+		var get = function ( k ) { var el = q( '[data-ai="' + k + '"]' ); return el ? String( el.value || '' ).trim() : ''; };
+		var tool = get( 'tool' ), model = get( 'model' ), company = get( 'company' );
+		if ( ! tool && ! company ) { status( 'Enter the AI tool and company first.', true ); return; }
+		var yr = '';
+		var dm = /^(\d{4})/.exec( get( 'date' ) );
+		if ( dm ) yr = dm[1];
+		// The plugin has no dedicated AI source type; store as a webpage with the
+		// company as author and "Tool (Model)" as the title — the honest closest.
+		fillReview( {
+			source_type: 'ai',
+			author:      company,
+			title:       tool,
+			model:       model,
+			year:        yr,
+			accessed:    get( 'date' ),
+			url:         get( 'url' ),
+			prompt:      get( 'prompt' )
+		} );
+		status( 'AI source ready \u2014 review the details below.' );
+	}
+
+	/* ── Commit ────────────────────────────────────────────────────── */
+	function commit( which ) {
+		var f = gather();
+		if ( ! f.title && ! f.author ) { status( 'Add a title or author first.', true ); return; }
+		if ( which === 'cite' && typeof OPTS.onCite === 'function' ) {
+			OPTS.onCite( f );
+			close();
+		} else if ( typeof OPTS.onSave === 'function' ) {
+			OPTS.onSave( f );
+			close();
+		}
+	}
+
+	/* Persist a reference through the shared citekit_save_citation endpoint.
+	 * Exposed for hosts (the library page) that don't manage their own save. */
+	function saveToLibrary( f, cb ) {
+		var uuid = f.uuid || genId();
+		var body = new URLSearchParams();
+		body.set( 'action', 'citekit_save_citation' );
+		body.set( 'nonce', cfg().box_nonce || '' );
+		body.set( 'uuid', uuid );
+		[ 'author', 'title', 'year', 'url', 'source_type', 'journal', 'journal_abbrev',
+		  'volume', 'issue', 'pages', 'publisher', 'place', 'editor', 'edition', 'doi',
+		  'model', 'prompt', 'accessed' ].forEach( function ( k ) {
+			body.set( k, f[ k ] || '' );
+		} );
+		window.fetch( cfg().ajax_url, {
+			method: 'POST', credentials: 'same-origin',
+			headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body.toString()
+		} ).then( function ( r ) { return r.json(); } )
+		  .then( function ( d ) { if ( cb ) cb( d && d.success ? uuid : false, d ); } )
+		  .catch( function () { if ( cb ) cb( false ); } );
+	}
+
+	/* ── Event delegation ──────────────────────────────────────────── */
+	function onClick( e ) {
+		var t;
+		if ( ( t = e.target.closest( '[data-as="close"]' ) ) ) { close(); return; }
+		if ( ( t = e.target.closest( '.ck-as-tab' ) ) ) { activateTab( t.getAttribute( 'data-tab' ) ); return; }
+		if ( ( t = e.target.closest( '[data-lookup]' ) ) ) { doLookup( t.getAttribute( 'data-lookup' ) ); return; }
+		if ( ( t = e.target.closest( '.ck-as-preset' ) ) ) { applyPreset( t ); return; }
+		if ( ( t = e.target.closest( '[data-ai-use]' ) ) ) { useAi(); return; }
+		if ( ( t = e.target.closest( '[data-pick]' ) ) ) {
+			var it = SEARCH_ITEMS[ +t.getAttribute( 'data-pick' ) ];
+			if ( it ) { fillReview( metaToFields( it ) ); status( 'Selected \u2014 review the details below.' ); }
+			return;
+		}
+		if ( ( t = e.target.closest( '[data-commit]' ) ) ) { commit( t.getAttribute( 'data-commit' ) ); return; }
+	}
+
+	function onChange( e ) {
+		if ( e.target.closest( '[data-field="source_type"]' ) ) applyTypeVisibility();
+	}
+
+	/* ── Open / close ──────────────────────────────────────────────── */
+	function open( opts ) {
+		build();
+		OPTS = opts || {};
+
+		q( '[data-status]' ).textContent = '';
+		q( '[data-status]' ).className = 'ck-as-status';
+		q( '[data-results]' ).innerHTML = '';
+		SEARCH_ITEMS = [];
+		qa( '[data-lookup-input]' ).forEach( function ( i ) { i.value = ''; } );
+		fillReview( {} );
+		activateTab( 'url' );
+
+		// Contextual title + footer.
+		q( '#ck-as-title' ).textContent = OPTS.title || 'Add source';
+		var citeBtn = q( '[data-cite-btn]' );
+		if ( citeBtn ) citeBtn.style.display = ( OPTS.context === 'editor' && typeof OPTS.onCite === 'function' ) ? '' : 'none';
+		var saveBtn = q( '[data-commit="save"]' );
+		if ( saveBtn ) saveBtn.classList.toggle( 'ck-as-btn-primary', ! ( OPTS.context === 'editor' && typeof OPTS.onCite === 'function' ) );
+
+		DRAWER.scrim.classList.add( 'open' );
+		DRAWER.wrap.classList.add( 'open' );
+	}
+
+	function close() {
+		if ( ! DRAWER ) return;
+		DRAWER.scrim.classList.remove( 'open' );
+		DRAWER.wrap.classList.remove( 'open' );
+	}
+
+	window.CiteKitAddSource = { open: open, close: close, saveToLibrary: saveToLibrary };
+} )();

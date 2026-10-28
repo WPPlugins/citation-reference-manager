@@ -4,7 +4,7 @@
  * Plugin Name:       CiteKit – Footnotes, Tooltips, Citations, Bibliography & References Manager
  * Plugin URI:        https://citekit.com
  * Description:       Manage references and sources in one place, with inline citations, footnotes, tooltip notes, and auto-generated bibliographies (APA, MLA, Chicago, Harvard, IEEE, Vancouver, AMA).
- * Version:           4.0.1
+ * Version:           4.2.0
  * Author:            writerspress
  * Author URI:        https://profiles.wordpress.org/writerspress/
  * Requires PHP:      7.4
@@ -103,7 +103,10 @@ if ( function_exists( 'crm_fs' ) ) {
             'chapter',
             'report',
             'news',
-            'thesis'
+            'thesis',
+            'ai',
+            'dataset',
+            'standard'
         ];
 
         private string $url;
@@ -173,6 +176,9 @@ if ( function_exists( 'crm_fs' ) ) {
                 'report'          => __( 'Report', 'citation-reference-manager' ),
                 'news'            => __( 'News article', 'citation-reference-manager' ),
                 'thesis'          => __( 'Thesis', 'citation-reference-manager' ),
+                'ai'              => __( 'AI / LLM', 'citation-reference-manager' ),
+                'dataset'         => __( 'Dataset', 'citation-reference-manager' ),
+                'standard'        => __( 'Standard', 'citation-reference-manager' ),
             ];
         }
 
@@ -185,7 +191,8 @@ if ( function_exists( 'crm_fs' ) ) {
                     'volume',
                     'issue',
                     'pages',
-                    'doi'
+                    'doi',
+                    'pmid'
                 ],
                 'book'            => [
                     'editor',
@@ -204,7 +211,99 @@ if ( function_exists( 'crm_fs' ) ) {
                 'report'          => ['publisher', 'place'],
                 'news'            => ['journal'],
                 'thesis'          => ['publisher', 'place'],
+                'ai'              => ['model', 'prompt', 'accessed'],
+                'dataset'         => ['publisher', 'version', 'doi'],
+                'standard'        => ['publisher', 'number'],
             ];
+        }
+
+        /**
+         * Config for the shared "Add source" drawer (add-source.js). Fresh nonces
+         * each request; same shape wherever the drawer is enqueued (editor,
+         * Reference Library page, document sidebar).
+         */
+        public function add_source_config() : array {
+            return [
+                'ajax_url'         => admin_url( 'admin-ajax.php' ),
+                'lookup_nonce'     => wp_create_nonce( CiteKit_Lookup::NONCE ),
+                'box_nonce'        => wp_create_nonce( 'citekit_box_nonce' ),
+                'premium'          => (bool) apply_filters( 'citekit_is_premium', false ),
+                'sourceTypeLabels' => $this->source_type_labels(),
+            ];
+        }
+
+        /**
+         * Insert one normalized reference from an import. Cap-checked; returns the
+         * new uuid, or '' if the free cap is reached or the insert failed. Uses the
+         * same column set as every other save path (the de-facto reference model).
+         */
+        public function insert_imported_reference( array $data ) : string {
+            global $wpdb;
+            $t = $wpdb->prefix . self::TABLE;
+            if ( $this->free_cap_reached() ) {
+                return '';
+            }
+            $uuid = ( !empty( $data['uuid'] ) ? sanitize_text_field( (string) $data['uuid'] ) : wp_generate_uuid4() );
+            $type = (string) ($data['source_type'] ?? 'webpage');
+            if ( !in_array( $type, self::SOURCE_TYPES, true ) ) {
+                $type = 'webpage';
+            }
+            $cols = [
+                'author',
+                'title',
+                'year',
+                'url',
+                'journal',
+                'journal_abbrev',
+                'volume',
+                'issue',
+                'pages',
+                'publisher',
+                'place',
+                'editor',
+                'edition',
+                'doi',
+                'model',
+                'prompt',
+                'accessed',
+                'issued',
+                'number',
+                'genre',
+                'version',
+                'isbn',
+                'issn',
+                'pmid',
+                'language',
+                'note'
+            ];
+            $row = [
+                'uuid'        => $uuid,
+                'source_type' => $type,
+            ];
+            foreach ( $cols as $c ) {
+                $row[$c] = ( isset( $data[$c] ) ? (string) $data[$c] : '' );
+            }
+            $ok = $wpdb->insert( $t, $row );
+            if ( $ok === false ) {
+                return '';
+            }
+            do_action( 'citekit_ref_changed', $uuid );
+            return $uuid;
+        }
+
+        /**
+         * Recount how many posts use a reference. Public so [cite] payload
+         * ingestion can refresh usage after it runs — ingestion finishes after
+         * process_post has already counted, and reusing an existing reference
+         * rewrites which id a post points at.
+         */
+        public function refresh_reference_usage( string $uuid ) : void {
+            $this->update_post_count( $uuid );
+        }
+
+        /** The canonical source-type slugs (for import normalization). */
+        public function source_types_public() : array {
+            return self::SOURCE_TYPES;
         }
 
         public function plugin_action_links( array $links ) : array {
@@ -212,9 +311,9 @@ if ( function_exists( 'crm_fs' ) ) {
             return array_merge( $custom, $links );
         }
 
-        private const DB_VERSION = '4.0';
+        private const DB_VERSION = '4.2.1';
 
-        public const VERSION = '4.0.1';
+        public const VERSION = '4.2.0';
 
         public function activate() : void {
             $this->maybe_upgrade_db();
@@ -227,6 +326,8 @@ if ( function_exists( 'crm_fs' ) ) {
             }
             $this->create_table();
             update_option( 'citekit_db_version', self::DB_VERSION );
+            // Usage counts stored under an older, narrower post-type scope are stale.
+            $this->recalculate_all_post_counts();
         }
 
         private function maybe_grandfather_cap() : void {
@@ -255,7 +356,7 @@ if ( function_exists( 'crm_fs' ) ) {
         public function create_table() : void {
             global $wpdb;
             $t = $wpdb->prefix . self::TABLE;
-            $sql = "CREATE TABLE `{$t}` (\n\t\t\tuuid            CHAR(36)      PRIMARY KEY,\n\t\t\tsource_type     VARCHAR(32)   NOT NULL DEFAULT 'webpage',\n\t\t\tauthor          VARCHAR(255)  DEFAULT '',\n\t\t\ttitle           TEXT,\n\t\t\tyear            VARCHAR(10)   DEFAULT '',\n\t\t\turl             TEXT,\n\t\t\tlink_status     VARCHAR(10)   DEFAULT '',\n\t\t\tlink_checked_at DATETIME      DEFAULT NULL,\n\t\t\tpost_count      SMALLINT      NOT NULL DEFAULT 0,\n\t\t\tjournal         VARCHAR(500)  DEFAULT NULL,\n\t\t\tjournal_abbrev  VARCHAR(500)  DEFAULT NULL,\n\t\t\tvolume          VARCHAR(50)   DEFAULT NULL,\n\t\t\tissue           VARCHAR(50)   DEFAULT NULL,\n\t\t\tpages           VARCHAR(50)   DEFAULT NULL,\n\t\t\tpublisher       VARCHAR(500)  DEFAULT NULL,\n\t\t\tplace           VARCHAR(255)  DEFAULT NULL,\n\t\t\teditor          VARCHAR(500)  DEFAULT NULL,\n\t\t\tedition         VARCHAR(50)   DEFAULT NULL,\n\t\t\tdoi             VARCHAR(255)  DEFAULT NULL\n\t\t) {$wpdb->get_charset_collate()};";
+            $sql = "CREATE TABLE `{$t}` (\n\t\t\tuuid            CHAR(36)      PRIMARY KEY,\n\t\t\tsource_type     VARCHAR(32)   NOT NULL DEFAULT 'webpage',\n\t\t\tauthor          VARCHAR(255)  DEFAULT '',\n\t\t\ttitle           TEXT,\n\t\t\tyear            VARCHAR(10)   DEFAULT '',\n\t\t\turl             TEXT,\n\t\t\tlink_status     VARCHAR(10)   DEFAULT '',\n\t\t\tlink_checked_at DATETIME      DEFAULT NULL,\n\t\t\tpost_count      SMALLINT      NOT NULL DEFAULT 0,\n\t\t\tjournal         VARCHAR(500)  DEFAULT NULL,\n\t\t\tjournal_abbrev  VARCHAR(500)  DEFAULT NULL,\n\t\t\tvolume          VARCHAR(50)   DEFAULT NULL,\n\t\t\tissue           VARCHAR(50)   DEFAULT NULL,\n\t\t\tpages           VARCHAR(50)   DEFAULT NULL,\n\t\t\tpublisher       VARCHAR(500)  DEFAULT NULL,\n\t\t\tplace           VARCHAR(255)  DEFAULT NULL,\n\t\t\teditor          VARCHAR(500)  DEFAULT NULL,\n\t\t\tedition         VARCHAR(50)   DEFAULT NULL,\n\t\t\tdoi             VARCHAR(255)  DEFAULT NULL,\n\t\t\tmodel           VARCHAR(255)  DEFAULT NULL,\n\t\t\tprompt          TEXT,\n\t\t\taccessed        VARCHAR(32)   DEFAULT NULL,\n\t\t\tissued          VARCHAR(32)   DEFAULT NULL,\n\t\t\tnumber          VARCHAR(100)  DEFAULT NULL,\n\t\t\tgenre           VARCHAR(160)  DEFAULT NULL,\n\t\t\tversion         VARCHAR(100)  DEFAULT NULL,\n\t\t\tisbn            VARCHAR(20)   DEFAULT NULL,\n\t\t\tissn            VARCHAR(20)   DEFAULT NULL,\n\t\t\tpmid            VARCHAR(20)   DEFAULT NULL,\n\t\t\tlanguage        VARCHAR(20)   DEFAULT NULL,\n\t\t\tnote            TEXT\n\t\t) {$wpdb->get_charset_collate()};";
             require_once ABSPATH . 'wp-admin/includes/upgrade.php';
             dbDelta( $sql );
             $table_exists = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $t ) );
@@ -278,6 +379,18 @@ if ( function_exists( 'crm_fs' ) ) {
                 'editor'          => "VARCHAR(500) DEFAULT NULL",
                 'edition'         => "VARCHAR(50) DEFAULT NULL",
                 'doi'             => "VARCHAR(255) DEFAULT NULL",
+                'model'           => "VARCHAR(255) DEFAULT NULL",
+                'prompt'          => "TEXT",
+                'accessed'        => "VARCHAR(32) DEFAULT NULL",
+                'issued'          => "VARCHAR(32) DEFAULT NULL",
+                'number'          => "VARCHAR(100) DEFAULT NULL",
+                'genre'           => "VARCHAR(160) DEFAULT NULL",
+                'version'         => "VARCHAR(100) DEFAULT NULL",
+                'isbn'            => "VARCHAR(20) DEFAULT NULL",
+                'issn'            => "VARCHAR(20) DEFAULT NULL",
+                'pmid'            => "VARCHAR(20) DEFAULT NULL",
+                'language'        => "VARCHAR(20) DEFAULT NULL",
+                'note'            => "TEXT",
             ];
             $needs_recount = false;
             foreach ( $to_add as $col => $def ) {
@@ -499,6 +612,34 @@ if ( function_exists( 'crm_fs' ) ) {
                     'post_id'           => 0,
                     'existingIds'       => $existing_ids,
                 ] );
+                // Shared "Add source" drawer on the library page.
+                wp_enqueue_style(
+                    'citekit-add-source',
+                    $this->url . 'assets/css/add-source.css',
+                    [],
+                    filemtime( $this->dir . 'assets/css/add-source.css' )
+                );
+                wp_enqueue_script(
+                    'citekit-add-source',
+                    $this->url . 'assets/js/add-source.js',
+                    [],
+                    filemtime( $this->dir . 'assets/js/add-source.js' ),
+                    true
+                );
+                wp_localize_script( 'citekit-add-source', 'citekitAddSource', $this->add_source_config() );
+                wp_add_inline_script( 'citekit-add-source', '( function () {' . '  document.addEventListener( "click", function ( e ) {' . '    var b = e.target.closest( "#ck-lib-add-source" ); if ( ! b ) return;' . '    e.preventDefault();' . '    if ( ! window.CiteKitAddSource ) return;' . '    window.CiteKitAddSource.open( {' . '      context: "library", title: "Add source to library",' . '      onSave: function ( f ) {' . '        window.CiteKitAddSource.saveToLibrary( f, function ( uuid ) { if ( uuid ) location.reload(); } );' . '      }' . '    } );' . '  } );' . '} )();', 'after' );
+                // Reference import/export (BibTeX / RIS / CSL-JSON).
+                wp_enqueue_script(
+                    'citekit-interop',
+                    $this->url . 'assets/js/interop.js',
+                    ['citekit-add-source'],
+                    filemtime( $this->dir . 'assets/js/interop.js' ),
+                    true
+                );
+                wp_localize_script( 'citekit-interop', 'citekitInterop', [
+                    'ajax_url' => admin_url( 'admin-ajax.php' ),
+                    'nonce'    => wp_create_nonce( CiteKit_Interop::NONCE ),
+                ] );
                 return;
             }
             wp_localize_script( 'citekit-admin', 'citekitAjax', [
@@ -630,13 +771,46 @@ if ( function_exists( 'crm_fs' ) ) {
             return $opts;
         }
 
+        /**
+         * Post types CiteKit's editing UI is enabled for. Public so the block layer
+         * can gate the inline citation/tooltip/footnote tools and the CiteKit blocks
+         * to the same list the CiteBox metabox uses.
+         */
+        public function supported_post_types() : array {
+            return $this->post_types();
+        }
+
         private function post_types() : array {
             $types = apply_filters( 'citekit_post_types', ['post', 'page'] );
             return array_values( array_unique( array_filter( array_map( 'sanitize_key', (array) $types ) ) ) );
         }
 
+        /**
+         * Post types that may CONTAIN citations, for usage detection.
+         *
+         * Deliberately wider than post_types(): that list controls where CiteKit's
+         * editing UI appears (CiteBox, the per-post style panel) and is gated. But
+         * citations render through do_shortcode on any post type, and the citation
+         * toolbar is available in every editor — so a reference can genuinely be
+         * used somewhere post_types() doesn't cover.
+         *
+         * Counting only the gated list made those references report as "Unused",
+         * which is not merely cosmetic: the same queries decide whether a reference
+         * is safe to delete, so a source cited in a custom post type could be
+         * cleaned up while still in use.
+         */
+        private function countable_post_types() : array {
+            $types = get_post_types( [
+                'public' => true,
+            ] );
+            unset($types['attachment']);
+            $types = array_values( array_unique( array_merge( array_keys( $types ), $this->post_types() ) ) );
+            $types = apply_filters( 'citekit_countable_post_types', $types );
+            return array_values( array_unique( array_filter( array_map( 'sanitize_key', (array) $types ) ) ) );
+        }
+
         private function post_types_in_sql() : string {
-            return "'" . implode( "','", array_map( 'esc_sql', $this->post_types() ) ) . "'";
+            return "'" . implode( "','", array_map( 'esc_sql', $this->countable_post_types() ) ) . "'";
         }
 
         public function add_meta_box() : void {
@@ -670,6 +844,16 @@ if ( function_exists( 'crm_fs' ) ) {
                 'place'          => __( 'Place', 'citation-reference-manager' ),
                 'edition'        => __( 'Edition', 'citation-reference-manager' ),
                 'doi'            => __( 'DOI', 'citation-reference-manager' ),
+                'model'          => __( 'Model', 'citation-reference-manager' ),
+                'prompt'         => __( 'Prompt', 'citation-reference-manager' ),
+                'accessed'       => __( 'Date accessed', 'citation-reference-manager' ),
+                'number'         => __( 'Number', 'citation-reference-manager' ),
+                'genre'          => __( 'Genre', 'citation-reference-manager' ),
+                'version'        => __( 'Version', 'citation-reference-manager' ),
+                'isbn'           => __( 'ISBN', 'citation-reference-manager' ),
+                'issn'           => __( 'ISSN', 'citation-reference-manager' ),
+                'pmid'           => __( 'PubMed ID', 'citation-reference-manager' ),
+                'language'       => __( 'Language', 'citation-reference-manager' ),
             ];
             echo '<table class="widefat striped citebox"><thead><tr>' . '<th style="width:100px">' . esc_html__( 'ID', 'citation-reference-manager' ) . '</th>' . '<th>' . esc_html__( 'Author(s)', 'citation-reference-manager' ) . '</th>' . '<th>' . esc_html__( 'Title', 'citation-reference-manager' ) . '</th>' . '<th style="width:80px">' . esc_html__( 'Year', 'citation-reference-manager' ) . '</th>' . '<th>' . esc_html__( 'URL', 'citation-reference-manager' ) . '</th>' . '<th style="width:160px">' . esc_html__( 'Actions', 'citation-reference-manager' ) . '</th>' . '</tr></thead><tbody>';
             foreach ( $ids as $u ) {
@@ -916,7 +1100,7 @@ if ( function_exists( 'crm_fs' ) ) {
             }
             global $wpdb;
             $t = $wpdb->prefix . self::TABLE;
-            $row = $wpdb->get_row( $wpdb->prepare( "SELECT uuid, author, title, year, url, source_type, journal, journal_abbrev, volume, issue, pages, publisher, place, editor, edition, doi\n\t\t\t FROM `{$t}` WHERE uuid = %s", $uuid ), ARRAY_A );
+            $row = $wpdb->get_row( $wpdb->prepare( "SELECT uuid, author, title, year, url, source_type, journal, journal_abbrev, volume, issue, pages, publisher, place, editor, edition, doi, model, prompt, accessed, issued, number, genre, version, isbn, issn, pmid, language, note\n\t\t\t FROM `{$t}` WHERE uuid = %s", $uuid ), ARRAY_A );
             $empty = [
                 'author'         => '',
                 'title'          => '',
@@ -933,6 +1117,18 @@ if ( function_exists( 'crm_fs' ) ) {
                 'editor'         => '',
                 'edition'        => '',
                 'doi'            => '',
+                'model'          => '',
+                'prompt'         => '',
+                'accessed'       => '',
+                'issued'         => '',
+                'number'         => '',
+                'genre'          => '',
+                'version'        => '',
+                'isbn'           => '',
+                'issn'           => '',
+                'pmid'           => '',
+                'language'       => '',
+                'note'           => '',
             ];
             if ( !$row ) {
                 wp_send_json_success( $empty );
@@ -977,6 +1173,18 @@ if ( function_exists( 'crm_fs' ) ) {
                 'edition'        => sanitize_text_field( wp_unslash( $_POST['edition'] ?? '' ) ),
                 'editor'         => sanitize_text_field( wp_unslash( $_POST['editor'] ?? '' ) ),
                 'doi'            => sanitize_text_field( wp_unslash( $_POST['doi'] ?? '' ) ),
+                'model'          => sanitize_text_field( wp_unslash( $_POST['model'] ?? '' ) ),
+                'prompt'         => sanitize_textarea_field( wp_unslash( $_POST['prompt'] ?? '' ) ),
+                'accessed'       => sanitize_text_field( wp_unslash( $_POST['accessed'] ?? '' ) ),
+                'issued'         => sanitize_text_field( wp_unslash( $_POST['issued'] ?? '' ) ),
+                'number'         => sanitize_text_field( wp_unslash( $_POST['number'] ?? '' ) ),
+                'genre'          => sanitize_text_field( wp_unslash( $_POST['genre'] ?? '' ) ),
+                'version'        => sanitize_text_field( wp_unslash( $_POST['version'] ?? '' ) ),
+                'isbn'           => sanitize_text_field( wp_unslash( $_POST['isbn'] ?? '' ) ),
+                'issn'           => sanitize_text_field( wp_unslash( $_POST['issn'] ?? '' ) ),
+                'pmid'           => sanitize_text_field( wp_unslash( $_POST['pmid'] ?? '' ) ),
+                'language'       => sanitize_text_field( wp_unslash( $_POST['language'] ?? '' ) ),
+                'note'           => sanitize_textarea_field( wp_unslash( $_POST['note'] ?? '' ) ),
             ];
             $type_was_sent = isset( $_POST['source_type'] );
             global $wpdb;
@@ -1209,6 +1417,76 @@ if ( function_exists( 'crm_fs' ) ) {
             ] );
         }
 
+        /**
+         * Resolve a URL to a link status: live | blocked | broken.
+         *
+         * Two things this has to get right that a naive HEAD does not:
+         *
+         *  - DOIs. https://doi.org/… is a resolver: it answers with a redirect to
+         *    the publisher. What matters is whether the DOI is registered, not
+         *    whether the publisher lets an automated request through — many put
+         *    articles behind bot protection or a paywall that answers 403. So a
+         *    doi.org URL is checked without following the redirect: a 3xx means the
+         *    DOI resolves, a 404 means it doesn't exist.
+         *
+         *  - Bot blocking. 401/403/405/429 mean the server answered and refused us,
+         *    not that the page is gone. Those are reported as "blocked" rather than
+         *    broken, because telling someone a working source is dead is worse than
+         *    admitting we couldn't check it.
+         */
+        private function check_url_status( string $url ) : string {
+            if ( !filter_var( $url, FILTER_VALIDATE_URL ) ) {
+                return 'broken';
+            }
+            $scheme = wp_parse_url( $url, PHP_URL_SCHEME );
+            if ( !in_array( $scheme, ['http', 'https'], true ) ) {
+                return 'broken';
+            }
+            $args = [
+                'timeout'     => 8,
+                'redirection' => 5,
+                'user-agent'  => 'CiteKit-LinkCheck/2.0 (+https://citekit.com)',
+                'sslverify'   => true,
+            ];
+            $host = strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) );
+            if ( 'doi.org' === $host || 'dx.doi.org' === $host ) {
+                $resolver = wp_remote_head( $url, array_merge( $args, [
+                    'redirection' => 0,
+                ] ) );
+                if ( !is_wp_error( $resolver ) ) {
+                    $code = (int) wp_remote_retrieve_response_code( $resolver );
+                    if ( $code >= 300 && $code < 400 ) {
+                        return 'live';
+                    }
+                    if ( 404 === $code ) {
+                        return 'broken';
+                    }
+                }
+            }
+            $response = wp_remote_head( $url, $args );
+            $code = ( is_wp_error( $response ) ? 0 : (int) wp_remote_retrieve_response_code( $response ) );
+            // Plenty of servers refuse HEAD outright; retry once with GET.
+            if ( is_wp_error( $response ) || $code >= 400 ) {
+                $response = wp_remote_get( $url, $args );
+                $code = ( is_wp_error( $response ) ? 0 : (int) wp_remote_retrieve_response_code( $response ) );
+            }
+            if ( is_wp_error( $response ) ) {
+                return 'broken';
+            }
+            if ( $code >= 200 && $code < 400 ) {
+                return 'live';
+            }
+            if ( in_array( $code, [
+                401,
+                403,
+                405,
+                429
+            ], true ) ) {
+                return 'blocked';
+            }
+            return 'broken';
+        }
+
         public function ajax_check_links_batch() : void {
             check_ajax_referer( 'citekit_lib_nonce', 'nonce' );
             if ( !current_user_can( 'manage_options' ) ) {
@@ -1219,31 +1497,7 @@ if ( function_exists( 'crm_fs' ) ) {
             if ( !$uuid || !$url ) {
                 wp_send_json_error( 'Missing parameters.' );
             }
-            if ( !filter_var( $url, FILTER_VALIDATE_URL ) ) {
-                $status = 'broken';
-            } else {
-                $scheme = wp_parse_url( $url, PHP_URL_SCHEME );
-                if ( !in_array( $scheme, ['http', 'https'], true ) ) {
-                    $status = 'broken';
-                } else {
-                    $response = wp_remote_head( $url, [
-                        'timeout'     => 8,
-                        'redirection' => 5,
-                        'user-agent'  => 'CiteKit-LinkCheck/2.0 (+https://citekit.com)',
-                        'sslverify'   => true,
-                    ] );
-                    if ( is_wp_error( $response ) || wp_remote_retrieve_response_code( $response ) >= 400 ) {
-                        $response = wp_remote_get( $url, [
-                            'timeout'     => 8,
-                            'redirection' => 5,
-                            'user-agent'  => 'CiteKit-LinkCheck/2.0 (+https://citekit.com)',
-                            'sslverify'   => true,
-                        ] );
-                    }
-                    $code = wp_remote_retrieve_response_code( $response );
-                    $status = ( !is_wp_error( $response ) && $code >= 200 && $code < 400 ? 'live' : 'broken' );
-                }
-            }
+            $status = $this->check_url_status( $url );
             $now = current_time( 'mysql' );
             global $wpdb;
             $wpdb->update(
@@ -1284,27 +1538,7 @@ if ( function_exists( 'crm_fs' ) ) {
             foreach ( $rows as $row ) {
                 $uuid = $row['uuid'];
                 $url = $row['url'];
-                if ( !filter_var( $url, FILTER_VALIDATE_URL ) ) {
-                    $result[$uuid] = 'broken';
-                    continue;
-                }
-                $scheme = wp_parse_url( $url, PHP_URL_SCHEME );
-                if ( !in_array( $scheme, ['http', 'https'], true ) ) {
-                    $result[$uuid] = 'broken';
-                    continue;
-                }
-                $response = wp_remote_head( $url, [
-                    'timeout'     => 8,
-                    'redirection' => 5,
-                    'user-agent'  => 'CiteKit-LinkCheck/2.0 (+https://citekit.com)',
-                    'sslverify'   => true,
-                ] );
-                if ( is_wp_error( $response ) ) {
-                    $result[$uuid] = 'broken';
-                } else {
-                    $code = wp_remote_retrieve_response_code( $response );
-                    $result[$uuid] = ( $code >= 200 && $code < 400 ? 'live' : 'broken' );
-                }
+                $result[$uuid] = $this->check_url_status( $url );
                 $wpdb->update(
                     $t,
                     [
@@ -2309,7 +2543,18 @@ if ( function_exists( 'crm_fs' ) ) {
 				<div class="ck-page-header-left">
 					<h1 class="ck-page-title">Your CiteKit Reference Library</h1>
 				</div>
-
+				<div class="ck-page-header-right">
+					<button type="button" class="button" id="ck-import-open">Import</button>
+					<details class="ck-export-menu">
+						<summary class="button">Export</summary>
+						<div class="ck-export-pop">
+							<button type="button" data-ck-export="bibtex">BibTeX (.bib)</button>
+							<button type="button" data-ck-export="ris">RIS (.ris)</button>
+							<button type="button" data-ck-export="csljson">CSL-JSON (.json)</button>
+						</div>
+					</details>
+					<button type="button" class="button button-primary" id="ck-lib-add-source">Add source</button>
+				</div>
 			</div>
 
 			<div class="ck-metrics">
@@ -2449,6 +2694,8 @@ if ( function_exists( 'crm_fs' ) ) {
                     $display_status = 'live';
                 } elseif ( $link_status === 'broken' ) {
                     $display_status = 'broken';
+                } elseif ( $link_status === 'blocked' ) {
+                    $display_status = 'blocked';
                 } elseif ( empty( $r->url ) ) {
                     $display_status = 'no-url';
                 } else {
@@ -2515,6 +2762,10 @@ if ( function_exists( 'crm_fs' ) ) {
                 } elseif ( $display_status === 'broken' ) {
                     ?>
 									<span class="ck-badge ck-badge--broken"><span class="ck-dot"></span>Broken</span>
+								<?php 
+                } elseif ( $display_status === 'blocked' ) {
+                    ?>
+									<span class="ck-badge ck-badge--unchecked" title="The server refused an automated request. The link may still work in a browser."><span class="ck-dot"></span>Can't verify</span>
 								<?php 
                 } elseif ( $display_status === 'no-url' ) {
                     ?>
@@ -2917,9 +3168,9 @@ if ( function_exists( 'crm_fs' ) ) {
             $url = 'https://citekit.com';
             if ( (bool) apply_filters( 'citekit_is_premium', false ) ) {
                 $logo = '<svg class="ck-bibliography__logo-svg" viewBox="0 0 400 400" role="img" aria-label="CiteKit" focusable="false">' . '<path fill="currentColor" d="M34 34 H122 C127 34 130 37 130 42 V46 C130 51 127 54 122 54 H84 C78 54 74 58 74 64 V332 C74 338 78 342 84 342 H122 C127 342 130 345 130 350 V354 C130 359 127 362 122 362 H34 C29 362 26 359 26 354 V42 C26 37 29 34 34 34 Z"/>' . '<path fill="currentColor" d="M253 105 L246 107 L239 113 L233 113 L220 107 L204 104 L174 107 L163 111 L146 121 L136 130 L126 143 L118 159 L112 181 L111 202 L114 224 L119 239 L128 255 L142 270 L162 282 L184 288 L217 288 L235 283 L253 273 L268 256 L273 243 L273 233 L266 230 L261 234 L254 246 L246 254 L236 260 L221 264 L210 264 L190 258 L175 245 L169 236 L163 221 L159 197 L160 170 L167 146 L173 136 L181 128 L195 121 L210 120 L229 126 L245 141 L258 164 L264 166 L269 164 L272 160 L272 156 L258 110 Z"/>' . '<path fill="currentColor" d="M366 34 H278 C273 34 270 37 270 42 V46 C270 51 273 54 278 54 H316 C322 54 326 58 326 64 V332 C326 338 322 342 316 342 H278 C273 342 270 345 270 350 V354 C270 359 273 362 278 362 H366 C371 362 374 359 374 354 V42 C374 37 371 34 366 34 Z"/>' . '</svg>';
-                return '<footer class="ck-bibliography__footer">' . '<a class="ck-bibliography__logo" href="' . esc_url( $url ) . '" target="_blank" rel="noopener" aria-label="CiteKit">' . $logo . '</a></footer>';
+                return '<div class="ck-bibliography__footer">' . '<a class="ck-bibliography__logo" href="' . esc_url( $url ) . '" target="_blank" rel="noopener" aria-label="CiteKit">' . $logo . '</a></div>';
             }
-            return '<footer class="ck-bibliography__footer">' . '<a class="ck-bibliography__powered" href="' . esc_url( $url ) . '" target="_blank" rel="noopener">' . 'Powered by <strong>CiteKit</strong></a></footer>';
+            return '<div class="ck-bibliography__footer">' . '<a class="ck-bibliography__powered" href="' . esc_url( $url ) . '" target="_blank" rel="noopener">' . 'Powered by <strong>CiteKit</strong></a></div>';
         }
 
         private function extract_ids( string $html ) : array {
@@ -3018,6 +3269,16 @@ if ( function_exists( 'crm_fs' ) ) {
             $type = ( isset( $r->source_type ) && $r->source_type ? $r->source_type : 'webpage' );
             $link = '';
             $author = $this->format_authors( (string) ($r->author ?? ''), $style );
+            if ( $type === 'ai' ) {
+                $out = '<span class="ck-bib-entry ck-bib-' . esc_attr( $style ) . ' ck-bib-type-ai">' . $this->format_ai_entry( $r, $style ) . '</span>';
+                return apply_filters(
+                    'citekit_format_entry',
+                    $out,
+                    $r,
+                    $style,
+                    $uuid
+                );
+            }
             $out = '';
             switch ( $style ) {
                 case 'apa':
@@ -3100,6 +3361,122 @@ if ( function_exists( 'crm_fs' ) ) {
                 $style,
                 $uuid
             );
+        }
+
+        private function format_ai_entry( stdClass $r, string $style ) : string {
+            $company = esc_html( trim( (string) ($r->author ?? '') ) );
+            $tool = esc_html( trim( (string) ($r->title ?? '') ) );
+            $model = esc_html( trim( (string) ($r->model ?? '') ) );
+            $year = esc_html( trim( (string) ($r->year ?? '') ) );
+            $url = esc_html( trim( (string) ($r->url ?? '') ) );
+            $prompt = esc_html( trim( (string) ($r->prompt ?? '') ) );
+            $acc_raw = trim( (string) ($r->accessed ?? '') );
+            $ts = ( $acc_raw !== '' ? strtotime( $acc_raw ) : false );
+            $tool_model = $tool . (( $model !== '' ? ' (' . $model . ')' : '' ));
+            $long = ( $ts ? date_i18n( 'F j, Y', $ts ) : '' );
+            $dmy = ( $ts ? date_i18n( 'j F Y', $ts ) : '' );
+            $vanc = ( $ts ? date_i18n( 'Y M j', $ts ) : '' );
+            $mla = ( $ts ? $this->ai_mla_date( $ts ) : '' );
+            switch ( $style ) {
+                case 'mla':
+                    $s = '';
+                    if ( $prompt !== '' ) {
+                        $s .= '&ldquo;' . $prompt . '&rdquo; prompt. ';
+                    }
+                    $s .= $tool;
+                    if ( $model !== '' ) {
+                        $s .= ', ' . $model;
+                    }
+                    if ( $company !== '' ) {
+                        $s .= ', ' . $company;
+                    }
+                    if ( $mla !== '' ) {
+                        $s .= ', ' . $mla;
+                    } elseif ( $year !== '' ) {
+                        $s .= ', ' . $year;
+                    }
+                    if ( $url !== '' ) {
+                        $s .= ', ' . $url;
+                    }
+                    return $s . '.';
+                case 'chicago-ad':
+                    $s = ( $company !== '' ? $company . '. ' : '' );
+                    $s .= (( $year !== '' ? $year : 'n.d.' )) . '. ';
+                    $s .= '<em>' . $tool_model . '</em>. Large language model. ';
+                    return $s . $url;
+                case 'chicago-nb':
+                    $s = ( $company !== '' ? $company . ', ' : '' );
+                    $s .= '<em>' . $tool_model . '</em>, large language model';
+                    if ( $long !== '' ) {
+                        $s .= ', accessed ' . $long;
+                    }
+                    if ( $url !== '' ) {
+                        $s .= ', ' . $url;
+                    }
+                    return $s . '.';
+                case 'harvard':
+                    $s = ( $company !== '' ? $company . ' ' : '' );
+                    $s .= '(' . (( $year !== '' ? $year : 'no date' )) . ') ';
+                    $s .= '<em>' . $tool_model . '</em> [Large language model]. Available at: ' . $url;
+                    if ( $dmy !== '' ) {
+                        $s .= ' (Accessed: ' . $dmy . ')';
+                    }
+                    return $s . '.';
+                case 'ieee':
+                    $s = ( $company !== '' ? $company . ', ' : '' );
+                    $s .= '&ldquo;' . $tool_model . ',&rdquo;';
+                    if ( $year !== '' ) {
+                        $s .= ' ' . $year;
+                    }
+                    return $s . '. [Online]. Available: ' . $url;
+                case 'vancouver':
+                    $s = ( $company !== '' ? $company . '. ' : '' );
+                    $s .= $tool_model . ' [large language model]. ';
+                    if ( $year !== '' ) {
+                        $s .= $year;
+                    }
+                    if ( $vanc !== '' ) {
+                        $s .= ' [cited ' . $vanc . ']';
+                    }
+                    if ( $year !== '' || $vanc !== '' ) {
+                        $s .= '. ';
+                    }
+                    return $s . 'Available from: ' . $url;
+                case 'ama':
+                    $s = ( $company !== '' ? $company . '. ' : '' );
+                    $s .= $tool_model . '. Large language model. ';
+                    if ( $long !== '' ) {
+                        $s .= 'Accessed ' . $long . '. ';
+                    }
+                    return $s . $url;
+                case 'apa':
+                default:
+                    $s = ( $company !== '' ? $company . '. ' : '' );
+                    $s .= '(' . (( $year !== '' ? $year : 'n.d.' )) . '). ';
+                    $s .= '<em>' . $tool_model . '</em> [Large language model]. ';
+                    return $s . $url;
+            }
+        }
+
+        private function ai_mla_date( int $ts ) : string {
+            $map = [
+                1  => 'Jan.',
+                2  => 'Feb.',
+                3  => 'Mar.',
+                4  => 'Apr.',
+                5  => 'May',
+                6  => 'June',
+                7  => 'July',
+                8  => 'Aug.',
+                9  => 'Sept.',
+                10 => 'Oct.',
+                11 => 'Nov.',
+                12 => 'Dec.',
+            ];
+            $d = (int) date_i18n( 'j', $ts );
+            $m = (int) date_i18n( 'n', $ts );
+            $y = date_i18n( 'Y', $ts );
+            return $d . ' ' . ($map[$m] ?? '') . ' ' . $y;
         }
 
         private function format_authors( string $raw, string $style ) : string {
@@ -4173,4 +4550,17 @@ if ( function_exists( 'crm_fs' ) ) {
     CiteKit_Manager::instance();
     require_once plugin_dir_path( __FILE__ ) . 'includes/class-blocks.php';
     new CiteKit_Blocks(CiteKit_Manager::instance(), plugin_dir_url( __FILE__ ), plugin_dir_path( __FILE__ ));
+    // "Add source" metadata lookup (URL/DOI/ISBN/PubMed/search). Free tier — the
+    // 500-reference cap still governs how many a free user can save.
+    require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-lookup.php';
+    new CiteKit_Lookup();
+    // CiteKit Reference Schema v1 — the canonical reference layer every channel
+    // normalizes into. Must load before the adapters that use it.
+    require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-reference-schema.php';
+    // Reference exchange: BibTeX / RIS / CSL-JSON import + export.
+    require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-interop.php';
+    new CiteKit_Interop(CiteKit_Manager::instance());
+    // [cite] payload ingestion (seeds the library at save time, never at render).
+    require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-cite-ingest.php';
+    new CiteKit_Cite_Ingest(CiteKit_Manager::instance());
 }

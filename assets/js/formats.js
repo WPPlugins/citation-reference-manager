@@ -278,7 +278,7 @@ wp.domReady( function () {
 		// Only include extras that were actually provided, so we don't blank
 		// out stored data when the popover saves a 4-field update.
 		[ 'source_type', 'journal', 'journal_abbrev', 'volume', 'issue', 'pages',
-		  'publisher', 'place', 'editor', 'edition', 'doi' ].forEach( function ( k ) {
+		  'publisher', 'place', 'editor', 'edition', 'doi', 'model', 'prompt', 'accessed' ].forEach( function ( k ) {
 			if ( extras[ k ] !== undefined ) payload[ k ] = extras[ k ] || '';
 		} );
 
@@ -408,6 +408,9 @@ wp.domReady( function () {
 			var citeEdition    = useState( '' );
 			var citeEditor     = useState( '' );
 			var citeDoi        = useState( '' );
+			var citeModel      = useState( '' );
+			var citePrompt     = useState( '' );
+			var citeAccessed   = useState( '' );
 
 			// Tooltip fields
 			var tipStyle      = useState( 'dashed' );  // "dashed" | "dotted" | "symbol"
@@ -437,6 +440,7 @@ function resetCite() {
 				citeSourceType[1]( 'webpage' );
 				citeJournal[1]('');    citeVolume[1](''); citeIssue[1]('');  citePages[1]('');
 				citePublisher[1](''); citePlace[1]('');  citeEditor[1](''); citeEdition[1](''); citeDoi[1]('');
+				citeModel[1]('');  citePrompt[1]('');  citeAccessed[1]('');
 				citeSearch[1](''); citeSearchResults[1]([]);
 			}			function resetTip()  { tipStyle[1]('dashed'); tipSymbol[1]('\u2020'); tipTerm[1](''); tipDefinition[1](''); }
 			function resetFn()   { fnText[1](''); fnImg[1](''); fnAlt[1](''); fnCap[1](''); fnShowImg[1](false); }
@@ -490,6 +494,9 @@ if ( citeSpan ) {
 							citeEdition[1](    meta.edition    || '' );
 							citeEditor[1](     meta.editor     || '' );
 							citeDoi[1](        meta.doi        || '' );
+							citeModel[1](      meta.model      || '' );
+							citePrompt[1](     meta.prompt     || '' );
+							citeAccessed[1](   meta.accessed   || '' );
 						} );
 					} else if ( tipSpan ) {
 						isEditing[1]( true );
@@ -590,6 +597,9 @@ if ( citeSpan ) {
 					edition:     citeEdition[0]    || '',
 					editor:      citeEditor[0]     || '',
 					doi:         citeDoi[0]        || '',
+					model:       citeModel[0]      || '',
+					prompt:      citePrompt[0]     || '',
+					accessed:    citeAccessed[0]   || '',
 				};
 			}
 
@@ -629,6 +639,81 @@ if ( citeSpan ) {
 				setAttributes( { content: doc.body.innerHTML } );
 				triggerPostSave();
 				closeAllCite();
+			}
+
+			// ── Add-source drawer bridge ────────────────────────────────────
+			// The shared drawer (add-source.js) resolves a source and hands back
+			// a normalized fields object; the caret/insert logic stays here.
+			function extrasFrom( f ) {
+				return {
+					source_type:    f.source_type    || 'webpage',
+					journal:        f.journal        || '',
+					journal_abbrev: f.journal_abbrev || '',
+					volume:         f.volume         || '',
+					issue:          f.issue          || '',
+					pages:          f.pages          || '',
+					publisher:      f.publisher      || '',
+					place:          f.place          || '',
+					editor:         f.editor         || '',
+					edition:        f.edition        || '',
+					doi:            f.doi            || '',
+					model:          f.model          || '',
+					prompt:         f.prompt         || '',
+					accessed:       f.accessed       || '',
+				};
+			}
+			function fillCiteFromResolved( f ) {
+				citeAuthor[1](        f.author         || '' );
+				citeTitle[1](         f.title          || '' );
+				citeYear[1](          f.year ? String( f.year ) : '' );
+				citeUrl[1](           f.url            || '' );
+				citeSourceType[1](    f.source_type    || 'webpage' );
+				citeJournal[1](       f.journal        || '' );
+				citeJournalAbbrev[1]( f.journal_abbrev || '' );
+				citeVolume[1](        f.volume         || '' );
+				citeIssue[1](         f.issue          || '' );
+				citePages[1](         f.pages          || '' );
+				citePublisher[1](     f.publisher      || '' );
+				citePlace[1](         f.place          || '' );
+				citeEdition[1](       f.edition        || '' );
+				citeEditor[1](        f.editor         || '' );
+				citeDoi[1](           f.doi            || '' );
+				citeModel[1](         f.model          || '' );
+				citePrompt[1](        f.prompt         || '' );
+				citeAccessed[1](      f.accessed       || '' );
+			}
+			// Save a resolved source AND drop its [cite] token at the caret.
+			function insertCitationFrom( f ) {
+				var id      = ( f.id && String( f.id ).trim() ) || generateId();
+				var token   = '<span class="ck-cite-token" data-id="' + escAttr( id ) + '" contenteditable="false">[?]</span>\u200B';
+				var offset  = caretOffset.current;
+				var current = String( props.attributes.content == null ? '' : props.attributes.content );
+				var newContent = offset !== null ? insertIntoHTML( current, offset, token ) : current + token;
+				fillCiteFromResolved( f );
+				saveCitationMeta(
+					id, f.author || '', f.title || '', f.year || '', f.url || '',
+					function () { setAttributes( { content: newContent } ); triggerPostSave(); },
+					extrasFrom( f )
+				);
+				closeAllCite();
+			}
+			// Save a resolved source to the library without inserting anything.
+			function saveReferenceFrom( f ) {
+				var id = ( f.id && String( f.id ).trim() ) || generateId();
+				saveCitationMeta(
+					id, f.author || '', f.title || '', f.year || '', f.url || '',
+					function () {},
+					extrasFrom( f )
+				);
+				closeAllCite();
+			}
+			function openCiteLookup() {
+				if ( ! window.CiteKitAddSource ) return;
+				window.CiteKitAddSource.open( {
+					context: 'editor',
+					onCite:  insertCitationFrom,
+					onSave:  saveReferenceFrom,
+				} );
 			}
 
 			// Tooltip: build token HTML from current state
@@ -857,6 +942,13 @@ if ( citeSpan ) {
 			function renderCiteSearch() {
 				if ( isEditing[0] ) return null;
 				return el( Fragment, null,
+					el( 'div', { className: 'ck-lookup-launch' },
+						el( Button, {
+							variant: 'secondary',
+							className: 'ck-lookup-btn',
+							onClick: openCiteLookup,
+						}, __( 'Look up a source \u2014 DOI, ISBN, PubMed, URL, AI', 'reference-manager' ) )
+					),
 					el( TextControl, {
 						label: __( 'Search your library', 'reference-manager' ),
 						placeholder: __( 'Type to search references\u2026', 'reference-manager' ),
@@ -895,6 +987,9 @@ if ( citeSpan ) {
 									citeEdition[1]( ref.edition || '' );
 									citeEditor[1]( ref.editor || '' );
 									citeDoi[1]( ref.doi || '' );
+									citeModel[1]( ref.model || '' );
+									citePrompt[1]( ref.prompt || '' );
+									citeAccessed[1]( ref.accessed || '' );
 									citeSearchResults[1]( [] );
 									citeSearch[1]( '' );
 								}
@@ -1063,6 +1158,7 @@ el( PanelBody, {
 									{ label: __( 'Report',          'reference-manager' ), value: 'report' },
 									{ label: __( 'News article',    'reference-manager' ), value: 'news' },
 									{ label: __( 'Thesis',          'reference-manager' ), value: 'thesis' },
+									{ label: __( 'AI / LLM',        'reference-manager' ), value: 'ai' },
 								],
 								onChange: function ( v ) {
 									// Clear fields not used by the new type.
@@ -1076,6 +1172,7 @@ el( PanelBody, {
 										'report':          [ 'publisher', 'place' ],
 										'news':            [ 'journal' ],
 										'thesis':          [ 'publisher', 'place' ],
+										'ai':              [ 'model', 'prompt', 'accessed' ],
 									};
 									var keep = fieldsByType[ v ] || [];
 									if ( keep.indexOf( 'journal'   ) === -1 ) citeJournal[1]( '' );
@@ -1088,6 +1185,9 @@ el( PanelBody, {
 									if ( keep.indexOf( 'edition'   ) === -1 ) citeEdition[1]( '' );
 									if ( keep.indexOf( 'editor'    ) === -1 ) citeEditor[1]( '' );
 									if ( keep.indexOf( 'doi'       ) === -1 ) citeDoi[1]( '' );
+									if ( keep.indexOf( 'model'     ) === -1 ) citeModel[1]( '' );
+									if ( keep.indexOf( 'prompt'    ) === -1 ) citePrompt[1]( '' );
+									if ( keep.indexOf( 'accessed'  ) === -1 ) citeAccessed[1]( '' );
 									citeSourceType[1]( v );
 								},
 								__nextHasNoMarginBottom: true,
@@ -1161,6 +1261,29 @@ el( PanelBody, {
 								placeholder: '2nd',
 								value: citeEdition[0],
 								onChange: function ( v ) { citeEdition[1]( v ); },
+								__nextHasNoMarginBottom: true,
+							} ),
+
+							citeSourceType[0] === 'ai' && el( TextControl, {
+								label: __( 'Model', 'reference-manager' ),
+								placeholder: __( 'e.g. GPT-4', 'reference-manager' ),
+								value: citeModel[0],
+								onChange: function ( v ) { citeModel[1]( v ); },
+								__nextHasNoMarginBottom: true,
+							} ),
+							citeSourceType[0] === 'ai' && el( TextControl, {
+								label: __( 'Date accessed', 'reference-manager' ),
+								placeholder: 'YYYY-MM-DD',
+								help: __( 'When you used the tool. Shown as an access date in styles that need one.', 'reference-manager' ),
+								value: citeAccessed[0],
+								onChange: function ( v ) { citeAccessed[1]( v ); },
+								__nextHasNoMarginBottom: true,
+							} ),
+							citeSourceType[0] === 'ai' && el( TextControl, {
+								label: __( 'Prompt', 'reference-manager' ),
+								help: __( 'Optional. Used by MLA.', 'reference-manager' ),
+								value: citePrompt[0],
+								onChange: function ( v ) { citePrompt[1]( v ); },
 								__nextHasNoMarginBottom: true,
 							} ),
 

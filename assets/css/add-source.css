@@ -1,0 +1,135 @@
+/* CiteKit — Add Source drawer. Scoped to .ck-as-* so it is safe inside
+ * wp-admin and the block editor. 1px borders, no box shadows. */
+
+.ck-as-scrim{
+	position:fixed;inset:0;background:rgba(20,20,22,.38);
+	opacity:0;visibility:hidden;transition:opacity .18s ease;z-index:100000;
+}
+.ck-as-scrim.open{opacity:1;visibility:visible}
+
+.ck-as-drawer{
+	position:fixed;top:0;right:0;height:100vh;width:560px;max-width:96vw;
+	background:#fff;border-left:1px solid #dcdcde;
+	display:flex;flex-direction:column;
+	transform:translateX(100%);transition:transform .22s cubic-bezier(.4,0,.2,1);
+	z-index:100001;
+	font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Oxygen-Sans,Ubuntu,Cantarell,"Helvetica Neue",sans-serif;
+	font-size:13px;color:#1e1e1e;line-height:1.5;
+	box-sizing:border-box;
+}
+.ck-as-drawer.open{transform:none}
+.ck-as-drawer *,.ck-as-drawer *::before,.ck-as-drawer *::after{box-sizing:border-box}
+
+.ck-as-head{
+	display:flex;align-items:center;justify-content:space-between;
+	padding:16px 20px;border-bottom:1px solid #e2e2e4;flex:none;
+}
+.ck-as-title{font-size:15px;font-weight:600}
+.ck-as-x-btn{
+	border:none;background:none;cursor:pointer;font-size:16px;color:#787c82;
+	width:28px;height:28px;border-radius:4px;line-height:1;
+}
+.ck-as-x-btn:hover{background:#f0f0f1;color:#1e1e1e}
+
+.ck-as-body{flex:1;overflow-y:auto;padding:18px 20px}
+.ck-as-foot{
+	display:flex;align-items:center;justify-content:space-between;gap:10px;
+	padding:12px 20px;border-top:1px solid #e2e2e4;flex:none;
+}
+.ck-as-foot-r{display:flex;gap:8px}
+
+.ck-as-tabs{
+	display:flex;flex-wrap:wrap;gap:2px;background:#f0f0f1;border:1px solid #e2e2e4;
+	border-radius:6px;padding:3px;margin-bottom:16px;
+}
+.ck-as-tab{
+	border:none;background:none;cursor:pointer;padding:6px 11px;border-radius:4px;
+	font-size:12.5px;font-weight:500;color:#50575e;
+}
+.ck-as-tab:hover{color:#1e1e1e}
+.ck-as-tab.on{background:#fff;color:#1e1e1e;border:1px solid #e2e2e4}
+
+.ck-as-lbl{display:block;font-size:12px;font-weight:600;margin:0 0 6px}
+.ck-as-row{display:flex;gap:8px}
+.ck-as-row .ck-as-inp{flex:1}
+.ck-as-row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+
+.ck-as-inp{
+	width:100%;padding:7px 10px;border:1px solid #c3c4c7;border-radius:4px;
+	background:#fff;font-family:inherit;font-size:13px;color:#1e1e1e;
+}
+.ck-as-inp:focus{outline:2px solid #3858e9;outline-offset:-1px;border-color:#3858e9}
+select.ck-as-inp{height:34px}
+
+.ck-as-btn{
+	display:inline-flex;align-items:center;justify-content:center;
+	padding:7px 14px;border-radius:4px;font-size:13px;font-weight:600;
+	cursor:pointer;border:1px solid transparent;white-space:nowrap;
+}
+.ck-as-btn[disabled]{opacity:.6;cursor:default}
+.ck-as-btn-dark{background:#1e1e1e;color:#fff}
+.ck-as-btn-dark:hover{background:#000}
+.ck-as-btn-primary{background:#3858e9;color:#fff}
+.ck-as-btn-primary:hover{background:#2a46c4}
+.ck-as-btn-secondary{background:#fff;border-color:#c3c4c7;color:#1e1e1e}
+.ck-as-btn-secondary:hover{border-color:#8c8f94;background:#f6f7f7}
+.ck-as-btn-ghost{background:none;border-color:transparent;color:#50575e}
+.ck-as-btn-ghost:hover{color:#1e1e1e}
+
+.ck-as-pane{margin-bottom:4px}
+.ck-as-hint{font-size:12.5px;color:#787c82;margin:2px 0}
+.ck-as-opt{font-weight:400;color:#787c82}
+
+.ck-as-results{margin-top:10px;display:flex;flex-direction:column;gap:6px}
+.ck-as-result{
+	text-align:left;width:100%;border:1px solid #e2e2e4;border-radius:5px;
+	padding:9px 11px;background:#fff;cursor:pointer;
+}
+.ck-as-result:hover{border-color:#3858e9;background:#f6f7ff}
+.ck-as-result-t{display:block;font-size:13px;font-weight:600}
+.ck-as-result-m{display:block;font-size:12px;color:#787c82;margin-top:2px}
+
+.ck-as-presets{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.ck-as-preset{
+	padding:6px 12px;border:1px solid #c3c4c7;border-radius:999px;background:#fff;
+	cursor:pointer;font-size:12.5px;font-weight:500;color:#50575e;
+}
+.ck-as-preset:hover{border-color:#3858e9;color:#3858e9}
+.ck-as-preset.on{background:#1e1e1e;border-color:#1e1e1e;color:#fff}
+.ck-as-airow{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:12px}
+
+.ck-as-status{font-size:12.5px;color:#50575e;margin:12px 0 0;min-height:0;display:none}
+.ck-as-status.show{display:block}
+.ck-as-status.is-err{color:#b32d2e}
+
+.ck-as-review{
+	margin-top:18px;padding-top:16px;border-top:1px solid #e2e2e4;
+	display:flex;flex-direction:column;gap:12px;
+}
+.ck-as-review-h{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#787c82}
+.ck-as-field{display:flex;flex-direction:column;gap:5px}
+.ck-as-field label{font-size:12px;font-weight:600}
+
+/* Give the inline citation tool a clear entry point to the drawer. */
+.ck-lookup-launch{margin:0 0 12px}
+.ck-lookup-launch .ck-lookup-btn{width:100%;justify-content:center}
+
+@media (max-width:600px){
+	.ck-as-row2,.ck-as-airow{grid-template-columns:1fr}
+}
+
+/* ── Reference import/export controls (library page) ── */
+.ck-export-menu{position:relative;display:inline-block}
+.ck-export-menu > summary{list-style:none;cursor:pointer}
+.ck-export-menu > summary::-webkit-details-marker{display:none}
+.ck-export-pop{
+	position:absolute;top:calc(100% + 4px);right:0;z-index:50;
+	min-width:180px;background:#fff;border:1px solid #c3c4c7;border-radius:6px;
+	padding:4px;display:flex;flex-direction:column;
+}
+.ck-export-pop button{
+	text-align:left;border:none;background:none;cursor:pointer;
+	padding:8px 10px;border-radius:4px;font:inherit;font-size:13px;color:#1e1e1e;
+}
+.ck-export-pop button:hover{background:#f0f0f1}
+.ck-as-drawer textarea.ck-as-inp{resize:vertical;min-height:120px;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px}
