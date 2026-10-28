@@ -1,21 +1,4 @@
-/**
- * CiteKit – Glossary block editor script
- *
- * Server-rendered: the block calls the same sc_glossary() the [glossary]
- * shortcode does, so the markup and the DefinedTermSet JSON-LD have exactly one
- * source. The editor shows a placeholder, not a preview.
- *
- * `view` picks what renders — the term list or the index. `group` is the axis
- * both share, so an index can never be organised differently from the list it
- * points into. `examples` is meaningless in the index view, and the inspector
- * hides it there rather than offering a control that does nothing.
- *
- * The concept list is handed over as CiteKitGlossaryBlock.concepts by an inline
- * script printed at registration — no fetch, no REST route, and it is current
- * for every editor load.
- *
- * Uses wp.blocks, wp.element, wp.components, wp.blockEditor globals. No build step.
- */
+
 ( function () {
 	var el                = wp.element.createElement;
 	var __                = wp.i18n.__;

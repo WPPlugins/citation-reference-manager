@@ -1,14 +1,4 @@
-/* ─────────────────────────────────────────────────────────────────────────
-   CiteKit — Tooltips, Footnotes, Bibliography
-   Class changes in 3.1.0:
-     .ck-footnote (tooltip, 3.0.x)       → .ck-tooltip
-     .ck-footnote-popup (tooltip, 3.0.x) → .ck-tooltip-popup
-   The .ck-footnote / .ck-footnote-popup classes are now used by the new
-   numbered-footnote feature (superscript marker with popup + bottom list).
-   ───────────────────────────────────────────────────────────────────────── */
 
-
-/* ── TOOLTIPS ──────────────────────────────────────────────────────────── */
 
 .ck-tooltip {
   position: relative;
@@ -43,11 +33,6 @@
   top: -0.5em;
 }
 
-/* Shared floating popup for footnotes + tooltips. tooltip.js renders one of
-   these at the end of <body>, fills it from the active marker's data-ck-popup
-   attribute, and positions it next to the marker. Because it lives at body
-   level (not inside an inline <sup>/<span>), it can safely hold block content
-   such as lists and paragraphs. */
 .ck-popup {
   position: fixed;
   left: 0;
@@ -86,9 +71,6 @@
 .ck-popup figcaption,
 .ck-footnotes figcaption { font-size: 0.85em; color: #666; line-height: 1.4; margin-top: 4px; }
 
-
-/* ── FOOTNOTES (numbered, with hover popup + bottom-of-post list) ───────── */
-
 .ck-footnote {
   position: relative;
   cursor: pointer;
@@ -110,8 +92,6 @@
   text-decoration: underline;
 }
 
-/* Bottom-of-post list — framed by the shared .ck-bibliography shell; text
-   mirrors the bibliography reference typography for a consistent look. */
 .ck-footnotes {
   margin: 0;
   padding: 0 0 0 1.6em;
@@ -156,15 +136,7 @@
   text-decoration: underline;
 }
 
-
-/* == BIBLIOGRAPHY =========================================================
-   CiteKit bibliography box. Every part is a BEM-style class under
-   .ck-bibliography / .ck-reference, and the tokens below can be overridden
-   from a theme (e.g. .ck-bibliography { --ck-bib-accent: #b4531f; }).
-   ======================================================================== */
-
 .ck-bibliography {
-  /* Customization tokens */
   --ck-bib-text:        #222220;
   --ck-bib-secondary:   #696964;
   --ck-bib-muted:       #85857f;
@@ -187,7 +159,6 @@
 .ck-bibliography *::before,
 .ck-bibliography *::after { box-sizing: border-box; }
 
-/* Corner frame (top-left + bottom-right only) */
 .ck-bibliography::before {
   content: "";
   position: absolute;
@@ -207,7 +178,6 @@
   pointer-events: none;
 }
 
-/* Dropdown */
 .ck-bibliography__details { margin: 0; padding: 0; }
 
 .ck-bibliography__summary {
@@ -261,7 +231,6 @@
 .ck-bibliography__summary:focus-visible .ck-bibliography__caret { color: #000; }
 .ck-bibliography__details[open] .ck-bibliography__caret svg { transform: rotate(180deg); }
 
-/* Open content */
 .ck-bibliography__content { padding: 0 0 22px; }
 
 .ck-bibliography__description {
@@ -272,7 +241,6 @@
   line-height: 1.7;
 }
 
-/* Reference list — separation is whitespace only */
 .ck-bibliography__list {
   margin: 0; padding: 0; border: 0;
   list-style: none;
@@ -301,8 +269,6 @@ a.ck-reference__number { text-decoration: none; cursor: pointer; transition: col
 a.ck-reference__number:hover,
 a.ck-reference__number:focus-visible { color: var(--ck-bib-accent); }
 
-/* Per-style / per-type entry hook (author & title emphasis come from the
-   citation style itself, so they are not forced here). */
 .ck-reference__citation .ck-bib-entry { color: inherit; }
 
 .ck-reference__citation a {
@@ -314,7 +280,6 @@ a.ck-reference__number:focus-visible { color: var(--ck-bib-accent); }
 .ck-reference__citation a:hover,
 .ck-reference__citation a:focus { color: var(--ck-bib-accent); }
 
-/* External source link (compact arrow) */
 .ck-reference__source-link {
   display: inline;
   margin-left: 3px;
@@ -340,7 +305,6 @@ a.ck-reference__number:focus-visible { color: var(--ck-bib-accent); }
   text-decoration: none !important;
 }
 
-/* Footer credit */
 .ck-bibliography__footer {
   display: flex;
   align-items: center;
@@ -356,9 +320,7 @@ a.ck-reference__number:focus-visible { color: var(--ck-bib-accent); }
   border: 0;
   box-shadow: none;
 }
-/* The badge colours itself for light/dark inside the SVG file. The resets
-   stop theme rules for content images (margins, borders, shadows, max-width)
-   from reaching it. */
+
 .ck-bibliography .ck-bibliography__logo-img {
   display: block;
   width: 22px;
@@ -372,7 +334,6 @@ a.ck-reference__number:focus-visible { color: var(--ck-bib-accent); }
   background: none;
 }
 
-/* Screen-reader-only utility */
 .ck-screen-reader-text {
   position: absolute !important;
   width: 1px !important; height: 1px !important;
@@ -394,13 +355,7 @@ a.ck-reference__number:focus-visible { color: var(--ck-bib-accent); }
   .ck-reference + .ck-reference { margin-top: 5px; }
 }
 
-
-/* ── CITATION MARKER ───────────────────────────────────────────────────── */
-
 .ck-cite {
-  /* Inline, baseline — matches IEEE style and reads cleanly in prose.
-     Visually distinct from footnotes (which are superscript) so readers
-     can tell citations and footnotes apart at a glance. */
   font-size: inherit;
   vertical-align: baseline;
   white-space: nowrap;
@@ -416,9 +371,6 @@ a.ck-reference__number:focus-visible { color: var(--ck-bib-accent); }
   text-decoration: underline;
 }
 
-
-/* ── PRINT ─────────────────────────────────────────────────────────────── */
-
 @media print {
   .ck-popup {
     display: none !important;
@@ -430,7 +382,6 @@ a.ck-reference__number:focus-visible { color: var(--ck-bib-accent); }
   }
 }
 
-/* ── [glossary] shortcode ────────────────────────────────────────── */
 .ck-glossary dl{margin:0;padding:0;}
 .ck-glossary__group{margin:0 0 2em;}
 .ck-glossary__group-title{margin:0 0 .6em;padding-bottom:.35em;border-bottom:1px solid currentColor;font-size:1.05em;}

@@ -3,7 +3,6 @@
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 final class CiteKit_Blocks {
-
 	private CiteKit_Manager $manager;
 	private string $url;
 	private string $dir;
@@ -78,13 +77,6 @@ final class CiteKit_Blocks {
 		] );
 	}
 
-	/**
-	 * Print the glossary block's inspector data, only when the block editor
-	 * actually loads. The concept list is small and changes rarely, so it is
-	 * printed with the script rather than fetched: no REST route, and it is
-	 * accurate for every editor load. (Previously this ran inside init on
-	 * every request, front end included.)
-	 */
 	public function glossary_editor_data(): void {
 		wp_add_inline_script(
 			'citekit-block-glossary-editor',
@@ -93,11 +85,6 @@ final class CiteKit_Blocks {
 		);
 	}
 
-	/**
-	 * Concepts in use, and how many terms exist, for the glossary block's
-	 * inspector. Returns empty data rather than querying if the Glossary class
-	 * is unavailable, so a partial install cannot break block registration.
-	 */
 	private function glossary_block_data(): array {
 		if ( ! class_exists( 'CiteKit_Glossary' ) ) {
 			return [ 'concepts' => [], 'termCount' => null ];
@@ -118,12 +105,6 @@ final class CiteKit_Blocks {
 		];
 	}
 
-	/**
-	 * Is CiteKit's editing UI enabled for the post type being edited?
-	 *
-	 * Screens with no post type (site editor, widgets) are left alone rather
-	 * than guessed at.
-	 */
 	private function editor_is_supported( string $post_type = '' ): bool {
 		if ( $post_type === '' && function_exists( 'get_current_screen' ) ) {
 			$screen     = get_current_screen();
@@ -133,10 +114,6 @@ final class CiteKit_Blocks {
 		return in_array( $post_type, $this->manager->supported_post_types(), true );
 	}
 
-	/**
-	 * Keep the CiteKit blocks out of the inserter on post types CiteKit isn't
-	 * enabled for, so the blocks match the inline tools and the metabox.
-	 */
 	public function filter_allowed_blocks( $allowed, $context ) {
 		$post_type = '';
 		if ( is_object( $context ) && ! empty( $context->post ) && $context->post instanceof WP_Post ) {
@@ -157,12 +134,8 @@ final class CiteKit_Blocks {
 	}
 
 	public function enqueue_format_assets(): void {
-		// The inline cite/tooltip/footnote tools follow the same post-type
-		// setting as the rest of CiteKit's editing UI.
 		if ( ! $this->editor_is_supported() ) return;
 
-		// Shared "Add source" drawer — loaded before formats.js so the inline
-		// citation tool can open it. Also drives the document sidebar button.
 		wp_enqueue_style(
 			'citekit-add-source',
 			$this->url . 'assets/css/add-source.css',
@@ -204,7 +177,6 @@ final class CiteKit_Blocks {
 			'premium'           => (bool) apply_filters( 'citekit_is_premium', false ),
 		] );
 
-		// The per-post Citation Style panel is Premium (multi-style switching).
 		if ( (bool) apply_filters( 'citekit_is_premium', false ) ) {
 		wp_enqueue_script(
 			'citekit-doc-panel',
@@ -228,17 +200,13 @@ final class CiteKit_Blocks {
 		);
 	}
 
-	/**
-	 * Server-rendered from the same callback the [glossary] shortcode uses, so
-	 * markup and the DefinedTermSet JSON-LD have one source.
-	 */
 	public function render_block_glossary( array $atts ): string {
 		if ( ! class_exists( 'CiteKit_Glossary' ) ) return '';
 
 		$sc_atts = [
 			'view'  => ( ( $atts['view']  ?? '' ) === 'toc' )     ? 'toc'     : 'terms',
 			'group' => ( ( $atts['group'] ?? '' ) === 'concept' ) ? 'concept' : 'alphabetical',
-			// The block's toggle is a boolean; the shortcode reads '1'/'0'.
+
 			'examples' => empty( $atts['examples'] ) ? '0' : '1',
 		];
 		if ( ! empty( $atts['concept'] ) ) $sc_atts['concept'] = sanitize_text_field( $atts['concept'] );
@@ -317,7 +285,6 @@ final class CiteKit_Blocks {
 					$is_underline = in_array( $style, [ 'dashed', 'dotted' ], true );
 
 					if ( $is_underline ) {
-
 						$term       = isset( $term_m[1] ) ? wp_kses_post( html_entity_decode( $term_m[1] ) )
 						             : ( isset( $text_m[1] ) ? wp_kses_post( html_entity_decode( $text_m[1] ) ) : '' );
 						$definition = isset( $def_m[1] )  ? wp_kses_post( html_entity_decode( $def_m[1] ) )
@@ -361,8 +328,6 @@ final class CiteKit_Blocks {
 	}
 
 	public function register_rest_routes(): void {
-		// Library search (in-post reference search) is Premium. Fetching one
-		// reference by id (below) stays open: editing an existing citation needs it.
 		register_rest_route( 'citekit/v1', '/references', [
 			'methods'             => 'GET',
 			'callback'            => [ $this, 'rest_get_references' ],
@@ -400,7 +365,6 @@ public function rest_get_references( WP_REST_Request $request ): WP_REST_Respons
 				$like, $like, $like, $limit
 			), ARRAY_A );
 		} else {
-
 			$rows = $wpdb->get_results( $wpdb->prepare(
 				"SELECT uuid, author, title, year, url, source_type, journal, volume, issue, pages, publisher, place, editor, edition, doi, model, prompt, accessed
 				 FROM `$t` ORDER BY author, title LIMIT %d",
@@ -435,10 +399,6 @@ public function rest_get_references( WP_REST_Request $request ): WP_REST_Respons
 		return new WP_REST_Response( $this->redact_for_user( $this->format_ref_row( $row ) ), 200 );
 	}
 
-	/**
-	 * AI prompts are private working data. The picker only needs them for
-	 * users who manage the library; everyone else gets the public fields.
-	 */
 	private function redact_for_user( array $ref ): array {
 		if ( ! $this->manager->can_manage_references() ) {
 			$ref['prompt'] = '';

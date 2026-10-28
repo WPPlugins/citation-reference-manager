@@ -1,11 +1,4 @@
-/**
- * CiteKit — Footnotes block editor script
- *
- * Standalone Gutenberg block that renders the collected footnotes list
- * (equivalent to the [footnotes] shortcode). Place at the end of the post.
- *
- * Mirrors the Bibliography block pattern — no build step, uses wp.* globals.
- */
+
 ( function () {
 	var el                = wp.element.createElement;
 	var __                = wp.i18n.__;

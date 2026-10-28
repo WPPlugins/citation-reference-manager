@@ -1,33 +1,12 @@
 <?php
-/**
- * CiteKit_Interop — reference exchange (import + export).
- *
- * Imports BibTeX, RIS, and CSL-JSON into the CiteKit reference library, and
- * exports the library back out to any of the three. Everything normalizes to
- * the one reference model already used by the plugin (the citekit_citations
- * columns): source_type, author, title, year, url, journal, journal_abbrev,
- * volume, issue, pages, publisher, place, editor, edition, doi, model, prompt,
- * accessed. Imported records become real library rows, not format-specific
- * blobs.
- *
- * Author strings use the library's convention throughout: "Family, Given"
- * entries joined with "; ". Dates are reduced to a 4-digit year (plus the
- * separate accessed date for AI/webpage sources).
- *
- * Endpoints (logged-in, edit_posts):
- *   citekit_import  (POST: format, data)          → JSON {imported, skipped, capped}
- *   citekit_export  (GET:  format)                → streams a downloadable file
- */
 
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 final class CiteKit_Interop {
-
 	const NONCE = 'citekit_interop';
 
 	private CiteKit_Manager $manager;
 
-	/* CiteKit source_type ⇄ the three exchange vocabularies. */
 	private const TYPE_TO_CSL = [
 		'webpage'         => 'webpage',
 		'journal-article' => 'article-journal',
@@ -116,13 +95,9 @@ final class CiteKit_Interop {
 		];
 	}
 
-	/* ================================================================
-	 * IMPORT
-	 * ================================================================ */
 	public function ajax_import(): void {
 		check_ajax_referer( self::NONCE, 'nonce' );
-		// Import and export live on the Reference Library screen, so they
-		// require the same capability as that screen.
+
 		if ( ! current_user_can( 'manage_options' ) ) {
 			wp_send_json_error( [ 'message' => 'Not allowed.' ] );
 		}
@@ -165,12 +140,6 @@ final class CiteKit_Interop {
 		] );
 	}
 
-	/**
-	 * Run a parsed record through CiteKit Reference Schema v1 so BibTeX, RIS and
-	 * CSL-JSON all share one normalization layer (names, dates, identifiers)
-	 * instead of each adapter carrying its own rules. Import stays lenient: if a
-	 * value fails validation we keep the original rather than dropping data.
-	 */
 	private function through_schema( array $rec, string $channel ): array {
 		if ( ! class_exists( 'CiteKit_Reference_Schema' ) ) return $rec;
 		$S = 'CiteKit_Reference_Schema';
@@ -204,13 +173,11 @@ final class CiteKit_Interop {
 		$res = $S::normalize( $raw, $channel );
 		$row = $S::to_storage( $res['reference'] );
 
-		// Lenient import: never lose a value just because it failed validation.
 		foreach ( [ 'doi', 'isbn', 'issn', 'pmid' ] as $k ) {
 			if ( ( $row[ $k ] ?? '' ) === '' && ( $rec[ $k ] ?? '' ) !== '' ) $row[ $k ] = $rec[ $k ];
 		}
 		if ( ( $row['url'] ?? '' ) === '' && ( $rec['url'] ?? '' ) !== '' ) $row['url'] = $rec['url'];
 
-		// Fields outside the canonical v1 vocabulary but present in storage.
 		foreach ( [ 'journal_abbrev', 'prompt' ] as $k ) {
 			if ( ( $rec[ $k ] ?? '' ) !== '' ) $row[ $k ] = $rec[ $k ];
 		}
@@ -225,11 +192,10 @@ final class CiteKit_Interop {
 		return 'unknown';
 	}
 
-	/* ---- CSL-JSON ------------------------------------------------- */
 	private function parse_csl_json( string $data ): array {
 		$json = json_decode( $data, true );
 		if ( ! is_array( $json ) ) return [];
-		// Accept a single object or an array of objects.
+
 		if ( isset( $json['title'] ) || isset( $json['type'] ) ) $json = [ $json ];
 
 		$out = [];
@@ -248,7 +214,8 @@ final class CiteKit_Interop {
 			$acc_parts = $item['accessed']['date-parts'][0] ?? null;
 			if ( is_array( $acc_parts ) && ! empty( $acc_parts[0] ) ) {
 				$accessed = implode( '-', array_map( fn( $n ) => str_pad( (string) $n, 2, '0', STR_PAD_LEFT ), $acc_parts ) );
-				$accessed = preg_replace( '/^0+(\d{4})/', '$1', $accessed ); // keep year unpadded
+				$accessed = preg_replace( '/^0+(\d{4})/', '$1', $accessed );
+
 			}
 
 			$out[] = $this->clean_record( [
@@ -288,7 +255,6 @@ final class CiteKit_Interop {
 		return implode( '; ', $parts );
 	}
 
-	/* ---- RIS ------------------------------------------------------ */
 	private function parse_ris( string $data ): array {
 		$lines = preg_split( '/\r\n|\r|\n/', $data );
 		$out = [];
@@ -348,16 +314,14 @@ final class CiteKit_Interop {
 					case 'N1': case 'N2':
 						if ( empty( $cur['prompt'] ) ) $cur['prompt'] = $val;
 						break;
-					case 'AB': /* abstract — ignored */ break;
+					case 'AB':  break;
 				}
 			} elseif ( $cur !== null && $last_tag === 'AB' ) {
-				// continuation line of an ignored abstract — skip
 				continue;
 			}
 		}
 		$flush();
 
-		// Assemble page ranges captured as SP/EP.
 		foreach ( $out as &$r ) {
 			if ( isset( $r['_sp'] ) || isset( $r['_ep'] ) ) {
 				$sp = $r['_sp'] ?? ''; $ep = $r['_ep'] ?? '';
@@ -369,23 +333,22 @@ final class CiteKit_Interop {
 		return $out;
 	}
 
-	/* ---- BibTeX --------------------------------------------------- */
 	private function parse_bibtex( string $data ): array {
 		$out = [];
 		$len = strlen( $data );
 		$i = 0;
 		while ( $i < $len ) {
 			if ( $data[ $i ] !== '@' ) { $i++; continue; }
-			// Read entry type.
+
 			$j = $i + 1;
 			while ( $j < $len && ctype_alpha( $data[ $j ] ) ) $j++;
 			$etype = strtolower( substr( $data, $i + 1, $j - $i - 1 ) );
-			// Skip @string/@preamble/@comment.
+
 			if ( in_array( $etype, [ 'string', 'preamble', 'comment' ], true ) ) { $i = $j; continue; }
-			// Expect '{'.
+
 			while ( $j < $len && $data[ $j ] !== '{' ) $j++;
 			if ( $j >= $len ) break;
-			// Match the entry's braces.
+
 			$depth = 0; $k = $j;
 			for ( ; $k < $len; $k++ ) {
 				if ( $data[ $k ] === '{' ) $depth++;
@@ -401,7 +364,6 @@ final class CiteKit_Interop {
 	}
 
 	private function parse_bibtex_entry( string $etype, string $body ): ?array {
-		// First comma separates the cite key from the fields.
 		$comma = strpos( $body, ',' );
 		$fields_str = $comma === false ? '' : substr( $body, $comma + 1 );
 
@@ -409,14 +371,14 @@ final class CiteKit_Interop {
 		$n = strlen( $fields_str );
 		$p = 0;
 		while ( $p < $n ) {
-			// key
 			while ( $p < $n && ( ctype_space( $fields_str[ $p ] ) || $fields_str[ $p ] === ',' ) ) $p++;
 			$ks = $p;
 			while ( $p < $n && $fields_str[ $p ] !== '=' && ! ctype_space( $fields_str[ $p ] ) && $fields_str[ $p ] !== ',' ) $p++;
 			$key = strtolower( trim( substr( $fields_str, $ks, $p - $ks ) ) );
 			while ( $p < $n && ctype_space( $fields_str[ $p ] ) ) $p++;
 			if ( $p >= $n || $fields_str[ $p ] !== '=' ) { $p++; continue; }
-			$p++; // skip '='
+			$p++;
+
 			while ( $p < $n && ctype_space( $fields_str[ $p ] ) ) $p++;
 			if ( $p >= $n ) break;
 
@@ -470,9 +432,12 @@ final class CiteKit_Interop {
 
 	private function bibtex_clean_value( string $v ): string {
 		$v = trim( $v );
-		$v = str_replace( [ '{', '}' ], '', $v );          // strip protective braces
-		$v = preg_replace( '/\s+/', ' ', $v );             // collapse whitespace
-		$v = preg_replace( '/\\\\[a-zA-Z]+\s?/', '', $v );  // drop simple LaTeX macros
+		$v = str_replace( [ '{', '}' ], '', $v );
+
+		$v = preg_replace( '/\s+/', ' ', $v );
+
+		$v = preg_replace( '/\\\\[a-zA-Z]+\s?/', '', $v );
+
 		return trim( (string) $v );
 	}
 
@@ -484,13 +449,11 @@ final class CiteKit_Interop {
 		return implode( '; ', array_filter( $names ) );
 	}
 
-	/* Shared cleanup: trim everything, drop internal temp keys. */
 	private function clean_record( array $r ): array {
 		foreach ( $r as $k => $v ) {
 			if ( is_string( $v ) ) $r[ $k ] = trim( $v );
 		}
-		// model is CiteKit-specific to AI sources, so a webpage carrying one is
-		// really an AI reference that round-tripped through a standard type.
+
 		if ( ( $r['source_type'] ?? '' ) === 'webpage' && ( $r['model'] ?? '' ) !== '' ) {
 			$r['source_type'] = 'ai';
 			if ( ! empty( $r['prompt'] ) ) {
@@ -500,9 +463,6 @@ final class CiteKit_Interop {
 		return $r;
 	}
 
-	/* ================================================================
-	 * EXPORT
-	 * ================================================================ */
 	public function ajax_export(): void {
 		if ( ! current_user_can( 'manage_options' ) ) wp_die( 'Not allowed.' );
 		check_admin_referer( self::NONCE, 'nonce' );
@@ -536,7 +496,6 @@ final class CiteKit_Interop {
 		return array_values( array_filter( array_map( 'trim', preg_split( '/\s*;\s*/', $s ) ) ) );
 	}
 
-	/* ---- CSL-JSON ------------------------------------------------- */
 	private function export_csl_json( array $rows ): string {
 		$items = [];
 		foreach ( $rows as $r ) {
@@ -580,7 +539,6 @@ final class CiteKit_Interop {
 				[ $fam, $giv ] = array_map( 'trim', explode( ',', $name, 2 ) );
 				$out[] = $giv !== '' ? [ 'family' => $fam, 'given' => $giv ] : [ 'family' => $fam ];
 			} else {
-				// No comma: treat single-token as literal (orgs), else split "Given Family".
 				if ( strpos( $name, ' ' ) === false ) {
 					$out[] = [ 'literal' => $name ];
 				} else {
@@ -593,7 +551,6 @@ final class CiteKit_Interop {
 		return $out;
 	}
 
-	/* ---- BibTeX --------------------------------------------------- */
 	private function export_bibtex( array $rows ): string {
 		$out = [];
 		$seen = [];
@@ -654,7 +611,6 @@ final class CiteKit_Interop {
 		return str_replace( [ '{', '}' ], [ '\{', '\}' ], $v );
 	}
 
-	/* ---- RIS ------------------------------------------------------ */
 	private function export_ris( array $rows ): string {
 		$out = [];
 		foreach ( $rows as $r ) {

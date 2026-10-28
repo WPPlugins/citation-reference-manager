@@ -1,15 +1,13 @@
-/*============================================================
-  CITEKIT – Getting Started Page
-============================================================*/
+
+
+body.citekit-gs #wpcontent { padding-left: 0; }
 
 .ck-gs-wrap {
 	max-width: none;
 	margin: 0;
-	padding: 80px 80px 60px 60px;
+	padding: 0 24px 60px;
 	font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }
-
-/* ── HERO ───────────────────────────────────────────────── */
 
 .ck-gs-hero {
 	background: linear-gradient(135deg, #2F6FA3 0%, #1a4d78 100%);
@@ -85,8 +83,6 @@
 	font-size: 36px;
 }
 
-/* ── SECTION TITLE ──────────────────────────────────────── */
-
 .ck-gs-section-title {
 	font-size: 11px;
 	font-weight: 700;
@@ -95,8 +91,6 @@
 	color: #8a8f9c;
 	margin: 36px 0 12px;
 }
-
-/* ── SLIDESHOW ──────────────────────────────────────────── */
 
 .ck-slideshow {
 	background: #fff;
@@ -161,8 +155,6 @@
 	margin-bottom: 4px;
 }
 
-/* ── MOCK UI ELEMENTS ───────────────────────────────────── */
-
 .ck-mock-prose { font-size: 12px; color: #111827; line-height: 1.7; }
 .ck-mock-cite { color: #2F6FA3; font-size: 11px; vertical-align: baseline; font-weight: 600; font-family: monospace; margin: 0 0.1em; }
 .ck-mock-bib {
@@ -192,8 +184,6 @@
 .ck-mock-id { background: #dbeafe; color: #1d4ed8; padding: 2px 6px; border-radius: 4px; font-family: monospace; font-size: 10px; flex-shrink: 0; font-weight: 600; }
 .ck-mock-id.uuid { background: #D3D1C7; color: #2C2C2A; font-weight: 500; }
 .ck-mock-uuid { display: none; }
-
-/* ── TOOLTIP MOCK ───────────────────────────────────────── */
 
 .ck-fn { display: inline; position: relative; cursor: default; }
 .ck-fn sup { color: #2F6FA3; font-size: 9px; font-weight: 600; font-family: monospace; }
@@ -225,8 +215,6 @@
 }
 .ck-fn:hover .ck-fn-popup { display: block; }
 
-/* ── LIBRARY MOCK ───────────────────────────────────────── */
-
 .ck-mock-library { font-size: 11px; }
 .ck-mock-lib-row {
 	display: flex;
@@ -244,8 +232,6 @@
 .ck-mock-lib-badge.unchecked { background: #D3D1C7; color: #2C2C2A; }
 .ck-mock-dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; display: inline-block; }
 
-/* ── TOOLTIP HINT ───────────────────────────────────────── */
-
 .ck-tooltip-hover-hint {
 	display: flex;
 	align-items: center;
@@ -259,8 +245,6 @@
 	margin-top: 4px;
 	line-height: 1.4;
 }
-
-/* ── SLIDE NAV ──────────────────────────────────────────── */
 
 .ck-slide-nav {
 	display: flex;
@@ -300,15 +284,11 @@
 .ck-slide-nav-btn.primary { background: linear-gradient(135deg, #2F6FA3, #1a4d78); border-color: transparent; color: #fff; }
 .ck-slide-nav-btn.primary:hover { opacity: 0.9; color: #fff; }
 
-/* ── SHORTCODE REFERENCE CARDS ──────────────────────────── */
-
 .ck-sc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; margin-bottom: 28px; }
 .ck-sc-card { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 18px 20px; box-shadow: 0 1px 4px rgba(0,0,0,.04); }
 .ck-sc-card-code { font-family: 'SFMono-Regular', Consolas, monospace; font-size: 12px; color: #2F6FA3; background: #eff4ff; padding: 5px 10px; border-radius: 5px; display: inline-block; margin-bottom: 10px; }
 .ck-sc-card h4 { font-size: 14px; font-weight: 600; color: #111; margin: 0 0 6px; }
 .ck-sc-card p  { font-size: 13px; color: #1f2937; margin: 0; line-height: 1.6; }
-
-/* ── FEATURES GRID ──────────────────────────────────────── */
 
 .ck-feat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; margin-bottom: 28px; }
 .ck-feat-card { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 18px 20px; display: grid; grid-template-columns: auto 1fr; grid-template-areas: "icon title" "desc desc"; column-gap: 12px; row-gap: 10px; align-items: center; box-shadow: 0 1px 4px rgba(0,0,0,.04); }
@@ -323,16 +303,12 @@
 .ck-feat-body h4 { grid-area: title; align-self: center; font-size: 14px; font-weight: 600; color: #111; margin: 0; }
 .ck-feat-body p  { grid-area: desc; font-size: 13px; color: #1f2937; margin: 0; line-height: 1.55; }
 
-/* ── CITATION STYLE LIST ────────────────────────────────── */
-
 .ck-styles-list { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; overflow: hidden; margin-bottom: 28px; box-shadow: 0 1px 4px rgba(0,0,0,.04); }
 .ck-style-row { display: flex; align-items: flex-start; padding: 16px 20px; gap: 20px; border-bottom: 1px solid #f3f4f6; }
 .ck-style-row:last-child { border-bottom: none; }
 .ck-style-name { flex: 0 0 80px; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: #2F6FA3; padding-top: 2px; }
 .ck-style-example { flex: 1; font-size: 13px; color: #1f2937; line-height: 1.6; }
 .ck-style-example em { font-style: italic; }
-
-/* ── CTA BLOCK ──────────────────────────────────────────── */
 
 .ck-gs-cta {
 	background: linear-gradient(135deg, #f0f4ff 0%, #e8eeff 100%);
@@ -352,9 +328,6 @@
 .ck-gs-cta-btn.primary:hover { opacity: 0.9; color: #fff; }
 .ck-gs-cta-btn.ghost { background: #fff; color: #374151; border: 1px solid #d1d5db; }
 .ck-gs-cta-btn.ghost:hover { border-color: #a5b4fc; color: #2F6FA3; }
-
-
-/* ── DEFINITIONS SECTION (new in 3.1.0) ─────────────────── */
 
 .ck-gs-section-intro {
 	font-size: 14px;
@@ -457,7 +430,6 @@
 	color: #4b5563 !important;
 }
 
-/* Decision table */
 .ck-def-decision {
 	background: #f9fafb;
 	border: 1px solid #e5e7eb;

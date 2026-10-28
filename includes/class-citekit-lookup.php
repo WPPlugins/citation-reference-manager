@@ -1,33 +1,8 @@
 <?php
-/**
- * CiteKit_Lookup — server-side metadata resolution for the "Add source" flow.
- *
- * Ported from the CiteKit.com front-end tools (CKFT_Citation_Formatter) so the
- * WordPress plugin is self-contained: it no longer needs the citekit.com tools
- * plugin present to resolve a source from a URL, DOI, ISBN, PubMed ID, or a
- * title search.
- *
- * Every handler returns a normalized metadata array (the "meta" shape the
- * add-source drawer maps into reference fields):
- *   [ title, authors[], year, publisher, journal, volume, issue, pages,
- *     doi, url, type, (bookTitle|city|site_name) ]
- *
- * Endpoints (logged-in only; capability: edit_posts; nonce: citekit_lookup):
- *   citekit_lookup_url     — scrape a webpage, or fetch YouTube oEmbed
- *   citekit_lookup_doi     — Crossref
- *   citekit_lookup_isbn    — Open Library, falling back to Google Books
- *   citekit_lookup_pubmed  — NCBI E-utilities
- *   citekit_lookup_search  — Crossref title/keyword search (returns a list)
- *
- * Fixed third-party APIs are called with wp_remote_get; user-supplied page
- * URLs are fetched with wp_safe_remote_get so they cannot reach loopback or
- * private-network hosts. Output is never trusted beyond the fields we read.
- */
 
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 final class CiteKit_Lookup {
-
 	const NONCE = 'citekit_lookup';
 
 	public function __construct() {
@@ -43,10 +18,6 @@ final class CiteKit_Lookup {
 		}
 	}
 
-	/**
-	 * Shared preamble: verify nonce + capability. Dies with a JSON error if the
-	 * caller isn't a logged-in editor with a valid nonce.
-	 */
 	private function guard(): void {
 		check_ajax_referer( self::NONCE, 'nonce' );
 		if ( ! current_user_can( 'edit_posts' ) ) {
@@ -54,9 +25,6 @@ final class CiteKit_Lookup {
 		}
 	}
 
-	/* ================================================================
-	 * URL  (webpage scrape, or YouTube oEmbed)
-	 * ================================================================ */
 	public function ajax_url(): void {
 		$this->guard();
 		$url = esc_url_raw( wp_unslash( $_POST['url'] ?? '' ) );
@@ -70,9 +38,6 @@ final class CiteKit_Lookup {
 			return;
 		}
 
-		// wp_safe_remote_get() refuses loopback, private and link-local hosts
-		// (and non-standard ports), so a writer cannot use the lookup to read
-		// internal services or cloud metadata. TLS is verified as normal.
 		$response = wp_safe_remote_get( $url, self::fetch_args( 12, 'CiteKit/1.0 (citation metadata scraper)' ) );
 		if ( is_wp_error( $response ) ) {
 			wp_send_json_error( [ 'message' => 'Could not reach that URL.' ] );
@@ -117,13 +82,13 @@ final class CiteKit_Lookup {
 		] );
 	}
 
-	/** Request arguments for fetching a user-supplied page. */
 	private static function fetch_args( int $timeout, string $user_agent ): array {
 		return [
 			'timeout'             => $timeout,
 			'redirection'         => 3,
 			'user-agent'          => $user_agent,
-			'limit_response_size' => 2 * MB_IN_BYTES, // metadata lives in <head>
+			'limit_response_size' => 2 * MB_IN_BYTES,
+
 		];
 	}
 
@@ -240,9 +205,6 @@ final class CiteKit_Lookup {
 		return $meta;
 	}
 
-	/* ================================================================
-	 * DOI  (Crossref)
-	 * ================================================================ */
 	public function ajax_doi(): void {
 		$this->guard();
 		$doi = preg_replace( '#^https?://(dx\.)?doi\.org/#', '', trim( sanitize_text_field( wp_unslash( $_POST['doi'] ?? '' ) ) ) );
@@ -295,9 +257,6 @@ final class CiteKit_Lookup {
 		wp_send_json_success( $meta );
 	}
 
-	/* ================================================================
-	 * ISBN  (Open Library, then Google Books)
-	 * ================================================================ */
 	public function ajax_isbn(): void {
 		$this->guard();
 		$isbn = preg_replace( '/[^0-9Xx]/', '', sanitize_text_field( wp_unslash( $_POST['isbn'] ?? '' ) ) );
@@ -356,9 +315,6 @@ final class CiteKit_Lookup {
 		] );
 	}
 
-	/* ================================================================
-	 * PubMed  (NCBI E-utilities)
-	 * ================================================================ */
 	public function ajax_pubmed(): void {
 		$this->guard();
 		$pmid = preg_replace( '/[^0-9]/', '', sanitize_text_field( wp_unslash( $_POST['pmid'] ?? '' ) ) );
@@ -403,9 +359,6 @@ final class CiteKit_Lookup {
 		] );
 	}
 
-	/* ================================================================
-	 * Title / keyword search  (Crossref) — returns a list of matches
-	 * ================================================================ */
 	public function ajax_search(): void {
 		$this->guard();
 		$q = sanitize_text_field( wp_unslash( $_POST['query'] ?? '' ) );

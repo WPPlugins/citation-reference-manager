@@ -1,54 +1,22 @@
 <?php
-/**
- * CiteKit Reference Schema v1 — the canonical reference layer.
- *
- * One vocabulary between every CiteKit interface: the [cite] shortcode, the
- * Reference Library, imports (BibTeX / RIS / CSL-JSON), exports, and the
- * renderers all normalize into the same reference object. Adapters translate
- * *into* this layer; they do not each carry their own reference model.
- *
- *   RAW INPUT → alias resolution → field validation → type validation →
- *   name normalization → date normalization → identifier normalization →
- *   canonical reference → storage row → renderer
- *
- * Naming note: CiteKit_Schema and CiteKit_CSL are the premium citation-schema
- * renderer classes. This is a different thing (the reference data model), lives
- * in the free tier because [cite] ingestion depends on it, and is therefore
- * named CiteKit_Reference_Schema.
- *
- * Storage note: the canonical vocabulary is the *public* vocabulary. It maps
- * onto the existing citekit_citations columns rather than renaming them —
- * canonical `container` reads and writes the long-standing `journal` column,
- * and canonical type `web` stores as the existing `webpage` slug. Existing
- * references keep working untouched.
- *
- * @package CiteKit
- */
 
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 final class CiteKit_Reference_Schema {
-
 	const SCHEMA_VERSION = '1.0';
 
-	/** Canonical bibliographic fields (v1). */
 	const FIELDS = [
 		'id', 'type', 'author', 'author_type', 'editor', 'editor_type', 'title', 'container', 'publisher', 'place',
 		'year', 'date', 'accessed', 'volume', 'issue', 'pages', 'edition', 'number',
 		'genre', 'version', 'doi', 'isbn', 'issn', 'pmid', 'url', 'language', 'note',
 	];
 
-	/** Attributes [cite] officially accepts (issn/note/journal are not taught). */
 	const CITE_ATTRS = [
 		'id', 'type', 'author', 'author_type', 'editor', 'editor_type', 'title', 'container', 'publisher', 'place',
 		'year', 'date', 'accessed', 'volume', 'issue', 'pages', 'edition', 'number',
 		'genre', 'version', 'doi', 'isbn', 'pmid', 'url', 'language',
 	];
 
-	/**
-	 * Public canonical type  =>  stored source_type slug.
-	 * `ai` is CiteKit-specific (no CSL equivalent) and is kept from 4.1.0.
-	 */
 	const TYPE_TO_STORAGE = [
 		'web'      => 'webpage',
 		'journal'  => 'journal-article',
@@ -66,7 +34,6 @@ final class CiteKit_Reference_Schema {
 		'code'     => 'code',
 	];
 
-	/** Stored slug => canonical type (includes legacy slugs typed directly). */
 	const STORAGE_TO_TYPE = [
 		'webpage'         => 'web',
 		'journal-article' => 'journal',
@@ -84,7 +51,6 @@ final class CiteKit_Reference_Schema {
 		'code'            => 'code',
 	];
 
-	/** Canonical type => CSL item type. */
 	const TYPE_TO_CSL = [
 		'web'      => 'webpage',
 		'journal'  => 'article-journal',
@@ -102,7 +68,6 @@ final class CiteKit_Reference_Schema {
 		'code'     => 'software',
 	];
 
-	/** CSL item type => canonical type. */
 	const CSL_TO_TYPE = [
 		'webpage'           => 'web',
 		'post-weblog'       => 'web',
@@ -125,13 +90,11 @@ final class CiteKit_Reference_Schema {
 		'software'          => 'code',
 	];
 
-	/** Canonical field => storage column (only where the names differ). */
 	const FIELD_TO_COLUMN = [
 		'container' => 'journal',
 		'date'      => 'issued',
 	];
 
-	/** Safe ingestion aliases (import normalization, not documentation). */
 	const ALIASES = [
 		'authors'           => 'author',
 		'editors'           => 'editor',
@@ -158,7 +121,6 @@ final class CiteKit_Reference_Schema {
 		'lang'              => 'language',
 	];
 
-	/** Ambiguous incoming names: refuse rather than guess. */
 	const AMBIGUOUS = [
 		'creator'        => [ 'author', 'publisher' ],
 		'publication'    => [ 'container', 'publisher' ],
@@ -168,7 +130,6 @@ final class CiteKit_Reference_Schema {
 		'date_published' => [ 'date', 'year' ],
 	];
 
-	/** Minimum fields by canonical type (bibliographic completeness ≠ validity). */
 	const MINIMUMS = [
 		'web'      => [ 'title', 'url' ],
 		'journal'  => [ 'title', 'container' ],
@@ -186,7 +147,6 @@ final class CiteKit_Reference_Schema {
 		'code'     => [ 'title', 'url' ],
 	];
 
-	/** Recommended-but-optional fields, surfaced as warnings. */
 	const RECOMMENDED = [
 		'web'      => [ 'author', 'year', 'accessed' ],
 		'journal'  => [ 'author', 'year', 'volume', 'pages', 'doi' ],
@@ -204,27 +164,10 @@ final class CiteKit_Reference_Schema {
 		'code'     => [ 'author', 'container', 'version' ],
 	];
 
-	/* ================================================================
-	 * NORMALIZATION PIPELINE
-	 * ================================================================ */
-
-	/**
-	 * Normalize raw input (any channel) into a canonical reference.
-	 *
-	 * @param array  $raw     Field => value, in any accepted vocabulary.
-	 * @param string $channel 'shortcode' | 'csl' | 'bibtex' | 'ris' | 'library'
-	 * @return array {
-	 *     @type array $reference Canonical reference (empty on fatal error).
-	 *     @type array $errors    Blocking problems (each: code, field, message).
-	 *     @type array $warnings  Non-blocking problems.
-	 *     @type array $info      Normalizations applied.
-	 * }
-	 */
 	public static function normalize( array $raw, string $channel = 'shortcode' ): array {
 		$errors = []; $warnings = []; $info = [];
 		$ref = [];
 
-		/* -- 1. Alias resolution + unknown-field detection -------------- */
 		$resolved = [];
 		foreach ( $raw as $key => $value ) {
 			$k = strtolower( trim( (string) $key ) );
@@ -249,18 +192,16 @@ final class CiteKit_Reference_Schema {
 
 			$v = is_array( $value ) ? $value : trim( (string) $value );
 			if ( $v === '' || $v === [] ) continue;
-			// An explicit canonical name always beats a value arriving via alias.
+
 			if ( isset( $resolved[ $canon ] ) && $canon !== $k ) continue;
 			$resolved[ $canon ] = $v;
 		}
 
-		/* -- 2. Type validation ---------------------------------------- */
 		$type = strtolower( (string) ( $resolved['type'] ?? '' ) );
 		if ( $type === '' ) {
 			$type = 'web';
 			$info[] = self::issue( 'TYPE_DEFAULTED', 'type', 'No type given; treated as web.' );
 		} elseif ( isset( self::STORAGE_TO_TYPE[ $type ] ) && ! isset( self::TYPE_TO_STORAGE[ $type ] ) ) {
-			// A stored slug (e.g. journal-article) used directly.
 			$info[] = self::issue( 'ALIAS_NORMALIZED', 'type', sprintf( 'Type "%s" read as %s.', $type, self::STORAGE_TO_TYPE[ $type ] ) );
 			$type = self::STORAGE_TO_TYPE[ $type ];
 		} elseif ( ! isset( self::TYPE_TO_STORAGE[ $type ] ) ) {
@@ -269,7 +210,6 @@ final class CiteKit_Reference_Schema {
 		}
 		$ref['type'] = $type;
 
-		/* -- 3a. Creator types ------------------------------------------ */
 		foreach ( [ 'author_type', 'editor_type' ] as $key ) {
 			if ( ! isset( $resolved[ $key ] ) || trim( (string) $resolved[ $key ] ) === '' ) continue;
 			foreach ( explode( ';', (string) $resolved[ $key ] ) as $tok ) {
@@ -282,12 +222,9 @@ final class CiteKit_Reference_Schema {
 			}
 		}
 
-		/* -- 3. Contributors ------------------------------------------- */
 		foreach ( [ 'author', 'editor' ] as $role ) {
 			if ( ! isset( $resolved[ $role ] ) ) continue;
 
-			// author_type="organization" answers the exact question the strict
-			// ambiguity check exists to ask, so a declared list disarms it.
 			$declared = self::type_tokens( (string) ( $resolved[ $role . '_type' ] ?? '' ) );
 			$strict   = ( $channel === 'shortcode' ) && ! $declared;
 
@@ -309,17 +246,11 @@ final class CiteKit_Reference_Schema {
 				foreach ( $names as $i => $n ) {
 					$tok = $declared[ $i ] ?? '';
 					if ( $tok === 'organization' ) {
-						// Keep the whole name intact — including any comma the
-						// parser read as a family/given split.
 						$whole = ! empty( $n['literal'] )
 							? $n['literal']
 							: trim( ( $n['family'] ?? '' ) . ( ! empty( $n['given'] ) ? ', ' . $n['given'] : '' ) );
 						$names[ $i ] = [ 'literal' => $whole ];
 					} elseif ( $tok === 'person' && ! empty( $n['literal'] ) ) {
-						// Declared a person but written without a comma: take
-						// the last word as the family name. Safe only because
-						// the type is declared — this is not a guess about
-						// whether it is a person, only about where it splits.
 						$words  = preg_split( '/\s+/', trim( $n['literal'] ) );
 						$family = array_pop( $words );
 						$p      = [ 'family' => $family ];
@@ -338,7 +269,6 @@ final class CiteKit_Reference_Schema {
 			$ref[ $role ] = $names;
 		}
 
-		/* -- 4. Dates --------------------------------------------------- */
 		$dates = self::normalize_dates(
 			(string) ( $resolved['year'] ?? '' ),
 			(string) ( $resolved['date'] ?? '' ),
@@ -349,7 +279,6 @@ final class CiteKit_Reference_Schema {
 		if ( $dates['issued'] )   $ref['issued']   = $dates['issued'];
 		if ( $dates['accessed'] ) $ref['accessed'] = $dates['accessed'];
 
-		/* -- 5. Identifiers --------------------------------------------- */
 		$ids = [];
 		foreach ( [ 'doi', 'pmid', 'isbn', 'issn' ] as $idk ) {
 			if ( ! isset( $resolved[ $idk ] ) ) continue;
@@ -375,7 +304,6 @@ final class CiteKit_Reference_Schema {
 			}
 		}
 
-		/* -- 6. Plain string fields ------------------------------------- */
 		foreach ( [ 'id', 'title', 'container', 'publisher', 'place', 'volume', 'issue',
 			'pages', 'edition', 'number', 'genre', 'version', 'language', 'note' ] as $f ) {
 			if ( isset( $resolved[ $f ] ) && is_string( $resolved[ $f ] ) && $resolved[ $f ] !== '' ) {
@@ -383,7 +311,6 @@ final class CiteKit_Reference_Schema {
 			}
 		}
 
-		/* -- 7. Type-specific completeness ------------------------------ */
 		foreach ( ( self::MINIMUMS[ $type ] ?? [ 'title' ] ) as $need ) {
 			if ( self::field_empty( $ref, $need ) ) {
 				$errors[] = self::issue( 'MISSING_FIELD', $need,
@@ -432,7 +359,6 @@ final class CiteKit_Reference_Schema {
 		return $q ? implode( ', ', $q ) . ' or ' . $last : $last;
 	}
 
-	/** Suggest a canonical field for an unrecognised attribute. */
 	private static function did_you_mean( string $key ): string {
 		$best = ''; $best_score = 0;
 		foreach ( self::FIELDS as $f ) {
@@ -444,35 +370,6 @@ final class CiteKit_Reference_Schema {
 		return $msg;
 	}
 
-	/* ================================================================
-	 * CONTRIBUTORS
-	 * ================================================================
-	 * ";" separates contributors, "," separates family/given(/suffix),
-	 * "literal:" marks an organization, "\;" escapes a literal semicolon.
-	 * A multi-word name with no comma and no literal: is ambiguous.
-	 */
-	/* ================================================================
-	 * CREATORS  — the canonical credited list
-	 * ================================================================
-	 * One JSON document holds every creator with its own role and type:
-	 *
-	 *   [ { "role":"author", "type":"organization", "name":"Acme Institute" },
-	 *     { "role":"author", "type":"person", "family":"James", "given":"Jordan" } ]
-	 *
-	 * `type` is declared, never guessed. An entry with no type is
-	 * unclassified, which is not the same as person: unclassified falls back
-	 * to the comma rule, so records written before this column existed render
-	 * exactly as they always did.
-	 *
-	 * The flat author/editor columns remain as a display copy for the Library
-	 * list, sorting and search. Every writer regenerates them from here.
-	 */
-
-	/**
-	 * Split an author_type="…" / editor_type="…" attribute into index-keyed
-	 * tokens. Only person and organization are recognised; an empty slot means
-	 * "not declared" and leaves that creator to the comma rule.
-	 */
 	public static function type_tokens( string $raw ): array {
 		if ( trim( $raw ) === '' ) return [];
 		$out = [];
@@ -483,18 +380,6 @@ final class CiteKit_Reference_Schema {
 		return $out;
 	}
 
-	/**
-	 * Rebuild the canonical list after a writer changed the flat author/editor
-	 * strings without supplying types.
-	 *
-	 * The metabox, the Library form and the inline endpoints all edit plain
-	 * text. Leaving `creators` untouched would let the two disagree; discarding
-	 * it would silently un-type a record every time someone fixed a typo. So the
-	 * list is rebuilt from the new text, and a previously declared type is
-	 * carried over when the creator count is unchanged — an edit in place keeps
-	 * its classification, adding or removing a creator drops back to
-	 * unclassified for the affected role.
-	 */
 	public static function rebuild_creators( string $author, string $editor, string $previous = '' ): string {
 		$prev = self::creators_from_json( $previous );
 		$out  = [];
@@ -507,10 +392,6 @@ final class CiteKit_Reference_Schema {
 			$carry  = $was && count( $was ) === count( $names );
 
 			foreach ( $names as $i => $n ) {
-				// Only a previously declared type is carried forward. Without
-				// one the entry is stored untyped — the comma rule still
-				// decides how it renders, but a guess is never recorded as
-				// though someone had answered the question.
 				if ( ! $carry ) {
 					$out[] = [
 						'role' => $role,
@@ -548,7 +429,6 @@ final class CiteKit_Reference_Schema {
 		return $out ? (string) wp_json_encode( $out ) : '';
 	}
 
-	/** Build the canonical creator list from normalized author/editor arrays. */
 	public static function creators_to_json( array $ref ): string {
 		$out = [];
 		foreach ( [ 'author', 'editor' ] as $role ) {
@@ -564,7 +444,7 @@ final class CiteKit_Reference_Schema {
 					$given  = trim( (string) ( $n['given']  ?? '' ) );
 					$suffix = trim( (string) ( $n['suffix'] ?? '' ) );
 					if ( $family === '' && $given === '' ) continue;
-					// A name split into parts is a person by construction.
+
 					$entry['type']   = 'person';
 					$entry['family'] = $family;
 					if ( $given  !== '' ) $entry['given']  = $given;
@@ -576,11 +456,6 @@ final class CiteKit_Reference_Schema {
 		return $out ? (string) wp_json_encode( $out ) : '';
 	}
 
-	/**
-	 * Read the canonical list back into per-role name arrays in the CSL shape
-	 * the renderers consume. Returns [] when the column is empty or unusable,
-	 * so callers fall back to parsing the flat string.
-	 */
 	public static function creators_from_json( string $raw ): array {
 		$raw = trim( $raw );
 		if ( $raw === '' ) return [];
@@ -604,8 +479,6 @@ final class CiteKit_Reference_Schema {
 			$given  = trim( (string) ( $c['given']  ?? '' ) );
 			$suffix = trim( (string) ( $c['suffix'] ?? '' ) );
 
-			// Unclassified with only a bare name: hand it to the comma rule
-			// rather than inventing a split.
 			if ( $family === '' && $given === '' ) {
 				if ( $name === '' ) continue;
 				$parsed = self::parse_contributors( $name )['names'];
@@ -623,7 +496,6 @@ final class CiteKit_Reference_Schema {
 
 	public static function parse_contributors( $raw, bool $strict = false ): array {
 		if ( is_array( $raw ) ) {
-			// Already structured (e.g. from CSL) — pass through, trimmed.
 			$out = [];
 			foreach ( $raw as $n ) {
 				if ( ! is_array( $n ) ) continue;
@@ -641,7 +513,7 @@ final class CiteKit_Reference_Schema {
 		if ( $raw === '' ) return [ 'names' => [], 'errors' => [] ];
 
 		$names = []; $errors = [];
-		// Split on unescaped semicolons, then restore escaped ones.
+
 		$parts = preg_split( '/(?<!\\\\);/', $raw );
 		foreach ( $parts as $part ) {
 			$part = trim( str_replace( '\\;', ';', $part ) );
@@ -665,10 +537,6 @@ final class CiteKit_Reference_Schema {
 				continue;
 			}
 
-			// No comma: a single token is family-only. A multi-word name is
-			// ambiguous in hand-authored input, but stored/imported strings have
-			// already lost any literal: marker, so there we read it as an
-			// organization rather than rejecting our own data.
 			if ( preg_match( '/\s/', $part ) ) {
 				if ( $strict ) {
 					$errors[] = sprintf(
@@ -685,7 +553,6 @@ final class CiteKit_Reference_Schema {
 		return [ 'names' => $names, 'errors' => $errors ];
 	}
 
-	/** Canonical contributor array → the library's "Family, Given; …" string. */
 	public static function contributors_to_string( array $names ): string {
 		$out = [];
 		foreach ( $names as $n ) {
@@ -699,9 +566,6 @@ final class CiteKit_Reference_Schema {
 		return implode( '; ', $out );
 	}
 
-	/* ================================================================
-	 * DATES
-	 * ================================================================ */
 	public static function normalize_dates( string $year, string $date, string $accessed ): array {
 		$errors = []; $warnings = [];
 		$issued = []; $acc = [];
@@ -734,7 +598,6 @@ final class CiteKit_Reference_Schema {
 		return [ 'issued' => $issued, 'accessed' => $acc, 'errors' => $errors, 'warnings' => $warnings ];
 	}
 
-	/** Accepts YYYY, YYYY-MM, YYYY-MM-DD. Returns [year, month?, day?] or []. */
 	public static function parse_date_string( string $s ): array {
 		$s = trim( $s );
 		if ( ! preg_match( '/^(\d{3,4})(?:-(\d{1,2}))?(?:-(\d{1,2}))?$/', $s, $m ) ) return [];
@@ -753,7 +616,6 @@ final class CiteKit_Reference_Schema {
 		return $out;
 	}
 
-	/** Structured date → the compact string stored in the DB. */
 	public static function date_to_string( array $d ): string {
 		if ( empty( $d['year'] ) ) return '';
 		$s = str_pad( (string) $d['year'], 4, '0', STR_PAD_LEFT );
@@ -764,9 +626,6 @@ final class CiteKit_Reference_Schema {
 		return $s;
 	}
 
-	/* ================================================================
-	 * IDENTIFIERS
-	 * ================================================================ */
 	public static function normalize_identifier( string $kind, string $value ): array {
 		$v = trim( $value );
 		$info = ''; $error = '';
@@ -777,8 +636,7 @@ final class CiteKit_Reference_Schema {
 				$clean = preg_replace( '#^(https?://(dx\.)?doi\.org/|doi:)#i', '', $v );
 				$clean = trim( (string) $clean );
 				if ( $clean !== $v ) $info = 'DOI resolver prefix removed.';
-				// Case is preserved: DOI equivalence is case-insensitive only for
-				// Basic Latin, so we compare with a key rather than rewriting.
+
 				if ( ! preg_match( '#^10\.\d{4,9}/\S+$#', $clean ) ) {
 					return [ 'value' => '', 'info' => '', 'error' => sprintf( '"%s" is not a valid DOI.', $v ) ];
 				}
@@ -832,7 +690,6 @@ final class CiteKit_Reference_Schema {
 		return false;
 	}
 
-	/** Conservative URL normalization: scheme/host case, default port only. */
 	public static function normalize_url( string $url ): string {
 		$url = trim( $url );
 		if ( $url === '' ) return '';
@@ -852,37 +709,6 @@ final class CiteKit_Reference_Schema {
 		return $out;
 	}
 
-	/* ----------------------------------------------------------------
-	 * DUPLICATE CUTOFF  (v1 contract)
-	 * ----------------------------------------------------------------
-	 * CiteKit v1 performs DETERMINISTIC duplicate detection only. A record
-	 * is treated as an existing reference when, after normalization, it
-	 * matches on:
-	 *
-	 *   1. the CiteKit reference id
-	 *   2. DOI
-	 *   3. PMID
-	 *   4. ISBN
-	 *
-	 * v1 does NOT automatically deduplicate on title similarity, author
-	 * similarity, year, container title, fuzzy text or semantic comparison.
-	 * Such records are distinct references. Collapsing two genuinely
-	 * different works is far more damaging than keeping an occasional
-	 * duplicate, and fuzzy matching would require a resolution UI to be
-	 * safe at all.
-	 *
-	 * Deliberately excluded from the cutoff:
-	 *   ISSN — identifies the journal, not the article; two different papers
-	 *          in one journal share it.
-	 *   URL  — the same work legitimately lives at different URLs, and one
-	 *          URL's content can change. Publisher landing pages would
-	 *          collapse unrelated articles.
-	 *
-	 * Fuzzy matching belongs in a future EXPLICIT "Find possible duplicates"
-	 * operation the user runs deliberately, never in a save-time code path.
-	 */
-
-	/** Strong identifiers, in precedence order. */
 	public static function strong_identifiers( array $ref ): array {
 		$ids = $ref['identifiers'] ?? [];
 		$out = [];
@@ -892,7 +718,6 @@ final class CiteKit_Reference_Schema {
 		return $out;
 	}
 
-	/** Highest-precedence strong identifier, or ['', '']. */
 	public static function duplicate_key( array $ref ): array {
 		foreach ( self::strong_identifiers( $ref ) as $kind => $value ) {
 			return [ $kind, $value ];
@@ -900,9 +725,6 @@ final class CiteKit_Reference_Schema {
 		return [ '', '' ];
 	}
 
-	/* ================================================================
-	 * STORAGE ADAPTER  (canonical ⇄ citekit_citations row)
-	 * ================================================================ */
 	public static function to_storage( array $ref ): array {
 		$type = (string) ( $ref['type'] ?? 'web' );
 		$row  = [
@@ -911,7 +733,8 @@ final class CiteKit_Reference_Schema {
 			'editor'      => self::contributors_to_string( $ref['editor'] ?? [] ),
 			'creators'    => self::creators_to_json( $ref ),
 			'title'       => (string) ( $ref['title'] ?? '' ),
-			'journal'     => (string) ( $ref['container'] ?? '' ),   // canonical container
+			'journal'     => (string) ( $ref['container'] ?? '' ),
+
 			'publisher'   => (string) ( $ref['publisher'] ?? '' ),
 			'place'       => (string) ( $ref['place'] ?? '' ),
 			'year'        => isset( $ref['issued']['year'] ) ? (string) $ref['issued']['year'] : '',
@@ -933,7 +756,7 @@ final class CiteKit_Reference_Schema {
 			'note'        => (string) ( $ref['note'] ?? '' ),
 		];
 		if ( ! empty( $ref['id'] ) ) $row['uuid'] = (string) $ref['id'];
-		// AI keeps its 4.1.0 field: canonical `version` is the model name.
+
 		if ( $type === 'ai' ) $row['model'] = (string) ( $ref['version'] ?? '' );
 		return $row;
 	}
@@ -950,7 +773,6 @@ final class CiteKit_Reference_Schema {
 		$version = $g( 'version' );
 		if ( $version === '' && $type === 'ai' ) $version = $g( 'model' );
 
-		// creators is the source of truth; author/editor are its display copy.
 		$creators = self::creators_from_json( $g( 'creators' ) );
 
 		$ref = [
@@ -985,9 +807,6 @@ final class CiteKit_Reference_Schema {
 		return array_filter( $ref, static fn( $v ) => $v !== '' && $v !== [] );
 	}
 
-	/* ================================================================
-	 * CSL ADAPTER  (canonical ⇄ CSL-JSON)
-	 * ================================================================ */
 	public static function to_csl( array $ref ): array {
 		$type = (string) ( $ref['type'] ?? 'web' );
 		$item = [
@@ -1033,12 +852,11 @@ final class CiteKit_Reference_Schema {
 			if ( ! empty( $ref[ $ck ]['day'] ) )   $parts[] = (int) $ref[ $ck ]['day'];
 			$item[ $csl ] = [ 'date-parts' => [ $parts ] ];
 		}
-		// AI has no CSL type; genre carries the distinction.
+
 		if ( $type === 'ai' && empty( $item['genre'] ) ) $item['genre'] = 'Large language model';
 		return $item;
 	}
 
-	/** CSL-JSON item → raw field array ready for normalize(). */
 	public static function from_csl( array $item ): array {
 		$raw = [
 			'id'        => $item['id'] ?? '',
@@ -1074,7 +892,7 @@ final class CiteKit_Reference_Schema {
 				if ( preg_match( '/(\d{4})/', (string) $item[ $csl ]['literal'], $m ) ) $raw['year'] = $m[1];
 			}
 		}
-		// A CSL webpage carrying a version is an AI source round-tripping home.
+
 		if ( $raw['type'] === 'web' && $raw['version'] !== '' ) $raw['type'] = 'ai';
 		return array_filter( $raw, static fn( $v ) => $v !== '' && $v !== [] );
 	}

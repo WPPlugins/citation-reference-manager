@@ -4,29 +4,31 @@ defined( 'ABSPATH' ) || exit;
 
 $crm_plan_id  = '61691';
 $crm_upgrade  = function_exists( 'crm_fs' ) ? crm_fs()->get_upgrade_url() : '#';
+
+$crm_affiliate = 'https://citekit.com/affiliate-program/';
+if ( function_exists( 'crm_fs' )
+	&& crm_fs()->has_affiliate_program()
+	&& ! crm_fs()->is_activation_mode() ) {
+	$crm_affiliate = crm_fs()->_get_admin_page_url( 'affiliation' );
+}
 ?>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<div class="wrap ck-upgrade-page">
 <style>
 #ck-crm-up{
-  --panel:#FFFFFF; --wash:#F4F6F9;
-  --ink:#14203A; --ink-soft:#454F68; --muted:#868EA2;
-  --line:#E4E7EF; --line-strong:#CFD4E0;
-  --brand:#0F5E56; --brand-700:#0A443E; --brand-tint:#E6F1EE;
-  margin:0; margin-left:-20px; padding:0; max-width:100%; background:var(--panel); color:var(--ink);
-  font-family:"Inter",system-ui,sans-serif; font-size:14px; line-height:1.45; -webkit-font-smoothing:antialiased;
+  /* Same palette and type as every other CiteKit screen. This page used to
+     run on a teal brand (#0F5E56) and Inter, which is why the affiliate link
+     came out green next to an oxblood plugin. */
+  --panel:#ffffff; --wash:#fbfbfc;
+  --ink:#14203a; --ink-soft:#3c434a; --muted:#50575e;
+  --line:#e3e4e6; --line-strong:#c3c4c7;
+  --brand:#7b1e2b; --brand-700:#5c1620; --brand-tint:#f6f1f1;
+  margin:0; padding:0; max-width:100%; background:var(--panel); color:var(--ink);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",sans-serif;
+  font-size:14px; line-height:1.45; -webkit-font-smoothing:antialiased;
 }
 #ck-crm-up *{box-sizing:border-box;}
 #ck-crm-up .mono{font-family:"JetBrains Mono",ui-monospace,monospace;}
 #ck-crm-up h1,#ck-crm-up h2,#ck-crm-up h3{font-family:"Spectral",Georgia,serif;font-weight:500;margin:0;padding:0;letter-spacing:-.008em;}
-
-#ck-crm-up .masthead{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:15px 40px;border-bottom:1px solid var(--ink);}
-#ck-crm-up .mast-id{display:flex;align-items:center;gap:12px;}
-#ck-crm-up .mast-logo{width:34px;height:34px;color:var(--brand);display:flex;}
-#ck-crm-up .mast-logo svg{width:34px;height:34px;display:block;}
-#ck-crm-up .mast-name{font-family:"Spectral",serif;font-size:18px;font-weight:600;line-height:1;}
-#ck-crm-up .mast-name small{display:block;font-family:"Inter",sans-serif;font-size:10.5px;font-weight:500;letter-spacing:.14em;text-transform:uppercase;color:var(--muted);margin-top:4px;}
-#ck-crm-up .mast-plan{font-family:"JetBrains Mono",monospace;font-size:10px;letter-spacing:.12em;color:var(--ink-soft);border:1px solid var(--line-strong);padding:6px 11px;}
 
 #ck-crm-up .band{padding:34px 40px;border-bottom:1px solid var(--line);display:grid;grid-template-columns:1.06fr .94fr;gap:44px;align-items:center;}
 #ck-crm-up .band h1{font-size:37px;line-height:1.07;letter-spacing:-.02em;}
@@ -54,6 +56,7 @@ $crm_upgrade  = function_exists( 'crm_fs' ) ? crm_fs()->get_upgrade_url() : '#';
 #ck-crm-up .spec-foot{display:flex;align-items:center;gap:9px;padding:12px 18px;border-top:1px solid var(--line);background:var(--wash);font-size:12px;color:var(--ink-soft);}
 #ck-crm-up .spec-foot .dot{width:6px;height:6px;border-radius:50%;background:var(--brand);flex:0 0 6px;}
 
+#ck-crm-up .feat-lede{margin:-12px 0 20px;font-size:13.5px;color:var(--ink-soft);}
 #ck-crm-up .feat-title{font-family:"Spectral",Georgia,serif;font-size:20px;font-weight:600;color:var(--ink);margin:0 0 20px;letter-spacing:-.01em;}
 #ck-crm-up .features{list-style:none;margin:0;padding:0;}
 #ck-crm-up .features li{display:grid;grid-template-columns:40px 1fr;gap:14px;padding:17px 0;border-bottom:1px solid var(--line);}
@@ -89,6 +92,11 @@ $crm_upgrade  = function_exists( 'crm_fs' ) ? crm_fs()->get_upgrade_url() : '#';
 #ck-crm-up .buy svg{width:16px;height:16px;}
 #ck-crm-up .fine{margin:13px 0 0;font-size:11.5px;color:var(--muted);text-align:center;line-height:1.5;}
 
+#ck-crm-up .affil{border-top:1px solid var(--line);padding:22px 40px;}
+#ck-crm-up .affil h3{margin:0;font-size:15px;font-weight:600;color:var(--ink);}
+#ck-crm-up .affil p{margin:6px 0 0;font-size:14px;line-height:1.6;color:var(--ink-soft);}
+#ck-crm-up .affil a{color:var(--brand);text-decoration:none;font-weight:500;white-space:nowrap;}
+#ck-crm-up .affil a:hover{text-decoration:underline;}
 #ck-crm-up .foot{border-top:1px solid var(--line);padding:19px 40px;display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap;}
 #ck-crm-up .foot-links{display:flex;gap:28px;}
 #ck-crm-up .foot-links a{color:var(--ink-soft);text-decoration:none;font-size:13px;}
@@ -105,24 +113,15 @@ $crm_upgrade  = function_exists( 'crm_fs' ) ? crm_fs()->get_upgrade_url() : '#';
 
 <div id="ck-crm-up">
 
-  <header class="masthead">
-    <div class="mast-id">
-      <span class="mast-logo" aria-hidden="true">
-        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" width="34" height="34" role="img" aria-label="CiteKit">
-          <path fill="currentColor" d="M34 34 H122 C127 34 130 37 130 42 V46 C130 51 127 54 122 54 H84 C78 54 74 58 74 64 V332 C74 338 78 342 84 342 H122 C127 342 130 345 130 350 V354 C130 359 127 362 122 362 H34 C29 362 26 359 26 354 V42 C26 37 29 34 34 34 Z"/>
-          <path fill="currentColor" d="M253 105 L246 107 L239 113 L233 113 L220 107 L204 104 L174 107 L163 111 L146 121 L136 130 L126 143 L118 159 L112 181 L111 202 L114 224 L119 239 L128 255 L142 270 L162 282 L184 288 L217 288 L235 283 L253 273 L268 256 L273 243 L273 233 L266 230 L261 234 L254 246 L246 254 L236 260 L221 264 L210 264 L190 258 L175 245 L169 236 L163 221 L159 197 L160 170 L167 146 L173 136 L181 128 L195 121 L210 120 L229 126 L245 141 L258 164 L264 166 L269 164 L272 160 L272 156 L258 110 Z"/>
-          <path fill="currentColor" d="M366 34 H278 C273 34 270 37 270 42 V46 C270 51 273 54 278 54 H316 C322 54 326 58 326 64 V332 C326 338 322 342 316 342 H278 C273 342 270 345 270 350 V354 C270 359 273 362 278 362 H366 C371 362 374 359 374 354 V42 C374 37 371 34 366 34 Z"/>
-        </svg>
-      </span>
-      <div class="mast-name">CiteKit<small>Reference Manager</small></div>
-    </div>
-    <span class="mast-plan">FREE PLAN</span>
-  </header>
+  <?php
+
+  CiteKit_Manager::masthead();
+  ?>
 
   <section class="band">
     <div class="band-text">
       <h1>Do more with your <span class="em">references</span>.</h1>
-      <p class="desc">With CiteKit Premium, you can build custom citation styles, edit references site-wide, search your library without leaving the editor, support custom content types, create richer footnotes, and publish structured citation metadata.</p>
+      <p class="desc">With CiteKit Premium, you can build custom citation styles, edit references site-wide, search your library without leaving the editor, support custom content types, create richer footnotes, publish structured citation metadata, and run a glossary that stays in sync with a Google Sheet.</p>
     </div>
     <div class="band-spec">
       <div class="spec">
@@ -147,6 +146,7 @@ $crm_upgrade  = function_exists( 'crm_fs' ) ? crm_fs()->get_upgrade_url() : '#';
     <div class="main-cell">
 
       <h2 class="feat-title">CiteKit Premium for serious publishers</h2>
+      <p class="feat-lede">Ten features across references, citations, and your glossary.</p>
       <ul class="features">
         <li><span class="fn">[1]</span><div><h3>Custom Citation Style Builder</h3><p>Build your own in-text and bibliography formats &mdash; author order, punctuation, italics, separators &mdash; with a live preview. Apply it site-wide, to one post type, or to a single post.</p></div></li>
         <li><span class="fn">[2]</span><div><h3>Multi-style switching</h3><p>Give any post its own citation style &mdash; APA on one article, MLA on another &mdash; instead of one style for the whole site. Set it in the post editor or on the bibliography.</p></div></li>
@@ -155,6 +155,9 @@ $crm_upgrade  = function_exists( 'crm_fs' ) ? crm_fs()->get_upgrade_url() : '#';
         <li><span class="fn">[5]</span><div><h3>Custom post type support</h3><p>Use CiteKit on all posts, pages, and custom post types &mdash; products, reviews, docs, courses, or your own &mdash; and apply a custom-built citation style per post.</p></div></li>
         <li><span class="fn">[6]</span><div><h3>Citation metadata</h3><p>Output <code>schema.org</code> / JSON-LD data for every cited source, so search engines and reference tools can read, verify, and credit them &mdash; structured data that helps your SEO.</p></div></li>
         <li><span class="fn">[7]</span><div><h3>Rich footnotes &amp; tooltips</h3><p>A native rich footnote and tooltip editor &mdash; add formatting, links, lists, images, alt text, and captions directly in WordPress, without writing custom markup.</p></div></li>
+        <li><span class="fn">[8]</span><div><h3>Glossary sync from Google Sheets</h3><p>Keep the glossary in a sheet and let the site follow it. Every sync is all or nothing &mdash; a broken row never takes the live glossary down, and you get the line number that caused it.</p></div></li>
+        <li><span class="fn">[9]</span><div><h3>Multiple glossaries</h3><p>Run more than one glossary, each with its own page, URLs, sync source, and structured data &mdash; a glossary per brand, per section, or per language.</p></div></li>
+        <li><span class="fn">[10]</span><div><h3>Glossary term control</h3><p>Formatted definitions and images on term pages, a per-term SEO title and description, auto-linking rules per post type, and a report of which posts use which terms.</p></div></li>
       </ul>
 
     </div>
@@ -180,8 +183,13 @@ $crm_upgrade  = function_exists( 'crm_fs' ) ? crm_fs()->get_upgrade_url() : '#';
     </div>
   </div>
 
+  <section class="affil">
+    <h3>Already recommend CiteKit?</h3>
+    <p>Join the CiteKit Affiliate Program and earn 25% on referred purchases. <a href="<?php echo esc_url( $crm_affiliate ); ?>">Apply from here &rarr;</a></p>
+  </section>
+
   <footer class="foot">
-    <nav class="foot-links"><a href="https://citekit.com/docs/">Docs</a><a href="https://citekit.com/changelog/">Changelog</a><a href="https://citekit.com/support/">Support</a></nav>
+    <nav class="foot-links"><a href="https://citekit.com/docs/">Docs</a><a href="https://citekit.com/changelog/">Changelog</a><a href="https://citekit.com/support/">Support</a><a href="https://citekit.com/affiliate-program/">Affiliate program</a></nav>
     <div class="foot-meta">citekit.com &middot; Reference Manager</div>
   </footer>
 
@@ -238,3 +246,4 @@ $crm_upgrade  = function_exists( 'crm_fs' ) ? crm_fs()->get_upgrade_url() : '#';
   });
 })();
 </script>
+</div>

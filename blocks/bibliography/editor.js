@@ -1,13 +1,4 @@
-/**
- * CiteKit – Bibliography block editor script
- *
- * The citation *style* is now a post-level setting (Document sidebar →
- * "Citation Style"), so this block no longer offers a per-block style picker.
- * The block keeps only its optional heading override. The `style` attribute is
- * retained in block.json and still honored on render for legacy posts.
- *
- * Uses wp.blocks, wp.element, wp.components, wp.blockEditor globals. No build step.
- */
+
 ( function () {
 	var el         = wp.element.createElement;
 	var __         = wp.i18n.__;

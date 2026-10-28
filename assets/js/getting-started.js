@@ -1,6 +1,4 @@
-/**
- * CiteKit – Getting Started slideshow JS
- */
+
 (function () {
 	var current = 0;
 	var total   = 5;

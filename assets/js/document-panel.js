@@ -1,11 +1,4 @@
-/**
- * CiteKit — post-level citation-style panel.
- *
- * Adds a "Citation Style" panel to the document settings sidebar, bound to the
- * _citekit_style post-meta. The style is post-wide: it governs the bibliography
- * format for every citation in the post (and, later, notes mode). Resolution on
- * the server is meta -> legacy per-block override -> site default. No build step.
- */
+
 ( function ( wp ) {
 	'use strict';
 	if ( ! wp || ! wp.plugins || ! wp.element || ! wp.data || ! wp.components ) return;

@@ -1,12 +1,5 @@
-/**
- * CiteKit – Reference Library page JS
- *
- * Depends on: jquery
- * Localised via: citekitAjax  (ajax_url, nonce, nonce_box, post_id)
- */
-(function ( $ ) {
 
-	// ── INSTRUCTIONS ACCORDION ───────────────────────────────────────────────
+(function ( $ ) {
 
 	$( '#ckInstrHeader' ).on( 'click', function () {
 		var $body  = $( '#ckInstrBody' );
@@ -23,8 +16,6 @@
 			$( this ).attr( 'aria-expanded', 'true' );
 		}
 	} );
-
-	// ── SEARCH & FILTER ──────────────────────────────────────────────────────
 
 	function applyFilters() {
 		var q       = $( '#ckSearch' ).val().toLowerCase();
@@ -54,8 +45,6 @@
 	$( '#ckSearch' ).on( 'input', applyFilters );
 	$( '#ckFilterStatus' ).on( 'change', applyFilters );
 
-	// ── SORT ─────────────────────────────────────────────────────────────────
-
 	var sortDir = {};
 	$( document ).on( 'click', '.ck-th-sort', function () {
 		var col  = parseInt( $( this ).data( 'col' ), 10 );
@@ -74,8 +63,6 @@
 		rows.forEach( function ( r ) { tbody.appendChild( r ); } );
 	} );
 
-	// ── MODAL HELPERS ────────────────────────────────────────────────────────
-
 	function openOverlay( id )  { $( '#' + id ).addClass( 'ck-overlay-open' ); }
 	function closeOverlay( id ) {
 		$( '#' + id ).removeClass( 'ck-overlay-open' );
@@ -91,8 +78,6 @@
 			$( '.ck-overlay-open' ).each( function () { closeOverlay( $( this ).attr( 'id' ) ); } );
 		}
 	} );
-
-	// ── USED-IN MODAL ────────────────────────────────────────────────────────
 
 	var currentModalUuid = '';
 
@@ -136,8 +121,6 @@
 		.fail( function () { $( '#ckPostsList' ).html( '<p class="ck-modal-error">Request failed.</p>' ); } );
 	}
 
-	// ── DELETE REFERENCE ─────────────────────────────────────────────────────
-
 	$( document ).on( 'click', '.ck-delete-btn', function () {
 		var $btn  = $( this );
 		var uuid  = $btn.data( 'uuid' );
@@ -158,8 +141,6 @@
 		} )
 		.fail( function () { alert( 'Request failed.' ); $btn.prop( 'disabled', false ); } );
 	} );
-
-	// ── REMOVE FROM POST ─────────────────────────────────────────────────────
 
 	$( document ).on( 'click', '.ck-post-remove-btn', function () {
 		var $btn    = $( this );
@@ -199,8 +180,6 @@
 		} )
 		.fail( function () { alert( 'Request failed.' ); $btn.prop( 'disabled', false ); } );
 	} );
-
-	// ── CHECK LINK HEALTH ────────────────────────────────────────────────────
 
 	$( '#ck-check-links' ).on( 'click', function () {
 		var $btn  = $( this );
@@ -257,8 +236,6 @@
 		checkNext();
 	} );
 
-	// ── RECALCULATE COUNTS ───────────────────────────────────────────────────
-
 	$( '#ck-recalculate' ).on( 'click', function () {
 		var $btn = $( this );
 		$btn.prop( 'disabled', true ).html(
@@ -271,12 +248,10 @@
 
 			var counts = resp.data.counts;
 
-			// Update metric cards
 			$( '#ck-metric-total'  ).text( resp.data.total );
 			$( '#ck-metric-posts'  ).text( resp.data.posts_with_cites );
 			$( '#ck-metric-unused' ).text( resp.data.unused );
 
-			// Update each row's used-in cell and remove rows that are now orphaned
 			$( '#ckBody tr' ).each( function () {
 				var $row = $( this );
 				var uuid = $row.data( 'uuid' );
@@ -288,7 +263,7 @@
 						$row.find( 'td:nth-child(5)' ).html( '<span class="ck-used-none">—</span>' );
 					}
 				} else {
-					// Row was pruned server-side (orphaned) — remove it from the table
+
 					$row.fadeOut( 200, function () { $( this ).remove(); } );
 				}
 			} );
@@ -304,8 +279,6 @@
 		} );
 	} );
 
-	// ── METABOX: REMOVE CITATION ─────────────────────────────────────────────
-
 	$( document ).on( 'click', '.ck-remove', function () {
 		if ( ! confirm( 'Remove this citation from the post?' ) ) return;
 		var $btn   = $( this );
@@ -319,8 +292,6 @@
 		} );
 	} );
 
-	// ── TOOLTIP HOVER (admin) ────────────────────────────────────────────────
-
 	var $activeTip = null;
 	$( document )
 		.on( 'mouseenter', '.ck-tooltip-wrapper', function ( e ) {
@@ -333,8 +304,6 @@
 		.on( 'mouseleave', '.ck-tooltip-wrapper', function () {
 			if ( $activeTip && $activeTip.length ) { $activeTip.hide(); $activeTip = null; }
 		} );
-
-	// ── UTILS ────────────────────────────────────────────────────────────────
 
 	function esc( s ) { return $( '<div>' ).text( String( s || '' ) ).html(); }
 

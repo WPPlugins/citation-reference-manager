@@ -1,17 +1,9 @@
-/**
- * CiteKit — reference import/export UI (library page).
- *
- * Export: the header's "Export" menu buttons stream a download straight from
- * admin-ajax (citekit_export). Import: a small drawer (reusing the add-source
- * drawer styles) takes pasted text or an uploaded .bib/.ris/.json file, posts
- * it to citekit_import, and reports how many references came in.
- */
+
 ( function () {
 	'use strict';
 
 	function cfg() { return window.citekitInterop || {}; }
 
-	/* ── Export: stream a file from admin-ajax ─────────────────────── */
 	function exportFormat( fmt ) {
 		var c = cfg();
 		var url = c.ajax_url + '?action=citekit_export&format=' + encodeURIComponent( fmt ) +
@@ -19,7 +11,6 @@
 		window.location.href = url;
 	}
 
-	/* ── Import drawer ─────────────────────────────────────────────── */
 	var DRAWER = null;
 
 	function buildImport() {
@@ -72,7 +63,7 @@
 			if ( e.target.closest( '[data-imp="close"]' ) ) { closeImport(); return; }
 			if ( e.target.closest( '[data-imp="run"]' ) ) { runImport(); return; }
 		} );
-		// A chosen file pre-fills the textarea so the user can see/edit it.
+
 		wrap.querySelector( '[data-imp="file"]' ).addEventListener( 'change', function ( e ) {
 			var f = e.target.files && e.target.files[0];
 			if ( ! f ) return;
@@ -148,7 +139,6 @@
 		} );
 	}
 
-	/* ── Delegated header controls ─────────────────────────────────── */
 	document.addEventListener( 'click', function ( e ) {
 		var ex = e.target.closest( '[data-ck-export]' );
 		if ( ex ) {

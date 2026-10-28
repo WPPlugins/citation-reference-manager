@@ -1,37 +1,15 @@
 <?php
-/**
- * CiteKit — Glossary Structured Data.
- *
- * Emits schema.org JSON-LD for the Glossary:
- *
- *   - A page that renders [glossary] gets a DefinedTermSet whose
- *     hasDefinedTerm lists every rendered term as a DefinedTerm.
- *   - A singular post/page containing tooltips that were added to the
- *     Glossary (data-ck-glossary) gets a DefinedTerm for each linked term,
- *     each pointing at the site's glossary page via inDefinedTermSet.
- *
- * DefinedTerm @id = {glossary page URL}#{slug} — the same anchor the
- * [glossary] shortcode gives each term, so the identifier resolves to the
- * visible definition.
- *
- * Free, like the Glossary feature itself: loaded unconditionally, outside the
- * licence gate.
- *
- * @package CiteKit
- */
 
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 final class CiteKit_Glossary_Schema {
-
 	const OPTION_ENABLED = 'citekit_glossary_schema';
 	const OPTION_PAGE    = 'citekit_glossary_page';
 
 	private static ?self $instance = null;
 
-	/** @var array<int,array> terms rendered by [glossary] on this request, keyed by id */
 	private array $rendered = [];
-	/** @var array{group:string,concept:string}|null atts of the last [glossary] render */
+
 	private ?array $rendered_atts = null;
 
 	public static function instance(): self {
@@ -47,10 +25,6 @@ final class CiteKit_Glossary_Schema {
 		add_action( 'admin_init',                [ $this, 'register_settings' ] );
 		add_action( 'citekit_settings_cards',    [ $this, 'render_card' ] );
 	}
-
-	/* ------------------------------------------------------------------ */
-	/* Settings                                                            */
-	/* ------------------------------------------------------------------ */
 
 	public function register_settings(): void {
 		register_setting( 'citekit_settings', self::OPTION_ENABLED, [
@@ -69,7 +43,6 @@ final class CiteKit_Glossary_Schema {
 		return get_option( self::OPTION_ENABLED, '1' ) === '1';
 	}
 
-	/** URL of the page that hosts [glossary]; falls back to the current page when unset. */
 	private function set_url(): string {
 		$page_id = (int) get_option( self::OPTION_PAGE, 0 );
 		if ( $page_id && get_post_status( $page_id ) === 'publish' ) {
@@ -115,11 +88,6 @@ final class CiteKit_Glossary_Schema {
 		<?php
 	}
 
-	/* ------------------------------------------------------------------ */
-	/* Collection                                                          */
-	/* ------------------------------------------------------------------ */
-
-	/** Called by CiteKit_Glossary::sc_glossary() with the entries it rendered. */
 	public function collect( array $entries, array $atts ): void {
 		foreach ( $entries as $e ) {
 			$this->rendered[ (int) $e['id'] ] = $e;
@@ -127,7 +95,6 @@ final class CiteKit_Glossary_Schema {
 		$this->rendered_atts = [ 'group' => (string) ( $atts['group'] ?? '' ), 'concept' => (string) ( $atts['concept'] ?? '' ) ];
 	}
 
-	/** Ids of glossary terms linked from tooltips in the current singular post. */
 	private function linked_ids_in_post(): array {
 		if ( ! is_singular() ) return [];
 		$post = get_post();
@@ -135,10 +102,6 @@ final class CiteKit_Glossary_Schema {
 		if ( ! preg_match_all( '/data-glossary="(\d+)"/', $post->post_content, $m ) ) return [];
 		return array_values( array_unique( array_map( 'intval', $m[1] ) ) );
 	}
-
-	/* ------------------------------------------------------------------ */
-	/* Output                                                              */
-	/* ------------------------------------------------------------------ */
 
 	public function render(): void {
 		if ( ! $this->enabled() || is_admin() || is_feed() ) return;
@@ -148,7 +111,6 @@ final class CiteKit_Glossary_Schema {
 		$here     = is_singular() ? (string) get_permalink() : '';
 
 		if ( $this->rendered ) {
-			// A glossary page: describe the whole set that was rendered here.
 			$base = $set_url !== '' ? $set_url : $here;
 			echo $this->script( $this->term_set( array_values( $this->rendered ), $base, $this->rendered_atts ) ); // phpcs:ignore WordPress.Security.EscapeOutput -- JSON-LD
 			return;
@@ -168,7 +130,6 @@ final class CiteKit_Glossary_Schema {
 		echo $this->script( $graph ); // phpcs:ignore WordPress.Security.EscapeOutput -- JSON-LD
 	}
 
-	/** Public for the harness / other modules: build a DefinedTermSet graph for a list of entries. */
 	public function term_set( array $entries, string $base_url, ?array $atts = null ): array {
 		$name = get_bloginfo( 'name' ) . ' Glossary';
 		if ( $atts && $atts['concept'] !== '' ) {
@@ -188,20 +149,13 @@ final class CiteKit_Glossary_Schema {
 		return array_filter( $set, function ( $v ) { return $v !== null && $v !== ''; } );
 	}
 
-	/**
-	 * One DefinedTerm.
-	 *
-	 * @param array       $e         canonical glossary entry
-	 * @param string      $base_url  page whose #slug anchors identify the term
-	 * @param string|null $set_url   when given, adds inDefinedTermSet (article context)
-	 * @param bool        $nested    inside a DefinedTermSet → no @context
-	 */
 	public function term( array $e, string $base_url, ?string $set_url = null, bool $nested = false ): array {
 		$id = $base_url !== '' ? $base_url . '#' . $e['slug'] : null;
 
 		$url = $e['url'] !== '' ? $e['url'] : $id;
 		if ( $url && ! preg_match( '#^https?://#i', $url ) ) {
-			$url = home_url( $url ); // relative "/glossary/#slug" → absolute
+			$url = home_url( $url );
+
 		}
 
 		$t = [
@@ -217,14 +171,12 @@ final class CiteKit_Glossary_Schema {
 			$t['inDefinedTermSet'] = [ '@type' => 'DefinedTermSet', '@id' => $set_url . '#glossary', 'url' => $set_url ];
 		}
 		if ( $e['concept'] !== '' ) {
-			// Concept as a keyword: DefinedTerm has no dedicated category property.
 			$t['keywords'] = $e['concept'];
 		}
 		if ( $e['examples'] ) {
 			$t['disambiguatingDescription'] = implode( ' ', $e['examples'] );
 		}
 		if ( $e['related'] && $base_url !== '' ) {
-			// Related terms are on-site anchors, not sameAs — expose them via `mentions`.
 			$t['mentions'] = array_map( function ( $slug ) use ( $base_url ) {
 				return [ '@type' => 'DefinedTerm', '@id' => $base_url . '#' . $slug ];
 			}, $e['related'] );

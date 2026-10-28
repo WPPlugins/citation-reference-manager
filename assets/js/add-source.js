@@ -1,37 +1,9 @@
-/**
- * CiteKit — Add Source drawer (shared module)
- *
- * One self-contained "resolve a source" surface, opened from every context that
- * needs it: the inline citation tool (formats.js), the Reference Library admin
- * page, and the document sidebar. It knows how to FETCH and NORMALISE a source
- * (URL/YouTube, DOI, ISBN, PubMed, title search, AI, manual) but it does NOT
- * decide what happens with the result — each host passes callbacks:
- *
- *   window.CiteKitAddSource.open({
- *     context : 'editor' | 'library',
- *     onCite  : function ( fields ) { ... },   // editor only: save + insert [cite]
- *     onSave  : function ( fields ) { ... },    // save to library, no insertion
- *   });
- *
- * `fields` is the plugin's reference shape:
- *   { source_type, author, title, year, url,
- *     journal, journal_abbrev, volume, issue, pages,
- *     publisher, place, editor, edition, doi }
- *
- * A helper is exposed for hosts that just need to persist (e.g. the library
- * page): CiteKitAddSource.saveToLibrary( fields, cb ) posts through the same
- * citekit_save_citation endpoint every other save path uses.
- *
- * Config comes from the localized `window.citekitAddSource`:
- *   { ajax_url, lookup_nonce, box_nonce, premium, sourceTypeLabels }
- *
- * No build step — plain DOM, appended to <body> once and reused.
- */
+
 ( function () {
 	'use strict';
 
-	var DRAWER = null;      // root element, built lazily
-	var OPTS   = {};        // current open() options
+	var DRAWER = null;
+	var OPTS   = {};
 	var BUILT  = false;
 
 	function cfg() { return window.citekitAddSource || {}; }
@@ -49,7 +21,6 @@
 		} );
 	}
 
-	/* Fields visible per source type — mirrors the plugin's source_type_fields(). */
 	var FIELDS_BY_TYPE = {
 		'webpage':         [],
 		'journal-article': [ 'journal', 'journal_abbrev', 'volume', 'issue', 'pages', 'doi' ],
@@ -98,7 +69,6 @@
 		[ 'code',            'Code repository' ]
 	];
 
-	/* Map a fetched meta object → the plugin reference field shape. */
 	function metaToFields( m ) {
 		m = m || {};
 		var t = m.type || 'webpage';
@@ -133,7 +103,6 @@
 		};
 	}
 
-	/* ── Build the drawer DOM once ─────────────────────────────────── */
 	function build() {
 		if ( BUILT ) return;
 		BUILT = true;
@@ -154,7 +123,7 @@
 			'<option value="organization">Organization</option>';
 
 		var extraHtml = Object.keys( EXTRA_LABELS ).map( function ( k ) {
-			// The creator-type fields are a fixed choice, not free text.
+
 			var control = ( k === 'editor_type' )
 				? '<select class="ck-as-inp" data-field="' + k + '">' + TYPE_SELECT + '</select>'
 				: '<input type="text" class="ck-as-inp" data-field="' + k + '">';
@@ -287,7 +256,6 @@
 		} );
 	}
 
-	/* ── Field helpers ─────────────────────────────────────────────── */
 	function q( sel ) { return DRAWER.wrap.querySelector( sel ); }
 	function qa( sel ) { return Array.prototype.slice.call( DRAWER.wrap.querySelectorAll( sel ) ); }
 
@@ -347,7 +315,6 @@
 		};
 	}
 
-	/* ── Status / toast ────────────────────────────────────────────── */
 	function status( msg, isErr ) {
 		var s = q( '[data-status]' );
 		if ( ! s ) return;
@@ -355,7 +322,6 @@
 		s.className = 'ck-as-status' + ( isErr ? ' is-err' : '' ) + ( msg ? ' show' : '' );
 	}
 
-	/* ── Tabs ──────────────────────────────────────────────────────── */
 	function activateTab( name ) {
 		qa( '.ck-as-tab' ).forEach( function ( t ) { t.classList.toggle( 'on', t.getAttribute( 'data-tab' ) === name ); } );
 		qa( '.ck-as-pane' ).forEach( function ( p ) { p.hidden = p.getAttribute( 'data-pane' ) !== name; } );
@@ -363,7 +329,6 @@
 		if ( focusable ) focusable.focus();
 	}
 
-	/* ── Lookup (fetch) ────────────────────────────────────────────── */
 	function ajaxAction( action, params ) {
 		var body = new URLSearchParams();
 		body.set( 'action', action );
@@ -419,7 +384,7 @@
 			if ( ! items.length ) { if ( box ) box.innerHTML = '<div class="ck-as-hint">No matches found.</div>'; return; }
 			SEARCH_ITEMS = items;
 			box.innerHTML = items.map( function ( r, i ) {
-				var meta = ( ( r.authors || [] ).join( '; ' ) ) + ( r.year ? ' \u00b7 ' + r.year : '' ) + ( r.journal ? ' \u00b7 ' + r.journal : '' ); // escaped once, below
+				var meta = ( ( r.authors || [] ).join( '; ' ) ) + ( r.year ? ' \u00b7 ' + r.year : '' ) + ( r.journal ? ' \u00b7 ' + r.journal : '' );
 				return '<button type="button" class="ck-as-result" data-pick="' + i + '">' +
 					'<span class="ck-as-result-t">' + esc( r.title || 'Untitled' ) + '</span>' +
 					'<span class="ck-as-result-m">' + esc( meta ) + '</span></button>';
@@ -430,7 +395,6 @@
 	}
 	var SEARCH_ITEMS = [];
 
-	/* ── AI tab ────────────────────────────────────────────────────── */
 	function applyPreset( btn ) {
 		qa( '.ck-as-preset' ).forEach( function ( b ) { b.classList.remove( 'on' ); } );
 		btn.classList.add( 'on' );
@@ -448,8 +412,7 @@
 		var yr = '';
 		var dm = /^(\d{4})/.exec( get( 'date' ) );
 		if ( dm ) yr = dm[1];
-		// The plugin has no dedicated AI source type; store as a webpage with the
-		// company as author and "Tool (Model)" as the title — the honest closest.
+
 		fillReview( {
 			source_type: 'ai',
 			author:      company,
@@ -464,7 +427,6 @@
 		status( 'AI source ready \u2014 review the details below.' );
 	}
 
-	/* ── Commit ────────────────────────────────────────────────────── */
 	function commit( which ) {
 		var f = gather();
 		if ( ! f.title && ! f.author ) { status( 'Add a title or author first.', true ); return; }
@@ -477,8 +439,6 @@
 		}
 	}
 
-	/* Persist a reference through the shared citekit_save_citation endpoint.
-	 * Exposed for hosts (the library page) that don't manage their own save. */
 	function saveToLibrary( f, cb ) {
 		var uuid = f.uuid || genId();
 		var body = new URLSearchParams();
@@ -498,7 +458,6 @@
 		  .catch( function () { if ( cb ) cb( false ); } );
 	}
 
-	/* ── Event delegation ──────────────────────────────────────────── */
 	function onClick( e ) {
 		var t;
 		if ( ( t = e.target.closest( '[data-as="close"]' ) ) ) { close(); return; }
@@ -518,7 +477,6 @@
 		if ( e.target.closest( '[data-field="source_type"]' ) ) applyTypeVisibility();
 	}
 
-	/* ── Open / close ──────────────────────────────────────────────── */
 	function open( opts ) {
 		build();
 		OPTS = opts || {};
@@ -531,7 +489,6 @@
 		fillReview( {} );
 		activateTab( 'url' );
 
-		// Contextual title + footer.
 		q( '#ck-as-title' ).textContent = OPTS.title || 'Add source';
 		var citeBtn = q( '[data-cite-btn]' );
 		if ( citeBtn ) citeBtn.style.display = ( OPTS.context === 'editor' && typeof OPTS.onCite === 'function' ) ? '' : 'none';

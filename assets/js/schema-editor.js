@@ -1,9 +1,4 @@
-/**
- * CiteKit Schema — editor sidebar toggle.
- * Adds an "Add Citation Schema to Post" checkbox to the document settings
- * sidebar, bound to the _citekit_schema post-meta. No build step: uses the
- * WordPress script globals directly.
- */
+
 ( function ( wp ) {
 	'use strict';
 	if ( ! wp || ! wp.plugins || ! wp.element || ! wp.data || ! wp.components ) {

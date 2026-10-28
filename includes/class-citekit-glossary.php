@@ -1,37 +1,15 @@
 <?php
-/**
- * CiteKit — Glossary.
- *
- * A glossary term is a structured record: term → definition (+ optional slug,
- * aliases, concept, related, examples, url). It is a separate data type from a
- * reference (reference → source) and is stored in its own table.
- *
- * Layout of this class:
- *
- *   1. Storage        — table install, CRUD, lookup
- *   2. Normalization  — one canonical entry shape for every input path
- *   3. Parsers        — JSON / CSV / TXT → array of raw entries
- *   4. Serializers    — canonical entries → JSON / CSV / TXT (export)
- *   5. Import         — parse → normalize → validate → upsert, with a report
- *   6. Admin page     — CiteKit → Glossary (list / add / edit / delete / import / export)
- *   7. Editor bridge  — AJAX used by the tooltip "Add to Glossary" toggle
- *   8. Front end      — [glossary] shortcode
- *
- * Everything past the parsers operates on canonical entries only.
- *
- * @package CiteKit
- */
 
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
 final class CiteKit_Glossary {
-
 	private const TABLE      = 'citekit_glossary';
-	private const DB_VERSION = '1.0';
+	private const TABLE_SETS = 'citekit_glossaries';
+	private const TABLE_SLUG = 'citekit_glossary_slugs';
+	private const DB_VERSION = '2.0';
 	private const PAGE       = 'citekit-glossary';
 	private const LIST_DELIM = '|';
 
-	/** Canonical entry keys, in canonical order. */
 	private const KEYS = [ 'term', 'slug', 'definition', 'aliases', 'concept', 'related', 'examples', 'url' ];
 
 	private static ?self $instance = null;
@@ -45,8 +23,6 @@ final class CiteKit_Glossary {
 	}
 
 	private function __construct() {
-		// init, not admin_init: front-end [glossary] and block registration can
-		// query the table before any admin page has ever loaded.
 		add_action( 'init',                  [ $this, 'maybe_install' ], 5 );
 		add_action( 'admin_menu',            [ $this, 'add_menu' ], 20 );
 		add_action( 'admin_enqueue_scripts', [ $this, 'enqueue' ] );
@@ -62,27 +38,53 @@ final class CiteKit_Glossary {
 		add_shortcode( 'glossary', [ $this, 'sc_glossary' ] );
 	}
 
-	/* ------------------------------------------------------------------ */
-	/* 1. Storage                                                          */
-	/* ------------------------------------------------------------------ */
-
 	private function table(): string {
 		global $wpdb;
 		return $wpdb->prefix . self::TABLE;
 	}
 
+	public function terms_table(): string {
+		return $this->table();
+	}
+
+	public function sets_table(): string {
+		global $wpdb;
+		return $wpdb->prefix . self::TABLE_SETS;
+	}
+
+	public function slugs_table(): string {
+		global $wpdb;
+		return $wpdb->prefix . self::TABLE_SLUG;
+	}
+
+	public function current_gid(): int {
+		return max( 1, (int) apply_filters( 'citekit_glossary_current', 1 ) );
+	}
+
 	public function maybe_install(): void {
-		if ( get_option( 'citekit_glossary_db_version' ) === self::DB_VERSION ) return;
+		if ( get_option( 'citekit_glossary_db_version' ) === self::DB_VERSION ) {
+			if ( ! get_option( 'citekit_glossary_default_set_done' ) ) {
+				$this->ensure_default_set();
+				update_option( 'citekit_glossary_default_set_done', 1 );
+			}
+			return;
+		}
 		$this->create_table();
 		update_option( 'citekit_glossary_db_version', self::DB_VERSION );
+		update_option( 'citekit_glossary_default_set_done', 1 );
 	}
 
 	private function create_table(): void {
 		global $wpdb;
 		$t       = $this->table();
+		$sets    = $this->sets_table();
+		$slugs   = $this->slugs_table();
 		$charset = $wpdb->get_charset_collate();
-		$sql = "CREATE TABLE `$t` (
+		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
+
+		dbDelta( "CREATE TABLE `$t` (
 			id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+			glossary_id BIGINT UNSIGNED NOT NULL DEFAULT 1,
 			term        VARCHAR(255) NOT NULL,
 			slug        VARCHAR(200) NOT NULL,
 			definition  TEXT NOT NULL,
@@ -91,30 +93,97 @@ final class CiteKit_Glossary {
 			related     TEXT DEFAULT NULL,
 			examples    TEXT DEFAULT NULL,
 			url         VARCHAR(2048) DEFAULT NULL,
+			meta        LONGTEXT DEFAULT NULL,
 			created_at  DATETIME NOT NULL,
 			updated_at  DATETIME NOT NULL,
 			PRIMARY KEY  (id),
-			UNIQUE KEY slug (slug),
+			UNIQUE KEY glossary_slug (glossary_id,slug),
 			KEY concept (concept)
-		) $charset;";
-		require_once ABSPATH . 'wp-admin/includes/upgrade.php';
-		dbDelta( $sql );
+		) $charset;" );
+
+		dbDelta( "CREATE TABLE `$sets` (
+			id             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+			name           VARCHAR(200) NOT NULL,
+			page_id        BIGINT UNSIGNED NOT NULL DEFAULT 0,
+			link_mode      VARCHAR(10) NOT NULL DEFAULT 'anchor',
+			source_type    VARCHAR(20) NOT NULL DEFAULT 'manual',
+			source_config  LONGTEXT DEFAULT NULL,
+			sync_status    VARCHAR(20) NOT NULL DEFAULT '',
+			last_synced_at DATETIME DEFAULT NULL,
+			last_error     LONGTEXT DEFAULT NULL,
+			etag           VARCHAR(255) DEFAULT NULL,
+			content_hash   VARCHAR(64) DEFAULT NULL,
+			created_at     DATETIME NOT NULL,
+			updated_at     DATETIME NOT NULL,
+			PRIMARY KEY  (id),
+			KEY page_id (page_id)
+		) $charset;" );
+
+		dbDelta( "CREATE TABLE `$slugs` (
+			id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+			glossary_id BIGINT UNSIGNED NOT NULL,
+			term_id     BIGINT UNSIGNED DEFAULT NULL,
+			slug        VARCHAR(200) NOT NULL,
+			created_at  DATETIME NOT NULL,
+			PRIMARY KEY  (id),
+			KEY glossary_slug (glossary_id,slug)
+		) $charset;" );
+
+		// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		if ( $wpdb->get_var( "SHOW INDEX FROM `$t` WHERE Key_name = 'slug'" ) ) {
+			$wpdb->query( "ALTER TABLE `$t` DROP INDEX `slug`" );
+		}
+		// phpcs:enable
+
+		$this->ensure_default_set();
 	}
 
-	/** Drop table + options. Called from the plugin uninstall cleanup. */
+	private function ensure_default_set(): void {
+		global $wpdb;
+		$sets = $this->sets_table();
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		if ( (int) $wpdb->get_var( "SELECT COUNT(*) FROM `$sets`" ) > 0 ) {
+			return;
+		}
+		$now = current_time( 'mysql' );
+		$wpdb->insert( $sets, [
+			'id'         => 1,
+			'name'       => __( 'Glossary', 'reference-manager' ),
+			'page_id'    => $this->detect_glossary_page(),
+			'link_mode'  => 'anchor',
+			'created_at' => $now,
+			'updated_at' => $now,
+		] );
+	}
+
+	private function detect_glossary_page(): int {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+		return (int) $wpdb->get_var(
+			"SELECT ID FROM {$wpdb->posts}
+			  WHERE post_type = 'page' AND post_status = 'publish'
+			    AND ( post_content LIKE '%[glossary%' OR post_content LIKE '%<!-- wp:citekit/glossary%' )
+			  ORDER BY ID ASC LIMIT 1"
+		);
+	}
+
 	public static function uninstall( bool $drop_table ): void {
 		global $wpdb;
 		if ( $drop_table ) {
 			$wpdb->query( 'DROP TABLE IF EXISTS `' . $wpdb->prefix . self::TABLE . '`' );
+			$wpdb->query( 'DROP TABLE IF EXISTS `' . $wpdb->prefix . self::TABLE_SETS . '`' );
+			$wpdb->query( 'DROP TABLE IF EXISTS `' . $wpdb->prefix . self::TABLE_SLUG . '`' );
+			$wpdb->query( 'DROP TABLE IF EXISTS `' . $wpdb->prefix . 'citekit_glossary_usage`' );
 		}
 		delete_option( 'citekit_glossary_db_version' );
 	}
 
-	/** @return array<int,array> canonical entries, keyed by id */
-	public function get_all( string $orderby = 'term' ): array {
+	public function get_all( string $orderby = 'term', int $gid = 0 ): array {
 		global $wpdb;
+		$gid  = $gid > 0 ? $gid : $this->current_gid();
 		$col  = in_array( $orderby, [ 'term', 'concept', 'updated_at' ], true ) ? $orderby : 'term';
-		$rows = $wpdb->get_results( "SELECT * FROM `{$this->table()}` ORDER BY `$col` ASC, term ASC", ARRAY_A ) ?: [];
+		// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$rows = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM `{$this->table()}` WHERE glossary_id=%d ORDER BY `$col` ASC, term ASC", $gid ), ARRAY_A ) ?: [];
 		$out  = [];
 		foreach ( $rows as $r ) {
 			$out[ (int) $r['id'] ] = $this->from_row( $r );
@@ -128,31 +197,28 @@ final class CiteKit_Glossary {
 		return $r ? $this->from_row( $r ) : null;
 	}
 
-	public function get_by_slug( string $slug ): ?array {
+	public function get_by_slug( string $slug, int $gid = 0 ): ?array {
 		global $wpdb;
-		$r = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM `{$this->table()}` WHERE slug=%s", $slug ), ARRAY_A );
+		$gid = $gid > 0 ? $gid : $this->current_gid();
+		$r   = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM `{$this->table()}` WHERE glossary_id=%d AND slug=%s", $gid, $slug ), ARRAY_A );
 		return $r ? $this->from_row( $r ) : null;
 	}
 
-	/**
-	 * Find an existing entry for a term the way the tooltip toggle needs it:
-	 * case- and whitespace-insensitive on the term, then by generated slug,
-	 * then by alias. Returns null when nothing matches reliably.
-	 */
-	public function find_by_term( string $term ): ?array {
+	public function find_by_term( string $term, int $gid = 0 ): ?array {
 		$norm = $this->norm_term( $term );
 		if ( $norm === '' ) return null;
+		$gid = $gid > 0 ? $gid : $this->current_gid();
 
 		global $wpdb;
 		$r = $wpdb->get_row( $wpdb->prepare(
-			"SELECT * FROM `{$this->table()}` WHERE LOWER(TRIM(term))=%s LIMIT 1", $norm
+			"SELECT * FROM `{$this->table()}` WHERE glossary_id=%d AND LOWER(TRIM(term))=%s LIMIT 1", $gid, $norm
 		), ARRAY_A );
 		if ( $r ) return $this->from_row( $r );
 
-		$by_slug = $this->get_by_slug( sanitize_title( $term ) );
+		$by_slug = $this->get_by_slug( sanitize_title( $term ), $gid );
 		if ( $by_slug ) return $by_slug;
 
-		foreach ( $this->get_all() as $e ) {
+		foreach ( $this->get_all( 'term', $gid ) as $e ) {
 			foreach ( $e['aliases'] as $alias ) {
 				if ( $this->norm_term( $alias ) === $norm ) return $e;
 			}
@@ -160,25 +226,61 @@ final class CiteKit_Glossary {
 		return null;
 	}
 
-	/**
-	 * Insert or update a canonical entry. Pass 'id' to update.
-	 * @return int|WP_Error id on success
-	 */
+	const OPTION_TOOLTIP_GID = 'citekit_glossary_tooltip_gid';
+
+	public function set_name( int $gid ): string {
+		$set = $this->set( $gid );
+		return $set ? (string) $set['name'] : 'Glossary';
+	}
+
+	public function tooltip_gid(): int {
+		$sets = $this->sets();
+		$gid  = (int) get_option( self::OPTION_TOOLTIP_GID, 0 );
+		if ( $gid > 0 && isset( $sets[ $gid ] ) ) {
+			return $gid;
+		}
+		$first = $sets ? (int) reset( $sets )['id'] : 1;
+		return $first > 0 ? $first : 1;
+	}
+
+	public function find_by_term_anywhere( string $term, int $prefer_gid = 0 ): ?array {
+		$prefer_gid = $prefer_gid > 0 ? $prefer_gid : $this->current_gid();
+		$hit        = $this->find_by_term( $term, $prefer_gid );
+		if ( $hit ) {
+			return $hit;
+		}
+		foreach ( array_keys( $this->sets() ) as $gid ) {
+			if ( $gid === $prefer_gid ) {
+				continue;
+			}
+			$hit = $this->find_by_term( $term, $gid );
+			if ( $hit ) {
+				return $hit;
+			}
+		}
+		return null;
+	}
+
 	public function save( array $entry ) {
-		$entry = $this->normalize( $entry );
+		$raw_gid  = isset( $entry['glossary_id'] ) ? (int) $entry['glossary_id'] : 0;
+		$raw_meta = isset( $entry['meta'] ) && is_array( $entry['meta'] ) ? $entry['meta'] : null;
+		$entry    = $this->normalize( $entry );
 		if ( is_wp_error( $entry ) ) return $entry;
 
 		global $wpdb;
 		$id   = (int) ( $entry['id'] ?? 0 );
 		$now  = current_time( 'mysql' );
+		$old  = $id ? $this->get( $id ) : null;
+		$gid  = $old ? (int) $old['glossary_id'] : (int) ( $raw_gid ?? 0 );
+		$gid  = $gid > 0 ? $gid : $this->current_gid();
 
-		// Slug uniqueness (ignore self when updating).
-		$owner = $wpdb->get_var( $wpdb->prepare( "SELECT id FROM `{$this->table()}` WHERE slug=%s", $entry['slug'] ) );
+		$owner = $wpdb->get_var( $wpdb->prepare( "SELECT id FROM `{$this->table()}` WHERE glossary_id=%d AND slug=%s", $gid, $entry['slug'] ) );
 		if ( $owner && (int) $owner !== $id ) {
-			return new WP_Error( 'citekit_glossary_slug', sprintf( 'The slug "%s" is already used by another term.', $entry['slug'] ) );
+			return new WP_Error( 'citekit_glossary_slug', sprintf( 'The slug "%s" is already used by another term in this glossary.', $entry['slug'] ) );
 		}
 
 		$data = [
+			'glossary_id' => $gid,
 			'term'       => $entry['term'],
 			'slug'       => $entry['slug'],
 			'definition' => $entry['definition'],
@@ -190,23 +292,182 @@ final class CiteKit_Glossary {
 			'updated_at' => $now,
 		];
 
+		if ( $raw_meta !== null ) {
+			$data['meta'] = $raw_meta ? wp_json_encode( $raw_meta ) : null;
+		}
+
 		if ( $id ) {
 			$ok = $wpdb->update( $this->table(), $data, [ 'id' => $id ] );
+			if ( $ok !== false && $old && $old['slug'] !== $entry['slug'] ) {
+				$this->record_slug( $gid, $id, $old['slug'] );
+
+			}
+			if ( $ok !== false ) do_action( 'citekit_glossary_term_saved', $id, $gid );
 			return $ok === false ? new WP_Error( 'citekit_glossary_db', 'Could not update the glossary term.' ) : $id;
 		}
 		$data['created_at'] = $now;
 		$ok = $wpdb->insert( $this->table(), $data );
-		return $ok === false ? new WP_Error( 'citekit_glossary_db', 'Could not save the glossary term.' ) : (int) $wpdb->insert_id;
+		if ( $ok === false ) return new WP_Error( 'citekit_glossary_db', 'Could not save the glossary term.' );
+		do_action( 'citekit_glossary_term_saved', (int) $wpdb->insert_id, $gid );
+		return (int) $wpdb->insert_id;
 	}
 
 	public function delete( int $id ): bool {
 		global $wpdb;
-		return (bool) $wpdb->delete( $this->table(), [ 'id' => $id ] );
+		$t = $this->get( $id );
+		if ( ! $t ) return false;
+		$ok = (bool) $wpdb->delete( $this->table(), [ 'id' => $id ] );
+		if ( $ok ) {
+			$this->record_slug( (int) $t['glossary_id'], null, $t['slug'] );
+			$wpdb->update( $this->slugs_table(), [ 'term_id' => null ], [ 'term_id' => $id ] );
+			do_action( 'citekit_glossary_term_deleted', $id, (int) $t['glossary_id'] );
+		}
+		return $ok;
+	}
+
+	private ?array $sets_cache = null;
+
+	public function flush_sets(): void {
+		$this->sets_cache = null;
+	}
+
+	public function sets(): array {
+		if ( $this->sets_cache !== null ) return $this->sets_cache;
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared
+		$rows = $wpdb->get_results( "SELECT * FROM `{$this->sets_table()}` ORDER BY id ASC", ARRAY_A ) ?: [];
+		$out  = [];
+		foreach ( $rows as $r ) {
+			$cfg = json_decode( (string) ( $r['source_config'] ?? '' ), true );
+			$out[ (int) $r['id'] ] = [
+				'id'             => (int) $r['id'],
+				'name'           => (string) $r['name'],
+				'page_id'        => (int) ( $r['page_id'] ?? 0 ),
+				'link_mode'      => 'page' === ( $r['link_mode'] ?? '' ) ? 'page' : 'anchor',
+				'source_type'    => 'sheets' === ( $r['source_type'] ?? '' ) ? 'sheets' : 'manual',
+				'source_config'  => is_array( $cfg ) ? $cfg : [],
+				'sync_status'    => (string) ( $r['sync_status'] ?? '' ),
+				'last_synced_at' => (string) ( $r['last_synced_at'] ?? '' ),
+				'last_error'     => (string) ( $r['last_error'] ?? '' ),
+				'etag'           => (string) ( $r['etag'] ?? '' ),
+				'content_hash'   => (string) ( $r['content_hash'] ?? '' ),
+			];
+		}
+		$this->sets_cache = $out;
+		return $out;
+	}
+
+	public function licensed_sets(): array {
+		$all = $this->sets();
+		if ( count( $all ) <= 1 || (bool) apply_filters( 'citekit_glossary_multi', false ) ) {
+			return $all;
+		}
+		$first = reset( $all );
+		return [ $first['id'] => $first ];
+	}
+
+	public function set( int $id ): ?array {
+		$all = $this->sets();
+		return $all[ $id ] ?? null;
+	}
+
+	public function licensed_set( int $id ): ?array {
+		$all = $this->licensed_sets();
+		return $all[ $id ] ?? null;
+	}
+
+	public function default_set(): ?array {
+		$all = $this->licensed_sets();
+		return $all ? reset( $all ) : null;
+	}
+
+	public function set_by_page( int $page_id ): ?array {
+		if ( $page_id <= 0 ) return null;
+		foreach ( $this->licensed_sets() as $g ) {
+			if ( $g['page_id'] === $page_id ) return $g;
+		}
+		return null;
+	}
+
+	public function is_locked( array $g ): bool {
+		return 'manual' !== $g['source_type'] && (bool) apply_filters( 'citekit_glossary_sync_enabled', false );
+	}
+
+	public function save_set( array $data ) {
+		global $wpdb;
+		$id  = (int) ( $data['id'] ?? 0 );
+		$row = [];
+		if ( array_key_exists( 'name', $data ) ) {
+			$row['name'] = sanitize_text_field( (string) $data['name'] );
+			if ( '' === $row['name'] ) {
+				return new WP_Error( 'citekit_glossary_name', 'Give the glossary a name.' );
+			}
+		}
+		if ( array_key_exists( 'page_id', $data ) )   $row['page_id']   = max( 0, (int) $data['page_id'] );
+		if ( array_key_exists( 'link_mode', $data ) ) $row['link_mode'] = 'page' === $data['link_mode'] ? 'page' : 'anchor';
+		if ( array_key_exists( 'source_type', $data ) ) $row['source_type'] = 'sheets' === $data['source_type'] ? 'sheets' : 'manual';
+		if ( array_key_exists( 'source_config', $data ) ) $row['source_config'] = wp_json_encode( (array) $data['source_config'] );
+		foreach ( [ 'sync_status', 'last_synced_at', 'last_error', 'etag', 'content_hash' ] as $k ) {
+			if ( array_key_exists( $k, $data ) ) $row[ $k ] = null === $data[ $k ] ? null : (string) $data[ $k ];
+		}
+		$row['updated_at'] = current_time( 'mysql' );
+
+		if ( $id ) {
+			$ok = $wpdb->update( $this->sets_table(), $row, [ 'id' => $id ] );
+		} else {
+			if ( ! isset( $row['name'] ) ) {
+				return new WP_Error( 'citekit_glossary_name', 'Give the glossary a name.' );
+			}
+			$row['created_at'] = $row['updated_at'];
+			$ok = $wpdb->insert( $this->sets_table(), $row );
+			$id = (int) $wpdb->insert_id;
+		}
+		$this->flush_sets();
+		if ( false === $ok ) return new WP_Error( 'citekit_glossary_db', 'The glossary could not be saved.' );
+		do_action( 'citekit_glossary_set_saved', $id );
+		return $id;
+	}
+
+	public function delete_set( int $id ): bool {
+		if ( $id <= 1 ) return false;
+		global $wpdb;
+		$wpdb->delete( $this->table(), [ 'glossary_id' => $id ] );
+		$wpdb->delete( $this->slugs_table(), [ 'glossary_id' => $id ] );
+		$ok = (bool) $wpdb->delete( $this->sets_table(), [ 'id' => $id ] );
+		$this->flush_sets();
+		return $ok;
+	}
+
+	private function record_slug( int $gid, ?int $term_id, string $slug ): void {
+		global $wpdb;
+		$wpdb->delete( $this->slugs_table(), [ 'glossary_id' => $gid, 'slug' => $slug ] );
+		$wpdb->insert( $this->slugs_table(), [
+			'glossary_id' => $gid,
+			'term_id'     => $term_id,
+			'slug'        => $slug,
+			'created_at'  => current_time( 'mysql' ),
+		] );
+	}
+
+	public function slug_history( int $gid, string $slug ): ?array {
+		global $wpdb;
+		$r = $wpdb->get_row( $wpdb->prepare(
+			"SELECT term_id FROM `{$this->slugs_table()}` WHERE glossary_id=%d AND slug=%s ORDER BY id DESC LIMIT 1", $gid, $slug
+		), ARRAY_A );
+		if ( ! $r ) return null;
+		if ( ! empty( $r['term_id'] ) ) {
+			$term = $this->get( (int) $r['term_id'] );
+			if ( $term ) return [ 'term' => $term ];
+		}
+		return [ 'removed' => true ];
 	}
 
 	private function from_row( array $r ): array {
+		$meta = json_decode( (string) ( $r['meta'] ?? '' ), true );
 		return [
-			'id'         => (int) $r['id'],
+			'id'          => (int) $r['id'],
+			'glossary_id' => (int) ( $r['glossary_id'] ?? 1 ),
+			'meta'        => is_array( $meta ) ? $meta : [],
 			'term'       => (string) $r['term'],
 			'slug'       => (string) $r['slug'],
 			'definition' => (string) $r['definition'],
@@ -226,7 +487,6 @@ final class CiteKit_Glossary {
 		return is_array( $d ) ? array_values( array_map( 'strval', $d ) ) : [];
 	}
 
-	/** How many published posts carry a tooltip linked to this term. */
 	public function tooltip_usage( int $id ): int {
 		global $wpdb;
 		$like = '%data-glossary="' . $wpdb->esc_like( (string) $id ) . '"%';
@@ -238,19 +498,7 @@ final class CiteKit_Glossary {
 		) );
 	}
 
-	/* ------------------------------------------------------------------ */
-	/* 2. Normalization                                                    */
-	/* ------------------------------------------------------------------ */
-
-	/**
-	 * Turn any raw entry (from JSON, CSV, TXT, a form, or the editor) into the
-	 * canonical shape. Only `term` and `definition` are required; every other
-	 * field is optional and absent fields never fail validation.
-	 *
-	 * @return array|WP_Error
-	 */
 	public function normalize( array $raw ) {
-		// Case-insensitive key access so "Term:" from TXT and "term" from JSON meet here.
 		$in = [];
 		foreach ( $raw as $k => $v ) {
 			$in[ strtolower( trim( (string) $k ) ) ] = $v;
@@ -266,7 +514,6 @@ final class CiteKit_Glossary {
 		if ( $slug === '' ) $slug = sanitize_title( $term );
 		if ( $slug === '' ) $slug = 'term-' . substr( md5( $term ), 0, 8 );
 
-		// example (singular) and examples (plural) both normalize to `examples`.
 		$examples = $this->to_list( $in['examples'] ?? [] );
 		if ( isset( $in['example'] ) ) {
 			$examples = array_merge( $this->to_list( $in['example'] ), $examples );
@@ -274,7 +521,6 @@ final class CiteKit_Glossary {
 
 		$url = trim( (string) ( $in['url'] ?? '' ) );
 		if ( $url !== '' ) {
-			// Allow relative paths and anchors ("/glossary/#reference-set") as well as absolute URLs.
 			$url = preg_match( '#^(https?:)?//#i', $url ) ? esc_url_raw( $url ) : sanitize_text_field( $url );
 		}
 
@@ -292,7 +538,6 @@ final class CiteKit_Glossary {
 		return $entry;
 	}
 
-	/** Accepts an array, a delimited string ("a | b" or "a, b"), or a scalar. */
 	private function to_list( $v ): array {
 		if ( is_array( $v ) ) {
 			$items = $v;
@@ -316,18 +561,10 @@ final class CiteKit_Glossary {
 		return trim( preg_replace( '/[ \t]+/', ' ', $s ) );
 	}
 
-	private function norm_term( string $term ): string {
+	public function norm_term( string $term ): string {
 		return strtolower( trim( preg_replace( '/\s+/', ' ', $term ) ) );
 	}
 
-	/* ------------------------------------------------------------------ */
-	/* 3. Parsers  (format → array of raw entries)                         */
-	/* ------------------------------------------------------------------ */
-
-	/**
-	 * @param string $format json|csv|txt
-	 * @return array|WP_Error list of raw entries
-	 */
 	public function parse( string $content, string $format ) {
 		$content = $this->strip_bom( $content );
 		switch ( $format ) {
@@ -352,7 +589,7 @@ final class CiteKit_Glossary {
 		if ( ! is_array( $data ) ) {
 			return new WP_Error( 'citekit_glossary_parse', 'The JSON file could not be parsed: ' . json_last_error_msg() );
 		}
-		// Canonical: { "terms": [ ... ] }. Tolerated: a bare array of entries, or a single entry.
+
 		if ( isset( $data['terms'] ) && is_array( $data['terms'] ) ) {
 			$list = $data['terms'];
 		} elseif ( isset( $data['term'] ) ) {
@@ -388,13 +625,13 @@ final class CiteKit_Glossary {
 				}
 				$row[ $key ] = $val;
 			}
-			$row['_line'] = $n + 2; // 1-based, after the header
+			$row['_line'] = $n + 2;
+
 			$out[] = $row;
 		}
 		return $out;
 	}
 
-	/** Parse CSV text into rows, honouring quoted fields with embedded newlines. */
 	private function csv_rows( string $content ): array {
 		$rows = [];
 		$fh   = fopen( 'php://temp', 'r+' );
@@ -408,11 +645,6 @@ final class CiteKit_Glossary {
 		return $rows;
 	}
 
-	/**
-	 * TXT block format — "Key: value" lines, entries separated by a blank line
-	 * (or a line of three or more dashes). Deterministic: a line that isn't
-	 * "Key: value" continues the previous field's value.
-	 */
 	private function parse_txt( string $content ) {
 		$blocks = preg_split( '/(?:\R[ \t]*){2,}|\R-{3,}\R/', str_replace( "\r\n", "\n", $content ) );
 		$out    = [];
@@ -427,7 +659,8 @@ final class CiteKit_Glossary {
 					$key = strtolower( $m[1] );
 					$val = rtrim( $m[2] );
 					if ( $key === 'example' || $key === 'examples' ) {
-						$entry['examples'][] = $val;          // repeatable line
+						$entry['examples'][] = $val;
+
 						$last = null;
 					} elseif ( in_array( $key, [ 'aliases', 'related' ], true ) ) {
 						$entry[ $key ] = array_map( 'trim', explode( strpos( $val, self::LIST_DELIM ) !== false ? self::LIST_DELIM : ',', $val ) );
@@ -437,7 +670,8 @@ final class CiteKit_Glossary {
 						$last = $key;
 					}
 				} elseif ( $last !== null && trim( $line ) !== '' ) {
-					$entry[ $last ] .= ' ' . trim( $line );   // continuation
+					$entry[ $last ] .= ' ' . trim( $line );
+
 				}
 			}
 			if ( ! $entry ) continue;
@@ -452,10 +686,6 @@ final class CiteKit_Glossary {
 		return strpos( $s, "\xEF\xBB\xBF" ) === 0 ? substr( $s, 3 ) : $s;
 	}
 
-	/* ------------------------------------------------------------------ */
-	/* 4. Serializers (canonical entries → format)                        */
-	/* ------------------------------------------------------------------ */
-
 	public function serialize( array $entries, string $format ): string {
 		$entries = array_values( array_map( [ $this, 'public_entry' ], $entries ) );
 		switch ( $format ) {
@@ -465,7 +695,6 @@ final class CiteKit_Glossary {
 		}
 	}
 
-	/** Canonical public shape — KEYS only, empties dropped (except term/definition). */
 	private function public_entry( array $e ): array {
 		$out = [];
 		foreach ( self::KEYS as $k ) {
@@ -509,17 +738,65 @@ final class CiteKit_Glossary {
 		return implode( "\n\n", $blocks ) . "\n";
 	}
 
-	/* ------------------------------------------------------------------ */
-	/* 5. Import                                                           */
-	/* ------------------------------------------------------------------ */
+	public function validate_rows( array $raws, array $known_slugs = [] ): array {
+		$entries  = [];
+		$rejected = [];
+		$warnings = [];
+		$seen     = [];
 
-	/**
-	 * Import raw entries. Each record is normalized and validated on its own;
-	 * a malformed record is reported and skipped, never written half-formed.
-	 *
-	 * @param string $on_existing  'update' (overwrite the matching slug) | 'skip'
-	 * @return array{created:int,updated:int,skipped:int,errors:string[]}
-	 */
+		foreach ( $raws as $i => $raw ) {
+			$where = isset( $raw['_line'] ) ? 'Line ' . $raw['_line']
+				: ( isset( $raw['_block'] ) ? 'Block ' . $raw['_block'] : 'Entry ' . ( (int) $i + 1 ) );
+
+			if ( isset( $raw['_invalid'] ) ) {
+				$rejected[] = [ 'where' => $where, 'message' => (string) $raw['_invalid'] ];
+				continue;
+			}
+
+			$pinned = false;
+			foreach ( $raw as $k => $v ) {
+				if ( 'slug' === strtolower( trim( (string) $k ) ) && is_scalar( $v ) && '' !== trim( (string) $v ) ) {
+					$pinned = true;
+				}
+			}
+			unset( $raw['_line'], $raw['_block'], $raw['id'] );
+
+			$entry = $this->normalize( $raw );
+			if ( is_wp_error( $entry ) ) {
+				$rejected[] = [ 'where' => $where, 'message' => $entry->get_error_message() ];
+				continue;
+			}
+			if ( isset( $seen[ $entry['slug'] ] ) ) {
+				$rejected[] = [
+					'where'   => $where,
+					/* translators: 1: the slug, 2: where it was first used */
+					'message' => sprintf( __( 'Duplicate slug "%1$s" (already used at %2$s).', 'reference-manager' ), $entry['slug'], $seen[ $entry['slug'] ] ),
+				];
+				continue;
+			}
+
+			$seen[ $entry['slug'] ] = $where;
+			$entry['_where']        = $where;
+			$entry['_pinned']       = $pinned;
+			$entries[]              = $entry;
+		}
+
+		$all = array_flip( array_merge( array_keys( $seen ), $known_slugs ) );
+		foreach ( $entries as $e ) {
+			foreach ( $e['related'] as $rs ) {
+				if ( ! isset( $all[ $rs ] ) ) {
+					$warnings[] = [
+						'where'   => $e['_where'],
+						/* translators: 1: the related slug, 2: the term */
+						'message' => sprintf( __( 'Related term "%1$s" on "%2$s" does not exist.', 'reference-manager' ), $rs, $e['term'] ),
+					];
+				}
+			}
+		}
+
+		return [ 'entries' => $entries, 'rejected' => $rejected, 'warnings' => $warnings ];
+	}
+
 	public function import( array $raws, string $on_existing = 'update' ): array {
 		$report = [ 'created' => 0, 'updated' => 0, 'skipped' => 0, 'errors' => [] ];
 
@@ -553,23 +830,31 @@ final class CiteKit_Glossary {
 		return $report;
 	}
 
-	/* ------------------------------------------------------------------ */
-	/* 6. Admin page                                                       */
-	/* ------------------------------------------------------------------ */
-
 	public function add_menu(): void {
 		$this->hook = (string) add_submenu_page(
 			'citekit-library', 'Glossary', 'Glossary', 'manage_options', self::PAGE, [ $this, 'render_page' ]
 		);
 	}
 
+	private static function asset_version( string $rel ) {
+		$path = plugin_dir_path( dirname( __FILE__ ) ) . ltrim( $rel, '/' );
+		$time = file_exists( $path ) ? filemtime( $path ) : false;
+		return $time ? (string) $time : CiteKit_Manager::VERSION;
+	}
+
 	public function enqueue( string $hook ): void {
-		if ( $hook !== $this->hook ) return;
+		$screen = function_exists( 'get_current_screen' ) ? get_current_screen() : null;
+		$page   = isset( $_GET['page'] ) ? sanitize_key( (string) $_GET['page'] ) : ''; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		$is_glossary = ( $hook === $this->hook )
+			|| ( 0 === strpos( $page, 'citekit-glossary' ) )
+			|| ( $screen && false !== strpos( (string) $screen->id, 'citekit-glossary' ) );
+		if ( ! $is_glossary ) return;
 		wp_enqueue_style(
 			'citekit-glossary',
 			plugins_url( 'assets/css/glossary.css', dirname( __DIR__ ) . '/citation-reference-manager.php' ),
-			[],
-			CiteKit_Manager::VERSION
+			[ 'citekit-admin-fonts', 'citekit-admin' ],
+
+			self::asset_version( 'assets/css/glossary.css' )
 		);
 	}
 
@@ -597,6 +882,9 @@ final class CiteKit_Glossary {
 			'examples'   => preg_split( '/\R/', (string) wp_unslash( $_POST['examples'] ?? '' ) ),
 			'url'        => wp_unslash( $_POST['url'] ?? '' ),
 		];
+		$raw['glossary_id'] = $this->current_gid();
+
+		$raw = (array) apply_filters( 'citekit_glossary_admin_save', $raw );
 		$res = $this->save( $raw );
 		if ( is_wp_error( $res ) ) {
 			set_transient( 'citekit_glossary_notice_' . get_current_user_id(), [ 'type' => 'error', 'text' => $res->get_error_message() ], 60 );
@@ -677,13 +965,15 @@ final class CiteKit_Glossary {
 		if ( ! empty( $_GET['new'] ) )    { $view = 'form'; }
 		if ( ! empty( $_GET['import'] ) ) { $view = 'import'; }
 
-		$entries  = $this->get_all();
+		$gid      = $this->current_gid();
+		$entries  = $this->get_all( 'term', $gid );
 		$by_slug  = [];
 		foreach ( $entries as $e ) $by_slug[ $e['slug'] ] = $e;
 		$concepts = array_values( array_unique( array_filter( array_map( function ( $e ) { return $e['concept']; }, $entries ) ) ) );
 		sort( $concepts );
 		?>
 		<div class="wrap ck-glossary-page">
+			<?php CiteKit_Manager::masthead(); ?>
 			<div class="ck-page-header">
 				<div>
 					<h1 class="ck-page-title">Glossary</h1>
@@ -694,6 +984,11 @@ final class CiteKit_Glossary {
 					<a class="ck-button ck-button--primary" href="<?php echo esc_url( $this->page_url( [ 'new' => 1 ] ) ); ?>">+ Add term</a>
 				</div>
 			</div>
+
+			<?php
+
+			do_action( 'citekit_glossary_admin_after_header', $gid );
+			?>
 
 			<?php if ( $notice ) : ?>
 				<div class="ck-notice ck-notice--<?php echo esc_attr( $notice['type'] ); ?>">
@@ -862,6 +1157,10 @@ final class CiteKit_Glossary {
 					<label class="ck-label" for="ck-examples">Examples <span class="ck-label__hint">one per line</span></label>
 					<textarea class="ck-textarea" id="ck-examples" name="examples" rows="3" placeholder="Usage examples that show the term in a sentence."><?php echo esc_textarea( implode( "\n", $e['examples'] ) ); ?></textarea>
 				</div>
+				<?php
+
+				do_action( 'citekit_glossary_admin_form_fields', $e, $is_edit );
+				?>
 				<div class="ck-form-footer">
 					<a class="ck-button" href="<?php echo esc_url( $this->page_url() ); ?>">Cancel</a>
 					<button type="submit" class="ck-button ck-button--primary"><?php echo $is_edit ? 'Save term' : 'Add term'; ?></button>
@@ -957,10 +1256,6 @@ Definition: A reference to a source within published content.</pre>
 		<?php
 	}
 
-	/* ------------------------------------------------------------------ */
-	/* 7. Editor bridge (tooltip "Add to Glossary")                        */
-	/* ------------------------------------------------------------------ */
-
 	private function ajax_guard(): void {
 		check_ajax_referer( 'citekit_box_nonce', 'nonce' );
 		if ( ! current_user_can( 'edit_posts' ) ) {
@@ -968,16 +1263,6 @@ Definition: A reference to a source within published content.</pre>
 		}
 	}
 
-	/**
-	 * Link a tooltip to the glossary.
-	 *
-	 *   id (optional)  — an already-linked term: update its definition if
-	 *                    `sync` is set, and return it.
-	 *   term, definition — otherwise find a reliable existing match (case /
-	 *                    whitespace / slug / alias) and link to it, or create.
-	 *
-	 * Never creates duplicates; never deletes.
-	 */
 	public function ajax_link(): void {
 		$this->ajax_guard();
 
@@ -986,8 +1271,7 @@ Definition: A reference to a source within published content.</pre>
 		$def  = wp_kses_post( wp_unslash( $_POST['definition'] ?? '' ) );
 		$sync = ! empty( $_POST['sync'] );
 		$def_plain = trim( wp_strip_all_tags( $def ) );
-		// Linking or creating a term is an editor action; rewriting an existing
-		// site-wide definition is a Glossary-screen action (manage_options).
+
 		$can_edit = current_user_can( 'manage_options' );
 
 		if ( $id ) {
@@ -1001,12 +1285,13 @@ Definition: A reference to a source within published content.</pre>
 				}
 				wp_send_json_success( [ 'id' => $e['id'], 'term' => $e['term'], 'slug' => $e['slug'], 'definition' => $e['definition'], 'created' => false ] );
 			}
-			// Linked term was deleted in the meantime — fall through and re-resolve by term.
+
 		}
 
 		if ( $term === '' ) wp_send_json_error( [ 'message' => 'Add a term before adding it to the glossary.' ] );
 
-		$match = $this->find_by_term( $term );
+		$target = $this->tooltip_gid();
+		$match  = $this->find_by_term_anywhere( $term, $target );
 		if ( $match ) {
 			if ( $sync && $can_edit && $def_plain !== '' && $def_plain !== $match['definition'] ) {
 				$match['definition'] = $def_plain;
@@ -1014,15 +1299,15 @@ Definition: A reference to a source within published content.</pre>
 				if ( is_wp_error( $res ) ) wp_send_json_error( [ 'message' => $res->get_error_message() ] );
 				$match = $this->get( $match['id'] );
 			}
-			wp_send_json_success( [ 'id' => $match['id'], 'term' => $match['term'], 'slug' => $match['slug'], 'definition' => $match['definition'], 'created' => false ] );
+			wp_send_json_success( [ 'id' => $match['id'], 'term' => $match['term'], 'slug' => $match['slug'], 'definition' => $match['definition'], 'created' => false, 'glossary_id' => (int) $match['glossary_id'], 'glossary' => $this->set_name( (int) $match['glossary_id'] ) ] );
 		}
 
 		if ( $def_plain === '' ) wp_send_json_error( [ 'message' => 'Add a definition before adding this term to the glossary.' ] );
 
-		$res = $this->save( [ 'term' => $term, 'definition' => $def_plain ] );
+		$res = $this->save( [ 'term' => $term, 'definition' => $def_plain, 'glossary_id' => $target ] );
 		if ( is_wp_error( $res ) ) wp_send_json_error( [ 'message' => $res->get_error_message() ] );
 		$e = $this->get( (int) $res );
-		wp_send_json_success( [ 'id' => $e['id'], 'term' => $e['term'], 'slug' => $e['slug'], 'definition' => $e['definition'], 'created' => true ] );
+		wp_send_json_success( [ 'id' => $e['id'], 'term' => $e['term'], 'slug' => $e['slug'], 'definition' => $e['definition'], 'created' => true, 'glossary_id' => (int) $e['glossary_id'], 'glossary' => $this->set_name( (int) $e['glossary_id'] ) ] );
 	}
 
 	public function ajax_lookup(): void {
@@ -1033,29 +1318,25 @@ Definition: A reference to a source within published content.</pre>
 		wp_send_json_success( [ 'id' => $e['id'], 'term' => $e['term'], 'slug' => $e['slug'], 'definition' => $e['definition'], 'edit_url' => $this->page_url( [ 'edit' => $e['id'] ] ) ] );
 	}
 
-	/* ------------------------------------------------------------------ */
-	/* 8. Front end                                                        */
-	/* ------------------------------------------------------------------ */
-
-	/**
-	 * [glossary]                       alphabetical list of every term
-	 * [glossary group="concept"]       grouped by concept (ungrouped terms last)
-	 * [glossary concept="x"]           one concept only
-	 * [glossary examples="0"]          hide examples
-	 */
 	public function sc_glossary( $atts ): string {
 		$a = shortcode_atts( [
 			'view'     => 'terms',
 			'group'    => 'alphabetical',
 			'concept'  => '',
 			'examples' => '1',
+			'glossary' => 0,
+			'search'   => '1',
+			'nav'      => '1',
 		], $atts );
 
 		$view  = strtolower( trim( (string) $a['view'] ) ) === 'toc' ? 'toc' : 'terms';
 		$group = strtolower( trim( (string) $a['group'] ) ) === 'concept' ? 'concept' : 'alphabetical';
 		$only  = trim( (string) $a['concept'] );
 
-		$entries = $this->get_all();
+		$set = (int) $a['glossary'] > 0 ? $this->licensed_set( (int) $a['glossary'] ) : $this->default_set();
+		if ( ! $set ) return '';
+
+		$entries = $this->get_all( 'term', $set['id'] );
 		if ( $only !== '' ) {
 			$entries = array_filter( $entries, function ( $e ) use ( $only ) { return $e['concept'] === $only; } );
 		}
@@ -1064,24 +1345,24 @@ Definition: A reference to a source within published content.</pre>
 		$by_slug = [];
 		foreach ( $entries as $e ) $by_slug[ $e['slug'] ] = $e;
 
-		// Meaningless in the index view — an index has no examples to show — so
-		// it is read but ignored there rather than erroring.
 		$show_examples = ! in_array( strtolower( (string) $a['examples'] ), [ '0', 'false', 'no' ], true );
 
-		/**
-		 * Fires with the canonical entries a [glossary] shortcode is about to render.
-		 * The structured-data module listens here to emit DefinedTermSet JSON-LD.
-		 *
-		 * @param array $entries canonical entries
-		 * @param array $a       resolved shortcode atts
-		 */
 		do_action( 'citekit_glossary_rendered', array_values( $entries ), $a );
 
-		$render_term = function ( array $e ) use ( $by_slug, $show_examples ) {
-			$h  = '<div class="ck-glossary__term" id="' . esc_attr( $e['slug'] ) . '">';
-			$h .= '<dt class="ck-glossary__name">' . esc_html( $e['term'] );
+		$pages = CiteKit_Glossary_Pages::has_term_pages( $set );
+
+		$render_term = function ( array $e ) use ( $by_slug, $show_examples, $set, $pages ) {
+			$match = $this->norm_term( $e['term'] . ' ' . implode( ' ', $e['aliases'] ) . ' ' . $e['definition'] );
+			$h  = '<div class="ck-glossary__term" id="' . esc_attr( $e['slug'] ) . '"'
+				. ' data-ck-match="' . esc_attr( $match ) . '"'
+				. ' data-ck-concept="' . esc_attr( sanitize_title( $e['concept'] ) ) . '">';
+			$name = esc_html( $e['term'] );
+			if ( $pages ) {
+				$name = '<a href="' . esc_url( CiteKit_Glossary_Pages::term_url( $e, $set ) ) . '">' . $name . '</a>';
+			}
+			$h .= '<dt class="ck-glossary__name">' . $name;
 			if ( $e['aliases'] ) $h .= ' <span class="ck-glossary__aliases">(' . esc_html( implode( ', ', $e['aliases'] ) ) . ')</span>';
-			$h .= '</dt><dd class="ck-glossary__definition">' . esc_html( $e['definition'] );
+			$h .= '</dt><dd class="ck-glossary__definition">' . $this->definition_html( $e );
 			if ( $show_examples && $e['examples'] ) {
 				$h .= '<ul class="ck-glossary__examples">';
 				foreach ( $e['examples'] as $ex ) $h .= '<li>' . esc_html( $ex ) . '</li>';
@@ -1089,7 +1370,9 @@ Definition: A reference to a source within published content.</pre>
 			}
 			$links = [];
 			foreach ( $e['related'] as $rs ) {
-				if ( isset( $by_slug[ $rs ] ) ) $links[] = '<a href="#' . esc_attr( $rs ) . '">' . esc_html( $by_slug[ $rs ]['term'] ) . '</a>';
+				if ( ! isset( $by_slug[ $rs ] ) ) continue;
+				$href    = $pages ? CiteKit_Glossary_Pages::term_url( $by_slug[ $rs ], $set ) : '#' . $rs;
+				$links[] = '<a href="' . esc_url( $href ) . '">' . esc_html( $by_slug[ $rs ]['term'] ) . '</a>';
 			}
 			if ( $links ) $h .= '<p class="ck-glossary__related">See also: ' . implode( ', ', $links ) . '</p>';
 			return $h . '</dd></div>';
@@ -1102,13 +1385,18 @@ Definition: A reference to a source within published content.</pre>
 			if ( isset( $groups[''] ) ) { $rest = $groups['']; unset( $groups[''] ); $groups[''] = $rest; }
 		}
 
-		$out = '<div class="ck-glossary ck-glossary--' . esc_attr( $view ) . '">';
+		$this->enqueue_front();
+
+		$out = '<div class="ck-glossary ck-glossary--' . esc_attr( $view ) . '" data-ck-glossary="' . (int) $set['id'] . '">';
+
+		if ( $view !== 'toc' && ! in_array( strtolower( (string) $a['search'] ), [ '0', 'false', 'no' ], true ) ) {
+			$out .= $this->render_search( $entries, $set, $only === '' );
+		}
+		if ( $view !== 'toc' && $group !== 'concept' && ! in_array( strtolower( (string) $a['nav'] ), [ '0', 'false', 'no' ], true ) ) {
+			$out .= $this->render_az( $entries );
+		}
 
 		if ( $view === 'toc' ) {
-			// The index follows the same `group` axis as the term list, so a
-			// concept-grouped list and its index can never disagree — and the
-			// same `only` filter applies to both, so every link resolves to an
-			// anchor that exists on the page.
 			$links = [];
 			if ( $group === 'concept' ) {
 				foreach ( $groups as $concept => $list ) {
@@ -1145,16 +1433,68 @@ Definition: A reference to a source within published content.</pre>
 		return $out . '</div>';
 	}
 
-	/**
-	 * Anchor id for a concept section. Terms use their own slug as id, so the
-	 * prefix keeps a concept named the same as a term from colliding with it.
-	 */
-	private function concept_anchor( string $concept ): string {
+	public function enqueue_front(): void {
+		$dir = plugin_dir_path( dirname( __FILE__ ) );
+		$url = plugin_dir_url( dirname( __FILE__ ) );
+		if ( file_exists( $dir . 'assets/css/glossary-front.css' ) ) {
+			wp_enqueue_style( 'citekit-glossary-front', $url . 'assets/css/glossary-front.css', [], self::asset_version( 'assets/css/glossary-front.css' ) );
+		}
+		if ( file_exists( $dir . 'assets/js/glossary-front.js' ) ) {
+			wp_enqueue_script( 'citekit-glossary-front', $url . 'assets/js/glossary-front.js', [], CiteKit_Manager::VERSION, true );
+		}
+	}
+
+	public function definition_html( array $e, string $context = 'list' ): string {
+		return (string) apply_filters( 'citekit_glossary_definition_html', esc_html( $e['definition'] ), $e, $context );
+	}
+
+	private function render_search( array $entries, array $set, bool $with_concepts ): string {
+		$uid      = 'ck-gloss-' . (int) $set['id'];
+		$concepts = [];
+		foreach ( $entries as $e ) {
+			if ( '' !== $e['concept'] ) $concepts[ sanitize_title( $e['concept'] ) ] = $this->concept_label( $e['concept'] );
+		}
+		natcasesort( $concepts );
+
+		$h  = '<div class="ck-glossary__search" data-ck-search>';
+		$h .= '<label class="ck-glossary__search-label" for="' . esc_attr( $uid ) . '-q">' . esc_html__( 'Search terms', 'reference-manager' ) . '</label>';
+		$h .= '<input type="search" class="ck-glossary__search-input" id="' . esc_attr( $uid ) . '-q" data-ck-search-input autocomplete="off" placeholder="' . esc_attr__( 'Search this glossary', 'reference-manager' ) . '">';
+		if ( $with_concepts && $concepts ) {
+			$h .= '<label class="ck-glossary__search-label" for="' . esc_attr( $uid ) . '-c">' . esc_html__( 'Concept', 'reference-manager' ) . '</label>';
+			$h .= '<select class="ck-glossary__search-select" id="' . esc_attr( $uid ) . '-c" data-ck-search-concept><option value="">' . esc_html__( 'All concepts', 'reference-manager' ) . '</option>';
+			foreach ( $concepts as $slug => $label ) {
+				$h .= '<option value="' . esc_attr( $slug ) . '">' . esc_html( $label ) . '</option>';
+			}
+			$h .= '</select>';
+		}
+		$h .= '<p class="ck-glossary__search-count" data-ck-search-count role="status"></p>';
+		return $h . '</div>';
+	}
+
+	private function render_az( array $entries ): string {
+		$have = [];
+		foreach ( $entries as $e ) {
+			$c = strtoupper( substr( remove_accents( $e['term'] ), 0, 1 ) );
+			$have[ preg_match( '/[A-Z]/', $c ) ? $c : '#' ] = true;
+		}
+		$letters = range( 'A', 'Z' );
+		if ( isset( $have['#'] ) ) $letters[] = '#';
+
+		$h = '<nav class="ck-glossary__az" aria-label="' . esc_attr__( 'Jump to letter', 'reference-manager' ) . '"><ul>';
+		foreach ( $letters as $l ) {
+			$h .= isset( $have[ $l ] )
+				? '<li><a href="#" data-ck-letter="' . esc_attr( $l ) . '">' . esc_html( $l ) . '</a></li>'
+				: '<li><span aria-disabled="true">' . esc_html( $l ) . '</span></li>';
+		}
+		return $h . '</ul></nav>';
+	}
+
+	public function concept_anchor( string $concept ): string {
 		$slug = sanitize_title( $concept );
 		return 'ck-concept-' . ( $slug !== '' ? $slug : 'other' );
 	}
 
-	private function concept_label( string $slug ): string {
+	public function concept_label( string $slug ): string {
 		return ucwords( str_replace( [ '-', '_' ], ' ', $slug ) );
 	}
 }

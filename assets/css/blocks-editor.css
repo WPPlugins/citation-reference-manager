@@ -1,46 +1,40 @@
-/*============================================================
-  CITEKIT – Block & Format Editor Styles
-============================================================*/
 
-/* ── BIBLIOGRAPHY BLOCK ─────────────────────────────────── */
 
 .citekit-bibliography-block {
-	border: 1px dashed #d1d5db;
+	border: 1px dashed #c3c4c7;
 	border-radius: 8px;
 	padding: 16px 20px;
-	background: #f9fafb;
+	background: #fbfbfc;
 }
 
 .ck-bibliography-editor-preview {
 	display: flex;
 	align-items: center;
 	gap: 10px;
-	color: #374151;
+	color: #3c434a;
 }
 
 .ck-bibliography-editor-icon {
 	display: flex;
 	align-items: center;
-	color: #2F6FA3;
+	color: #7b1e2b;
 	flex-shrink: 0;
 }
 
 .ck-bibliography-editor-label {
 	font-size: 14px;
 	font-weight: 600;
-	color: #111827;
+	color: #14203a;
 	flex: 1;
 }
 
 .ck-bibliography-editor-style {
 	font-size: 12px;
-	color: #6b7280;
-	background: #e5e7eb;
+	color: #50575e;
+	background: #e3e4e6;
 	padding: 2px 8px;
 	border-radius: 4px;
 }
-
-/* ── TOOLBAR POPOVER ────────────────────────────────────── */
 
 .ck-toolbar-popover .components-popover__content {
 	min-width: 300px;
@@ -60,9 +54,9 @@
 	font-weight: 600;
 	text-transform: uppercase;
 	letter-spacing: 0.06em;
-	color: #6b7280;
+	color: #50575e;
 	padding-bottom: 8px;
-	border-bottom: 1px solid #f3f4f6;
+	border-bottom: 1px solid #f0f0f1;
 }
 
 .ck-popover-row {
@@ -77,10 +71,8 @@
 	align-items: center;
 	gap: 8px;
 	padding-top: 8px;
-	border-top: 1px solid #f3f4f6;
+	border-top: 1px solid #f0f0f1;
 }
-
-/* ── INSPECTOR SIDEBAR PANELS ───────────────────────────── */
 
 .ck-sidebar-fields {
 	display: flex;
@@ -94,16 +86,14 @@
 	gap: 8px;
 }
 
-/* ── REFERENCE SUGGESTION DROPDOWN ─────────────────────── */
-
 .ck-suggestions {
-	border: 1px solid #e5e7eb;
+	border: 1px solid #e3e4e6;
 	border-radius: 6px;
 	overflow: hidden;
 	margin-top: -4px;
 	margin-bottom: 2px;
 	background: #fff;
-	box-shadow: 0 2px 8px rgba(0,0,0,.09);
+	box-shadow: none;
 }
 
 .ck-suggestion-row {
@@ -114,7 +104,7 @@
 	text-align: left;
 	background: none;
 	border: none;
-	border-bottom: 1px solid #f3f4f6;
+	border-bottom: 1px solid #f0f0f1;
 	padding: 7px 10px;
 	cursor: pointer;
 	transition: background 0.1s;
@@ -125,13 +115,13 @@
 }
 
 .ck-suggestion-row:hover {
-	background: #eff6ff;
+	background: #f6f1f1;
 }
 
 .ck-suggestion-id {
 	font-size: 11px;
 	font-weight: 600;
-	color: #1d4ed8;
+	color: #7b1e2b;
 	font-family: ui-monospace, monospace;
 	white-space: nowrap;
 	overflow: hidden;
@@ -140,32 +130,15 @@
 
 .ck-suggestion-meta {
 	font-size: 11px;
-	color: #6b7280;
+	color: #50575e;
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
 
-/* ══════════════════════════════════════════════════════════
-   INLINE CITATION [n] AND TOOLTIP [t] TOKENS IN THE EDITOR
-   ══════════════════════════════════════════════════════════
-
-   Architecture:
-   • Tokens are stored as registered RichText format spans in the block HTML.
-   • CSS counters on the editor writing-flow root auto-number citations [1][2]…
-     across all blocks without any JavaScript.
-   • The span's own text content (U+FFFC object-replacement char inserted by
-     wp.richText.insertObject) is hidden with font-size:0 so only the ::before
-     pseudo-element is visible.
-*/
-
-/* Counter resets — see the combined counter-reset block below where ck-fn is added */
-
-/* ── Citation token [n] ─────────────────────────────────── */
-
 .ck-cite-token {
 	display: inline !important;
-	font-size: 0 !important;      /* hide U+FFFC replacement char */
+	font-size: 0 !important;
 	cursor: pointer !important;
 	counter-increment: ck-cite;
 	-webkit-user-select: none;
@@ -176,8 +149,8 @@
 	content: '[' counter(ck-cite) ']';
 	display: inline-flex;
 	align-items: center;
-	background: #dbeafe;
-	color: #1d4ed8;
+	background: #f6f1f1;
+	color: #7b1e2b;
 	border-radius: 4px;
 	padding: 0 5px;
 	font-size: 11px !important;
@@ -190,10 +163,8 @@
 }
 
 .ck-cite-token:hover::before {
-	background: #bfdbfe;
+	background: #e6dcdc;
 }
-
-/* ── Tooltip token [t] ──────────────────────────────────── */
 
 .ck-tip-token {
 	display: inline !important;
@@ -207,8 +178,8 @@
 	content: '[t]';
 	display: inline-flex;
 	align-items: center;
-	background: #f3e8ff;
-	color: #7c3aed;
+	background: #f6f1f1;
+	color: #7b1e2b;
 	border-radius: 4px;
 	padding: 0 5px;
 	font-size: 11px !important;
@@ -221,8 +192,8 @@
 }
 
 .ck-tip-token::after {
-	content: '\2020';   /* † */
-	color: #7c3aed;
+	content: '\2020';
+	color: #7b1e2b;
 	font-size: 10px !important;
 	font-weight: 700;
 	vertical-align: super;
@@ -231,10 +202,8 @@
 }
 
 .ck-tip-token:hover::before {
-	background: #e9d5ff;
+	background: #e6dcdc;
 }
-
-/* ── Footnote token ─────────────────────────────────────── */
 
 .block-editor-writing-flow {
 	counter-reset: ck-cite ck-fn;
@@ -253,8 +222,8 @@
 	content: '[f]';
 	display: inline-flex;
 	align-items: center;
-	background: #dcfce7;
-	color: #166534;
+	background: #edf7ee;
+	color: #1a7f37;
 	border-radius: 4px;
 	padding: 0 5px;
 	font-size: 11px !important;
@@ -268,7 +237,7 @@
 
 .ck-fn-token::after {
 	content: counter(ck-fn);
-	color: #166534;
+	color: #1a7f37;
 	font-size: 10px !important;
 	font-weight: 700;
 	vertical-align: super;
@@ -277,79 +246,75 @@
 }
 
 .ck-fn-token:hover::before {
-	background: #bbf7d0;
+	background: #c6e6cb;
 }
 
-/* ── Footnotes block editor preview ─────────────────────── */
-
 .citekit-footnotes-block {
-	border: 1px dashed #d1d5db;
+	border: 1px dashed #c3c4c7;
 	border-radius: 8px;
 	padding: 16px 20px;
-	background: #f9fafb;
+	background: #fbfbfc;
 }
 
 .ck-footnotes-editor-preview {
 	display: flex;
 	align-items: center;
 	gap: 10px;
-	color: #374151;
+	color: #3c434a;
 }
 
 .ck-footnotes-editor-icon {
 	display: flex;
 	align-items: center;
-	color: #166534;
+	color: #1a7f37;
 	flex-shrink: 0;
 }
 
 .ck-footnotes-editor-label {
 	font-size: 14px;
 	font-weight: 600;
-	color: #111827;
+	color: #14203a;
 	flex: 1;
 }
 
 .ck-footnotes-editor-note {
 	font-size: 12px;
-	color: #6b7280;
-	background: #e5e7eb;
+	color: #50575e;
+	background: #e3e4e6;
 	padding: 2px 8px;
 	border-radius: 4px;
 }
 
-/* ── GLOSSARY BLOCK ─────────────────────────────────────── */
-
 .citekit-glossary-block {
-	border: 1px dashed #d1d5db;
+	border: 1px dashed #c3c4c7;
 	border-radius: 8px;
 	padding: 16px 20px;
-	background: #f9fafb;
+	background: #fbfbfc;
 }
 
 .ck-glossary-editor-preview {
 	display: flex;
 	align-items: center;
 	gap: 10px;
-	color: #374151;
+	color: #3c434a;
 }
 
 .ck-glossary-editor-icon {
 	display: flex;
 	align-items: center;
-	color: #2F6FA3;
+	color: #7b1e2b;
 	flex-shrink: 0;
 }
 
 .ck-glossary-editor-label {
 	font-size: 14px;
 	font-weight: 600;
-	color: #111827;
+	color: #14203a;
 }
 
 .ck-glossary-editor-note {
 	font-size: 12px;
-	color: #6b7280;
+	color: #50575e;
 	margin-left: auto;
 	text-align: right;
 }

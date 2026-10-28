@@ -1,21 +1,4 @@
-/**
- * CiteKit formats.js (v3.1.0)
- *
- * RichText format integration: toolbar buttons + popovers + sidebar panels
- * for inserting citations, tooltips, and footnotes into paragraph blocks.
- *
- * Token spans (stored in block HTML; rendered server-side by process_token_spans):
- *   <span class="ck-cite-token" data-id="uuid">             citation
- *   <span class="ck-tip-token"  data-style="..." data-tip="..." data-text="...">  tooltip
- *   <span class="ck-fn-token"   data-fn="...">              footnote
- *
- * Tooltip style values:
- *   "dashed" | "dotted"  → underline mode (data-text is inline, data-tip is popup)
- *   any other string     → symbol mode (style is the marker, data-tip is popup)
- *
- * Editor rendering: tokens are rendered via CSS ::before with counters for
- * auto-numbering. See blocks-editor.css.
- */
+
 wp.domReady( function () {
 
 	var el        = wp.element.createElement;
@@ -39,8 +22,6 @@ wp.domReady( function () {
 	var SelectControl     = wp.components.SelectControl;
 	var PanelBody         = wp.components.PanelBody;
 
-	// ── Editor document (may be an iframe in WP 6.x) ──────────────────────────
-
 	function getEditorDoc() {
 		var iframes = document.querySelectorAll( 'iframe' );
 		for ( var i = 0; i < iframes.length; i++ ) {
@@ -54,8 +35,6 @@ wp.domReady( function () {
 		return document;
 	}
 
-	// ── Utilities ──────────────────────────────────────────────────────────────
-
 	function generateId() {
 		return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace( /[xy]/g, function ( c ) {
 			var r = Math.random() * 16 | 0;
@@ -66,9 +45,6 @@ wp.domReady( function () {
 	function insertIntoHTML( html, offset, insertion ) {
 		html = String( html == null ? '' : html );
 
-		// Parse into a temporary element to work with the DOM properly.
-		// Treats CiteKit token spans (cite, tip, fn) as zero-width so the
-		// caret doesn't count their visible badge text in the offset.
 		var parser = new DOMParser();
 		var doc    = parser.parseFromString( '<body>' + html + '</body>', 'text/html' );
 		var body   = doc.body;
@@ -86,7 +62,7 @@ wp.domReady( function () {
 			}
 
 			if ( node.nodeType === 3 ) {
-				// Text node
+
 				var text = node.textContent;
 				if ( textCount + text.length >= offset ) {
 					var localOffset = offset - textCount;
@@ -101,7 +77,7 @@ wp.domReady( function () {
 					result += text.replace( /&/g, '&amp;' ).replace( /</g, '&lt;' ).replace( />/g, '&gt;' );
 				}
 			} else if ( node.nodeType === 1 ) {
-				// Element node
+
 				var isToken = node.classList && (
 					node.classList.contains( 'ck-cite-token' ) ||
 					node.classList.contains( 'ck-tip-token'  ) ||
@@ -109,16 +85,14 @@ wp.domReady( function () {
 				);
 
 				if ( isToken ) {
-					// Tokens are zero-width from the caret's perspective.
-					// If the offset matches here and we haven't inserted yet,
-					// place the insertion BEFORE this token.
+
 					if ( textCount >= offset && ! inserted ) {
 						result += insertion;
 						inserted = true;
 					}
 					result += node.outerHTML;
 				} else {
-					// Reconstruct opening tag, recurse into children, close tag
+
 					var tag = '<' + node.tagName.toLowerCase();
 					for ( var i = 0; i < node.attributes.length; i++ ) {
 						var attr = node.attributes[ i ];
@@ -147,18 +121,6 @@ wp.domReady( function () {
 			.replace( />/g, '&gt;'  );
 	}
 
-	/* ── Premium rich-text content fields (bold / italic / underline / link) ──
-	 * Footnote and tooltip content already round-trips as HTML: escAttr() encodes
-	 * it into the token attribute and class-blocks.php decodes + wp_kses_post()s
-	 * it on render. So only the authoring surface needs upgrading. Gated to
-	 * premium; free users keep the plain textarea. Plain text is valid HTML, so
-	 * existing notes stay fully compatible. */
-	/* The premium flag is delivered by class-blocks.php via wp_localize_script.
-	 * That's PHP (OPcache-cached); this file is a static asset (not). So the flag
-	 * can lag behind a deploy and arrive undefined. The server gate
-	 * `citekit_is_premium` defaults to TRUE, so mirror that here: premium is ON
-	 * unless the flag is explicitly present and false. Avoids silently hiding the
-	 * feature when the localize hasn't caught up. */
 	var ckCfg   = window.citekitAjax || {};
 	var PREMIUM = false;
 	
@@ -218,10 +180,6 @@ wp.domReady( function () {
 		return sel.toString();
 	}
 
-	// ── AJAX ───────────────────────────────────────────────────────────────────
-
-	// ── REST helpers (on-demand; replaces the old full-library cache) ────
-
 	function ckRestUrl( path ) {
 		var root = window.wpApiSettings && window.wpApiSettings.root
 			? window.wpApiSettings.root : '/wp-json/';
@@ -257,14 +215,6 @@ wp.domReady( function () {
 		} ).then( function ( r ) { return r.json(); } ).then( function ( d ) { cb( d ); } ).catch( function () { cb( null ); } );
 	}
 
-/**
-	 * Save a citation's metadata. The `extras` arg is optional — when omitted
-	 * (e.g. the toolbar popover call site, which only manages the four basic
-	 * fields), the server-side IF(... != '', ..., col) preservation logic
-	 * leaves any stored extras untouched.
-	 *
-	 * extras: { source_type, journal, volume, issue, pages, publisher, place, edition, doi }
-	 */
 	function saveCitationMeta( uuid, author, title, year, url, cb, extras ) {
 		extras = extras || {};
 		var payload = {
@@ -275,8 +225,7 @@ wp.domReady( function () {
 			year:   year   || '',
 			url:    url    || '',
 		};
-		// Only include extras that were actually provided, so we don't blank
-		// out stored data when the popover saves a 4-field update.
+
 		[ 'source_type', 'journal', 'journal_abbrev', 'volume', 'issue', 'pages',
 		  'publisher', 'place', 'editor', 'edition', 'doi', 'model', 'prompt', 'accessed',
 		  'author_type', 'editor_type', 'version', 'number', 'genre' ].forEach( function ( k ) {
@@ -286,8 +235,6 @@ wp.domReady( function () {
 		ajaxPost( payload, function ( d ) { cb( d && d.success, d ); } );
 	}
 
-	// Surface a refused save (e.g. a shared reference the user may not edit)
-	// as an editor notice instead of failing silently.
 	function noticeIfRefused( ok, d ) {
 		if ( ok || ! d || ! d.data || ! d.data.message ) return;
 		if ( window.wp && wp.data && wp.data.dispatch( 'core/notices' ) ) {
@@ -295,15 +242,12 @@ wp.domReady( function () {
 		}
 	}
 
-	// ── Badge labelling (for accessibility / saved content correctness) ────────
-
 	var badgeObserver = null;
 
 	function labelBadges() {
 		var root = document.querySelector( '.block-editor-block-list__layout' );
 		if ( ! root ) return;
 
-		// Citations — number across whole editor by UUID (reused ids share a number)
 		var citeSpans = root.querySelectorAll( '.ck-cite-token' );
 		var seen = [];
 		citeSpans.forEach( function ( span ) {
@@ -313,7 +257,6 @@ wp.domReady( function () {
 			span.textContent = '[' + ( idx + 1 ) + ']';
 		} );
 
-		// Footnotes — number sequentially across the editor
 		var fnSpans = root.querySelectorAll( '.ck-fn-token' );
 		fnSpans.forEach( function ( span, i ) {
 			span.textContent = String( i + 1 );
@@ -340,8 +283,6 @@ wp.domReady( function () {
 		badgeObserver.observe( root, { childList: true, subtree: true, characterData: true } );
 	}
 
-	// ── Icons ──────────────────────────────────────────────────────────────────
-
 	var iconCite = el( 'svg', { width: 20, height: 20, viewBox: '0 0 26 16', fill: 'none', xmlns: 'http://www.w3.org/2000/svg' },
 		el( 'text', { x: '1', y: '13', fontFamily: 'Georgia,serif', fontSize: '12', fontWeight: '700', fill: 'currentColor' }, '[1]' )
 	);
@@ -352,14 +293,11 @@ wp.domReady( function () {
 		el( 'text', { x: '1', y: '13', fontFamily: 'Georgia,serif', fontSize: '12', fontWeight: '700', fill: 'currentColor' }, '[f]' )
 	);
 
-	// Style options for the tooltip picker
 	var TOOLTIP_STYLES = [
 		{ value: 'dashed', label: 'Dashed underline' },
 		{ value: 'dotted', label: 'Dotted underline' },
 		{ value: 'symbol', label: 'Symbol marker' },
 	];
-
-	// ── HOC ────────────────────────────────────────────────────────────────────
 
 	var CiteKitControls = createHOC( function ( BlockEdit ) {
 		return function ( props ) {
@@ -389,7 +327,6 @@ wp.domReady( function () {
 				return function () { editorDoc.removeEventListener( 'selectionchange', onSel ); };
 			}, [] );
 
-			// ── State ──────────────────────────────────────────────────────────
 			var showCite        = useState( false );
 			var showTooltip     = useState( false );
 			var showFootnote    = useState( false );
@@ -398,8 +335,6 @@ wp.domReady( function () {
 			var sidebarFnOpen   = useState( false );
 			var isEditing       = useState( false );
 
-			// Citation fields
-// Citation fields — base
 			var citeId     = useState( '' );
 			var citeAuthor = useState( '' );
 			var citeAuthorType = useState( '' );
@@ -407,7 +342,6 @@ wp.domReady( function () {
 			var citeYear   = useState( '' );
 			var citeUrl    = useState( '' );
 
-			// Citation fields — v3.2 extras (sidebar-only; popover stays compact)
 			var citeSourceType = useState( 'webpage' );
 			var citeJournal    = useState( '' );
 			var citeJournalAbbrev = useState( '' );
@@ -427,31 +361,27 @@ wp.domReady( function () {
 			var citePrompt     = useState( '' );
 			var citeAccessed   = useState( '' );
 
-			// Tooltip fields
-			var tipStyle      = useState( 'dashed' );  // "dashed" | "dotted" | "symbol"
-			var tipSymbol     = useState( '\u2020' );  // used when style = "symbol"
-			var tipTerm       = useState( '' );        // visible inline word (underline modes)
-			var tipDefinition = useState( '' );        // the popup content
-			// Glossary link (underline modes only): the toggle, the linked term id/name, and request state
+			var tipStyle      = useState( 'dashed' );
+			var tipSymbol     = useState( '\u2020' );
+			var tipTerm       = useState( '' );
+			var tipDefinition = useState( '' );
+
 			var tipGlossary     = useState( false );
 			var tipGlossaryId   = useState( 0 );
 			var tipGlossaryTerm = useState( '' );
 			var tipGlossaryBusy = useState( false );
 			var tipGlossaryErr  = useState( '' );
 
-			// Footnote fields
 			var fnText = useState( '' );
 			var fnImg      = useState( '' );
 			var fnAlt      = useState( '' );
 			var fnCap      = useState( '' );
 			var fnShowImg  = useState( false );
 
-			// Originals for in-place edit
 			var origTipStyle  = useRef( '' );
-			var origTipKey    = useRef( '' );  // term (underline) or popup (symbol) — whichever identifies the token
+			var origTipKey    = useRef( '' );
 			var origFnText    = useRef( '' );
 
-			// Search & cap
 			var citeSearch        = useState( '' );
 			var citeSearchResults = useState( [] );
 			var citeSearchTimer   = useRef( null );
@@ -476,8 +406,6 @@ function resetCite() {
 				if ( keep !== 'tip'  ) { showTooltip[1]( false );  sidebarTipOpen[1]( false );  }
 				if ( keep !== 'fn'   ) { showFootnote[1]( false ); sidebarFnOpen[1]( false );   }
 			}
-
-			// ── Badge click → edit mode ────────────────────────────────────────
 
 			useEffect( function () {
 				var editorDoc = getEditorDoc();
@@ -531,11 +459,10 @@ if ( citeSpan ) {
 						showTooltip[1]( true );
 						sidebarTipOpen[1]( true );
 
-						// Read new attributes with backward-compat fallback
 						var styleAttr = tipSpan.getAttribute( 'data-style' ) || tipSpan.getAttribute( 'data-marker' ) || 'dashed';
 						var termAttr  = tipSpan.getAttribute( 'data-term' )  || tipSpan.getAttribute( 'data-text' ) || '';
 						var defAttr   = tipSpan.getAttribute( 'data-def'  )  || '';
-						var tipAttr   = tipSpan.getAttribute( 'data-tip'  )  || '';  // legacy: popup text
+						var tipAttr   = tipSpan.getAttribute( 'data-tip'  )  || '';
 						var glAttr    = parseInt( tipSpan.getAttribute( 'data-glossary' ) || '0', 10 ) || 0;
 						tipGlossaryErr[1]( '' );
 						if ( glAttr ) {
@@ -556,7 +483,7 @@ if ( citeSpan ) {
 						if ( isUnderline ) {
 							tipStyle[1]( styleAttr );
 							tipTerm[1]( termAttr || tipSpan.textContent || '' );
-							// New attr: data-def. Legacy fallback: data-tip was popup in 3.1.0
+
 							tipDefinition[1]( defAttr || tipAttr );
 							tipSymbol[1]( '\u2020' );
 							origTipKey.current = termAttr || tipSpan.textContent || '';
@@ -581,8 +508,6 @@ if ( citeSpan ) {
 				return function () { editorDoc.removeEventListener( 'click', onTokenClick, true ); };
 			}, [ clientId ] );
 
-			// ── Toolbar → insert mode ──────────────────────────────────────────
-
 			function onCiteIconClick() {
 				isEditing[1]( false );
 				resetCite();
@@ -595,7 +520,7 @@ if ( citeSpan ) {
 				isEditing[1]( false );
 				resetTip();
 				closeOthers( 'tip' );
-				// Pre-fill term field with current selection if user has one
+
 				var selected = getSelectedText();
 				if ( selected ) tipTerm[1]( selected );
 				var next = ! showTooltip[0];
@@ -611,8 +536,6 @@ if ( citeSpan ) {
 				sidebarFnOpen[1]( next );
 			}
 
-			// ── Actions ────────────────────────────────────────────────────────
-
 			function triggerPostSave() {
 				try {
 					var dispatch = wp.data.dispatch( 'core/editor' );
@@ -622,8 +545,6 @@ if ( citeSpan ) {
 				} catch ( e ) {}
 			}
 
-	// Build the extras object from current state. Always passed when
-			// saving from the sidebar (which exposes all fields).
 			function currentCiteExtras() {
 				return {
 					source_type: citeSourceType[0] || 'webpage',
@@ -686,9 +607,6 @@ if ( citeSpan ) {
 				closeAllCite();
 			}
 
-			// ── Add-source drawer bridge ────────────────────────────────────
-			// The shared drawer (add-source.js) resolves a source and hands back
-			// a normalized fields object; the caret/insert logic stays here.
 			function extrasFrom( f ) {
 				return {
 					source_type:    f.source_type    || 'webpage',
@@ -732,7 +650,7 @@ if ( citeSpan ) {
 				citePrompt[1](        f.prompt         || '' );
 				citeAccessed[1](      f.accessed       || '' );
 			}
-			// Save a resolved source AND drop its [cite] token at the caret.
+
 			function insertCitationFrom( f ) {
 				var id      = ( f.id && String( f.id ).trim() ) || generateId();
 				var token   = '<span class="ck-cite-token" data-id="' + escAttr( id ) + '" contenteditable="false">[?]</span>\u200B';
@@ -747,7 +665,7 @@ if ( citeSpan ) {
 				);
 				closeAllCite();
 			}
-			// Save a resolved source to the library without inserting anything.
+
 			function saveReferenceFrom( f ) {
 				var id = ( f.id && String( f.id ).trim() ) || generateId();
 				saveCitationMeta(
@@ -766,7 +684,6 @@ if ( citeSpan ) {
 				} );
 			}
 
-			// Tooltip: build token HTML from current state
 			function buildTipToken() {
 				var style = tipStyle[0];
 
@@ -779,8 +696,6 @@ if ( citeSpan ) {
 					     + '" contenteditable="false">' + escAttr( marker ) + '</span>';
 				}
 
-				// Underline modes: dashed or dotted
-				// tip attribute = visible inline term; content = popup definition
 				var term       = tipTerm[0].trim();
 				var definition = tipDefinition[0].trim();
 				if ( ! term ) return null;
@@ -792,16 +707,6 @@ if ( citeSpan ) {
 				     + '" contenteditable="false">' + escAttr( term ) + '</span>';
 			}
 
-			/**
-			 * Resolve the glossary link before a tooltip is written into content.
-			 *
-			 * Toggle off  → nothing to do (the token simply carries no data-glossary;
-			 *               the glossary term, if any, is left untouched — never deleted).
-			 * Toggle on   → ask the server to link: it reuses an existing term matched
-			 *               by normalized name / slug / alias, otherwise creates one, and
-			 *               (sync=1) writes the current definition to the linked term so
-			 *               the two never diverge. The returned id lands in the token.
-			 */
 			function withGlossaryLink( next ) {
 				if ( ! tipGlossary[0] || tipStyle[0] === 'symbol' ) { next(); return; }
 				var term = tipTerm[0].trim();
@@ -820,7 +725,7 @@ if ( citeSpan ) {
 					if ( d && d.success && d.data && d.data.id ) {
 						tipGlossaryId[1]( d.data.id );
 						tipGlossaryTerm[1]( d.data.term || term );
-						// Pass the id explicitly: state updates above are async.
+
 						next( d.data.id );
 					} else {
 						tipGlossaryErr[1]( ( d && d.data && d.data.message ) || __( 'Could not add this term to the glossary.', 'reference-manager' ) );
@@ -828,8 +733,6 @@ if ( citeSpan ) {
 				} );
 			}
 
-			// buildTipToken reads state; when a fresh id arrives from the link call we
-			// stamp it directly so the token written now carries it.
 			function tokenWithGlossary( id ) {
 				var token = buildTipToken();
 				if ( ! token ) return null;
@@ -869,7 +772,7 @@ if ( citeSpan ) {
 					for ( var i = 0; i < spans.length; i++ ) {
 						var s = spans[ i ];
 						var sStyle = s.getAttribute( 'data-style' ) || s.getAttribute( 'data-marker' ) || '';
-						// Match key: underline → term; symbol → tip
+
 						var sKey;
 						if ( sStyle === 'dashed' || sStyle === 'dotted' ) {
 							sKey = s.getAttribute( 'data-term' ) || s.getAttribute( 'data-text' ) || s.textContent || '';
@@ -919,9 +822,6 @@ if ( citeSpan ) {
 				closeAllTip();
 			}
 
-			// Footnote image (premium): compose an optional <figure> into the note,
-			// and split it back out for editing. The figure lives in the note HTML
-			// (data-fn); wp_kses_post permits figure/img/figcaption on render.
 			function fnFigureHtml() {
 				var url = fnImg[0].trim();
 				if ( ! url ) return '';
@@ -959,7 +859,6 @@ if ( citeSpan ) {
 			}
 	
 
-			// Footnote actions
 			function buildFnToken( text ) {
 				return '<span class="ck-fn-token" data-fn="' + escAttr( text )
 				     + '" contenteditable="false">?</span>';
@@ -1021,13 +920,10 @@ if ( citeSpan ) {
 				closeAllFn();
 			}
 
-			// ── Popover onClose handlers ──────────────────────────────────────
-
 			function onCitePopoverClose() { showCite[1]( false ); }
 			function onTipPopoverClose()  { showTooltip[1]( false ); }
 			function onFnPopoverClose()   { showFootnote[1]( false ); }
 
-			// ── Labels ────────────────────────────────────────────────────────
 			var isEdit = isEditing[0];
 
 			var citeFormTitle = isEdit ? __( 'Edit CiteKit Citation', 'reference-manager' ) : __( 'Insert CiteKit Citation', 'reference-manager' );
@@ -1042,7 +938,6 @@ if ( citeSpan ) {
 			var fnBtn         = isEdit ? __( 'Save', 'reference-manager' ) : __( 'Insert', 'reference-manager' );
 			var fnOnClick     = isEdit ? doSaveFootnote : doInsertFootnote;
 
-			// Build tooltip popover body conditionally based on style
 			function renderCiteSearch() {
 				if ( isEditing[0] ) return null;
 				return el( Fragment, null,
@@ -1053,7 +948,7 @@ if ( citeSpan ) {
 							onClick: openCiteLookup,
 						}, __( 'Look up a source \u2014 DOI, ISBN, PubMed, URL, AI', 'reference-manager' ) )
 					),
-					// In-post library search is Premium; the lookup above stays free.
+
 					PREMIUM && el( TextControl, {
 						label: __( 'Search your library', 'reference-manager' ),
 						placeholder: __( 'Type to search references\u2026', 'reference-manager' ),
@@ -1152,7 +1047,6 @@ if ( citeSpan ) {
 				);
 			}
 
-			// "Add to Glossary" — the bridge between a contextual tooltip and a reusable Glossary Term.
 			function renderGlossaryToggle() {
 				var linked  = tipGlossary[0] && tipGlossaryId[0] > 0;
 				var editUrl = ( window.citekitAjax && window.citekitAjax.ajax_url )
@@ -1170,7 +1064,7 @@ if ( citeSpan ) {
 						onChange: function ( v ) {
 							tipGlossary[1]( v );
 							tipGlossaryErr[1]( '' );
-							// Off removes the link only; the glossary term itself is kept.
+
 						},
 						__nextHasNoMarginBottom: true
 					} ),
@@ -1197,7 +1091,6 @@ if ( citeSpan ) {
 						el( ToolbarButton, { icon: iconFootnote, label: fnFormTitle,   isActive: showFootnote[0], onClick: onFnIconClick   } )
 					),
 
-					// ── Citation popover ───────────────────────────────────────
 					showCite[0] && el( Popover, {
 						className: 'ck-toolbar-popover',
 						onClose: onCitePopoverClose,
@@ -1225,7 +1118,6 @@ if ( citeSpan ) {
 						)
 					),
 
-					// ── Tooltip popover ─────────────────────────────────────────
 					showTooltip[0] && el( Popover, {
 						className: 'ck-toolbar-popover',
 						onClose: onTipPopoverClose,
@@ -1243,7 +1135,6 @@ if ( citeSpan ) {
 						)
 					),
 
-					// ── Footnote popover ────────────────────────────────────────
 					showFootnote[0] && el( Popover, {
 						className: 'ck-toolbar-popover',
 						onClose: onFnPopoverClose,
@@ -1271,7 +1162,6 @@ if ( citeSpan ) {
 					)
 				),
 
-				// ── Inspector sidebar panels ───────────────────────────────────
 				el( InspectorControls, null,
 
 el( PanelBody, {
@@ -1307,9 +1197,7 @@ el( PanelBody, {
 									{ label: __( 'Code repository', 'reference-manager' ), value: 'code' },
 								],
 								onChange: function ( v ) {
-									// Clear fields not used by the new type.
-									// Keeps the stored row coherent — a Book has no business
-									// having a stale volume value sitting on it.
+
 									var fieldsByType = {
 										'webpage':         [],
 										'journal-article': [ 'journal', 'journal_abbrev', 'volume', 'issue', 'pages', 'doi' ],
@@ -1356,7 +1244,6 @@ el( PanelBody, {
 								el( TextControl, { label: __( 'URL', 'reference-manager' ), placeholder: 'https://\u2026', value: citeUrl[0], onChange: function ( v ) { citeUrl[1]( v ); }, __nextHasNoMarginBottom: true } )
 							),
 
-							// Type-specific extras. Each control renders only when relevant.
 							( citeSourceType[0] === 'journal-article' || citeSourceType[0] === 'chapter' || citeSourceType[0] === 'news' ) && el( TextControl, {
 								label: citeSourceType[0] === 'news'
 									? __( 'Newspaper', 'reference-manager' )
