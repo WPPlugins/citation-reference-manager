@@ -1,10 +1,10 @@
-=== CiteKit Reference Manager with Footnotes, Citations, Bibliographies, Tooltips and Glossary ===
+=== Reference Manager for WordPress with Footnotes, Citations, Bibliographies, Tooltips and Glossary ===
 Contributors: writerspress
 Tags: footnotes, citations, bibliographies, tooltips, glossary
 Requires at least: 6.3
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 4.4.4
+Stable tag: 4.4.5
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -17,6 +17,8 @@ Add sources from DOI, ISBN, PubMed, YouTube and more, then publish citations, fo
 Add and maintain sources in WordPress from DOI, ISBN, PubMed, YouTube and more, then publish citations, footnotes and bibliographies from your reference library. Add tooltips and glossaries to define and connect terminology across your content.
 
 CiteKit keeps the source information behind your published content in WordPress, so references can be checked, corrected and used to generate citations, bibliographies and citation metadata throughout the site.
+
+Unlike tools centered on footnotes, academic publication lists, or external reference libraries, CiteKit brings reference storage, source link checking, citations, bibliographies, and glossary publishing together in WordPress.
 
 **🎯 Built for content that cites its sources:**
 

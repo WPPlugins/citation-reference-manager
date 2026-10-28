@@ -124,16 +124,14 @@
 	$( document ).on( 'click', '.ck-delete-btn', function () {
 		var $btn  = $( this );
 		var uuid  = $btn.data( 'uuid' );
-		var $row  = $btn.closest( 'tr' );
+		var $row  = $btn.closest( '.ck-li' );
 		var title = $row.data( 'title' ) || uuid;
 		if ( ! confirm( 'Delete "' + title + '" from the reference library?\n\nThis cannot be undone.' ) ) return;
 		$btn.prop( 'disabled', true );
 		$.post( citekitAjax.ajax_url, { action: 'citekit_delete_reference', nonce: citekitAjax.nonce, uuid: uuid } )
 		.done( function ( resp ) {
 			if ( resp.success ) {
-				$row.fadeOut( 200, function () { $( this ).remove(); } );
-				var total = $( '#ckBody .ck-li:visible' ).length;
-				$( '#ckFooterCount' ).text( 'Showing ' + total + ' references' );
+				$row.fadeOut( 200, function () { $( this ).remove(); if ( window.ckUpdateCards ) window.ckUpdateCards(); } );
 			} else {
 				alert( resp.data || 'Could not delete reference.' );
 				$btn.prop( 'disabled', false );
@@ -157,9 +155,7 @@
 			if ( resp.data && resp.data.deleted ) {
 				setTimeout( function () {
 					closeOverlay( 'ckPostsOverlay' );
-					$( '#ckBody .ck-li[data-uuid="' + uuid + '"]' ).fadeOut( 200, function () { $( this ).remove(); } );
-					var total = $( '#ckBody .ck-li:visible' ).length;
-					$( '#ckFooterCount' ).text( 'Showing ' + total + ' references' );
+					$( '#ckBody .ck-li[data-uuid="' + uuid + '"]' ).fadeOut( 200, function () { $( this ).remove(); if ( window.ckUpdateCards ) window.ckUpdateCards(); } );
 				}, 300 );
 			} else {
 				var remaining = $( '#ckPostsList .ck-post-row' ).length - 1;
@@ -174,6 +170,7 @@
 						'<button type="button" class="ck-icn ck-trash ck-delete-btn" data-uuid="' + uuid + '" title="Delete reference"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.8 4.2h10.4M6.4 4.2V2.9h3.2v1.3M5 4.2l.6 8.4h4.8l.6-8.4M6.6 6.6v3.6M9.4 6.6v3.6"/></svg></button>'
 					);
 					closeOverlay( 'ckPostsOverlay' );
+					if ( window.ckUpdateCards ) window.ckUpdateCards();
 				}
 			}
 		} )
@@ -207,9 +204,10 @@
 				);
 				if ( lastDate ) {
 					var d = new Date( lastDate.replace( ' ', 'T' ) );
-					$( '#ck-last-checked' ).text( 'Last checked ' + d.toLocaleDateString( 'en-US', { month: 'short', day: 'numeric', year: 'numeric' } ) ).show();
+					$( '#ck-last-checked' ).text( 'Checked ' + d.toLocaleDateString( 'en-US', { month: 'short', day: 'numeric', year: 'numeric' } ) ).show();
 				}
 				applyFilters();
+				if ( window.ckUpdateCards ) window.ckUpdateCards();
 				return;
 			}
 			var item = queue.shift();
@@ -224,10 +222,10 @@
 					if ( status === 'live' ) {
 						var pc = parseInt( $row.attr( 'data-posts' ) || '0', 10 );
 						$cell.html( '<span class="ck-sc"><i class="ck-dot ck-dot--ok"></i>' + ( pc ? pc + ( pc === 1 ? ' post' : ' posts' ) : 'Link live' ) + '</span>' );
-						$row.attr( 'data-status', 'live' ).data( 'status', 'live' );
+						$row.attr( 'data-status', 'live' ).data( 'status', 'live' ).attr( 'data-link', 'live' );
 					} else {
 						$cell.html( '<span class="ck-sc"><i class="ck-dot ck-dot--warn"></i>Link dead</span>' );
-						$row.attr( 'data-status', 'broken' ).data( 'status', 'broken' );
+						$row.attr( 'data-status', 'broken' ).data( 'status', 'broken' ).attr( 'data-link', status === 'blocked' ? 'blocked' : 'broken' );
 					}
 				}
 			} )
@@ -372,26 +370,54 @@
 		renderDetail( $( this ) );
 	} );
 
-	$( document ).on( 'click', '.ck-sg', function () {
-		var f = $( this ).data( 'filter' ) || '';
-		$( '.ck-sg' ).removeClass( 'is-on' );
-		$( this ).addClass( 'is-on' );
+	function applyCardFilter( $btn ) {
+		var f = $btn.data( 'filter' ) || '';
+		$( '.ck-sg' ).removeClass( 'is-on' ).attr( 'aria-pressed', 'false' );
+		$( '.ck-card' ).removeClass( 'is-on' );
+		$btn.addClass( 'is-on' ).attr( 'aria-pressed', 'true' ).closest( '.ck-card' ).addClass( 'is-on' );
 
 		var shown = 0;
 		$( '#ckBody .ck-li' ).each( function () {
 			var $r = $( this ), keep;
 			var st = ( $r.attr( 'data-status' ) || '' ).toLowerCase();
+			var lk = ( $r.attr( 'data-link' ) || '' ).toLowerCase();
 			if ( f === '' )            { keep = true; }
 			else if ( f === 'cited' )  { keep = $r.attr( 'data-unused' ) === '0'; }
 			else if ( f === 'unused' ) { keep = $r.attr( 'data-unused' ) === '1'; }
-			else if ( f === 'broken' ) { keep = st === 'broken' || st === 'blocked'; }
+			else if ( f === 'broken' ) { keep = lk === 'broken' || lk === 'blocked'; }
 			else if ( f === 'empty' )  { keep = $r.attr( 'data-empty' ) === '1'; }
 			else                       { keep = st === f; }
 			$r.toggleClass( 'ck-row-hidden', ! keep );
 			if ( keep ) { shown++; }
 		} );
+		$( '#ckListTitle' ).text( $btn.data( 'title' ) || '' );
+		$( '#ckListCount' ).text( shown );
+		$( '#ckShowAll' ).prop( 'hidden', f === '' );
 		$( '#ckFooterCount' ).text( 'Showing ' + shown + ' reference' + ( shown === 1 ? '' : 's' ) );
-	} );
+	}
+
+	$( document ).on( 'click', '.ck-sg', function () { applyCardFilter( $( this ) ); } );
+	$( document ).on( 'click', '#ckShowAll', function () { applyCardFilter( $( '.ck-sg[data-filter=""]' ) ); } );
+
+	// Keep the cards in step with the list after deletes, removals and link checks.
+	window.ckUpdateCards = function () {
+		var $rows = $( '#ckBody .ck-li' );
+		var n = { total: $rows.length, cited: 0, unused: 0, links: 0, empty: 0 };
+		$rows.each( function () {
+			var $r = $( this ), lk = ( $r.attr( 'data-link' ) || '' ).toLowerCase();
+			if ( $r.attr( 'data-unused' ) === '1' ) n.unused++; else n.cited++;
+			if ( lk === 'broken' || lk === 'blocked' ) n.links++;
+			if ( $r.attr( 'data-empty' ) === '1' ) n.empty++;
+		} );
+		var fmt = function ( v ) { return Number( v ).toLocaleString(); };
+		$( '#ck-metric-total' ).text( fmt( n.total ) );
+		$( '#ck-metric-cited' ).text( fmt( n.cited ) );
+		$( '#ck-metric-unused' ).text( fmt( n.unused ) );
+		$( '#ck-metric-links' ).text( fmt( n.links ) );
+		$( '#ck-metric-empty' ).text( fmt( n.empty ) );
+		var $on = $( '.ck-sg.is-on' );
+		if ( $on.length ) applyCardFilter( $on );
+	};
 
 } )( jQuery );
 
@@ -411,17 +437,18 @@
 					var pc     = parseInt( $row.attr( 'data-posts' ) || '0', 10 );
 					if ( status === 'live' ) {
 						$cell.html( '<span class="ck-sc"><i class="ck-dot ck-dot--ok"></i>' + ( pc ? pc + ( pc === 1 ? ' post' : ' posts' ) : 'Link live' ) + '</span>' );
-						$row.attr( 'data-status', 'live' );
+						$row.attr( 'data-status', 'live' ).attr( 'data-link', 'live' );
 						$btn.text( 'Link resolves' );
 					} else {
 						$cell.html( '<span class="ck-sc"><i class="ck-dot ck-dot--warn"></i>Link dead</span>' );
-						$row.attr( 'data-status', 'broken' );
+						$row.attr( 'data-status', 'broken' ).attr( 'data-link', status === 'blocked' ? 'blocked' : 'broken' );
 						$btn.text( 'Link does not resolve' );
 					}
 					if ( resp.data.checked_at ) {
 						var d = new Date( String( resp.data.checked_at ).replace( ' ', 'T' ) );
 						$( '#ck-last-checked' ).text( 'Checked ' + d.toLocaleDateString( 'en-US', { month: 'short', day: 'numeric', year: 'numeric' } ) ).show();
 					}
+					if ( window.ckUpdateCards ) window.ckUpdateCards();
 				} else {
 					$btn.text( 'Check failed' );
 				}
