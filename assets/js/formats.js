@@ -22,6 +22,13 @@ wp.domReady( function () {
 	var SelectControl     = wp.components.SelectControl;
 	var PanelBody         = wp.components.PanelBody;
 
+	// Controls for modules that are switched off are left out; their tokens already in posts stay as they are.
+	var MODS     = window.citekitModules || {};
+	var ON_CITE  = MODS.references !== false;
+	var ON_TIP   = MODS.tooltips !== false;
+	var ON_FN    = MODS.footnotes !== false;
+	var ON_GLOSS = MODS.glossary !== false;
+
 	function getEditorDoc() {
 		var iframes = document.querySelectorAll( 'iframe' );
 		for ( var i = 0; i < iframes.length; i++ ) {
@@ -457,6 +464,9 @@ function resetCite() {
 					var citeSpan = e.target.closest( '.ck-cite-token' );
 					var tipSpan  = e.target.closest( '.ck-tip-token'  );
 					var fnSpan   = e.target.closest( '.ck-fn-token'   );
+					if ( ! ON_CITE ) citeSpan = null;
+					if ( ! ON_TIP )  tipSpan  = null;
+					if ( ! ON_FN )   fnSpan   = null;
 					if ( ! citeSpan && ! tipSpan && ! fnSpan ) return;
 
 					var blockWrapper = e.target.closest( '[data-block]' );
@@ -1168,6 +1178,7 @@ if ( citeSpan ) {
 			}
 
 			function renderGlossaryToggle() {
+				if ( ! ON_GLOSS ) return null;
 				var linked  = tipGlossary[0] && tipGlossaryId[0] > 0;
 				var editUrl = ( window.citekitAjax && window.citekitAjax.ajax_url )
 					? window.citekitAjax.ajax_url.replace( /admin-ajax\.php.*$/, 'admin.php?page=citekit-glossary&edit=' + tipGlossaryId[0] )
@@ -1206,9 +1217,9 @@ if ( citeSpan ) {
 
 				el( BlockControls, null,
 					el( ToolbarGroup, null,
-						el( ToolbarButton, { icon: iconCite,     label: citeFormTitle, isActive: showCite[0],     onClick: onCiteIconClick } ),
-						el( ToolbarButton, { icon: iconTooltip,  label: tipFormTitle,  isActive: showTooltip[0],  onClick: onTipIconClick  } ),
-						el( ToolbarButton, { icon: iconFootnote, label: fnFormTitle,   isActive: showFootnote[0], onClick: onFnIconClick   } )
+						ON_CITE && el( ToolbarButton, { icon: iconCite,     label: citeFormTitle, isActive: showCite[0],     onClick: onCiteIconClick } ),
+						ON_TIP  && el( ToolbarButton, { icon: iconTooltip,  label: tipFormTitle,  isActive: showTooltip[0],  onClick: onTipIconClick  } ),
+						ON_FN   && el( ToolbarButton, { icon: iconFootnote, label: fnFormTitle,   isActive: showFootnote[0], onClick: onFnIconClick   } )
 					),
 
 					showCite[0] && el( Popover, {
@@ -1284,7 +1295,7 @@ if ( citeSpan ) {
 
 				el( InspectorControls, null,
 
-el( PanelBody, {
+ON_CITE && el( PanelBody, {
 						title:     citeFormTitle,
 						className: 'ck-inspector-panel',
 						opened:    sidebarCiteOpen[0],
@@ -1495,7 +1506,7 @@ el( PanelBody, {
 						)
 					),
 
-					el( PanelBody, {
+					ON_TIP && el( PanelBody, {
 						title:     tipFormTitle,
 						className: 'ck-inspector-panel',
 						opened:    sidebarTipOpen[0],
@@ -1511,7 +1522,7 @@ el( PanelBody, {
 						)
 					),
 
-					el( PanelBody, {
+					ON_FN && el( PanelBody, {
 						title:     fnFormTitle,
 						className: 'ck-inspector-panel',
 						opened:    sidebarFnOpen[0],

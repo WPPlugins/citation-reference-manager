@@ -148,3 +148,64 @@ select.ck-as-inp{height:34px}
 .ck-as-paste-foot{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-top:8px}
 .ck-as-paste-foot .ck-as-hint{margin:0;font-size:13px;color:#3c434a}
 .ck-as-paste-foot .ck-as-btn{flex:none}
+
+/* ── Import references drawer ───────────────────────────── */
+.ck-imp-head{align-items:flex-start;padding:18px 22px 16px}
+.ck-imp-head-txt{min-width:0}
+.ck-imp-title{display:flex;align-items:center;gap:9px;font-size:17px;font-weight:650;color:#14203a}
+.ck-imp-title svg{width:20px;height:20px;color:#7b1e2b;flex:none}
+.ck-imp-sub{margin:6px 0 0;font-size:14px;line-height:1.5;color:#1d2327;max-width:46ch}
+.ck-imp-sub code,.ck-imp-chip{font-family:inherit}
+.ck-imp-sub code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;background:#f6f1f1;border:1px solid #e6dcdc;border-radius:3px;padding:1px 5px;color:#5c1620}
+
+.ck-imp-body{padding:20px 22px 22px}
+.ck-imp-sec{margin:0 0 18px}
+.ck-imp-lbl{font-size:13.5px;font-weight:600;color:#1d2327;margin:0 0 8px}
+
+.ck-imp-chips{display:flex;flex-wrap:wrap;gap:6px}
+.ck-imp-chip{
+	padding:7px 13px;border:1px solid #c3c4c7;border-radius:999px;background:#fff;cursor:pointer;
+	font-size:13.5px;font-weight:500;line-height:1.2;color:#1d2327;
+	transition:border-color .12s ease,background .12s ease,color .12s ease;
+}
+.ck-imp-chip:hover{border-color:#7b1e2b;color:#7b1e2b}
+.ck-imp-chip.on{background:#7b1e2b;border-color:#7b1e2b;color:#fff}
+.ck-imp-chip:focus-visible{outline:2px solid #7b1e2b;outline-offset:2px}
+
+.ck-imp-drop{
+	position:relative;display:flex;align-items:center;gap:14px;
+	padding:16px 18px;border:1.5px dashed #c3c4c7;border-radius:6px;background:#fbfbfc;cursor:pointer;
+	transition:border-color .12s ease,background .12s ease;
+}
+.ck-imp-drop:hover,.ck-imp-drop.is-over{border-color:#7b1e2b;background:#f6f1f1}
+.ck-imp-drop.has-file{border-style:solid;border-color:#7b1e2b;background:#fff}
+.ck-imp-file{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.ck-imp-drop:focus-within{outline:2px solid #7b1e2b;outline-offset:2px}
+.ck-imp-drop-ico{width:40px;height:40px;flex:none;display:grid;place-items:center;border-radius:6px;background:#f6f1f1;border:1px solid #e6dcdc;color:#7b1e2b}
+.ck-imp-drop-ico svg{width:22px;height:22px}
+.ck-imp-drop-txt{display:flex;flex-direction:column;gap:2px;font-size:14px;line-height:1.45;color:#1d2327}
+.ck-imp-drop-txt strong{color:#7b1e2b;font-weight:600;word-break:break-all}
+.ck-imp-drop-types{font-size:13px;color:#3c434a}
+
+.ck-imp-or{display:flex;align-items:center;gap:12px;margin:2px 0 14px;font-size:13px;font-weight:600;color:#3c434a}
+.ck-imp-or::before,.ck-imp-or::after{content:"";flex:1;height:1px;background:#e3e4e6}
+
+.ck-as-drawer textarea.ck-imp-text{min-height:220px;padding:12px 14px;border-radius:6px;font-size:13px;line-height:1.6}
+.ck-as-drawer textarea.ck-imp-text::placeholder{color:#646970}
+
+.ck-imp-status{margin:0;padding:12px 14px;border-radius:6px;background:#f0f6f0;border:1px solid #c6e6cb;color:#14532d;font-size:13.5px;line-height:1.55}
+.ck-imp-status.is-err{background:#fcf0f0;border-color:#f0c6c6;color:#7a1c1c}
+.ck-imp-run{min-width:96px}
+.ck-imp-hint{margin:10px 0 0;font-size:13.5px;line-height:1.55;color:#1d2327}
+.ck-imp-hint code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;background:#f6f1f1;border:1px solid #e6dcdc;border-radius:3px;padding:1px 5px;color:#5c1620}
+.ck-imp-hint a{color:#7b1e2b;font-weight:600}
+.ck-imp-status p{margin:0}
+.ck-imp-status p+p,.ck-imp-status .ck-imp-prob-head+ul+p{margin-top:8px}
+.ck-imp-sum{font-weight:600}
+.ck-imp-note{color:#1d2327}
+.ck-imp-prob-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:10px 0 6px;font-weight:600}
+.ck-imp-copy{font:inherit;font-size:12.5px;font-weight:600;padding:3px 10px;border-radius:4px;border:1px solid currentColor;background:#fff;color:inherit;cursor:pointer}
+.ck-imp-copy:focus-visible{outline:2px solid #7b1e2b;outline-offset:2px}
+.ck-imp-probs{margin:0 0 4px;padding:0 0 0 18px;max-height:240px;overflow:auto}
+.ck-imp-probs li{margin:0 0 4px;word-break:break-word}
+.ck-imp-status .ck-imp-probs+p{margin-top:10px}

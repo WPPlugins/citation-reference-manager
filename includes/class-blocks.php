@@ -15,10 +15,25 @@ final class CiteKit_Blocks {
 		add_action( 'init',                        [ $this, 'register_blocks'         ] );
 		add_action( 'enqueue_block_editor_assets', [ $this, 'enqueue_format_assets'   ] );
 		add_filter( 'allowed_block_types_all',     [ $this, 'filter_allowed_blocks'   ], 10, 2 );
-		add_action( 'rest_api_init',               [ $this, 'register_rest_routes'    ] );
-		add_action( 'enqueue_block_editor_assets', [ $this, 'glossary_editor_data'    ] );
+		if ( CiteKit_Modules::on( 'references' ) ) {
+			add_action( 'rest_api_init',               [ $this, 'register_rest_routes' ] );
+		}
+		if ( CiteKit_Modules::on( 'glossary' ) ) {
+			add_action( 'enqueue_block_editor_assets', [ $this, 'glossary_editor_data' ] );
+		}
 
 		add_filter( 'render_block', [ $this, 'process_token_spans' ], 10, 2 );
+	}
+
+	/**
+	 * A block whose module is off still renders and can still be edited where it already is,
+	 * but no longer appears in the inserter.
+	 */
+	private function block_args( string $module, array $args ): array {
+		if ( ! CiteKit_Modules::on( $module ) ) {
+			$args['supports'] = [ 'html' => false, 'multiple' => false, 'inserter' => false ];
+		}
+		return $args;
 	}
 
 	public function register_blocks(): void {
@@ -47,10 +62,10 @@ final class CiteKit_Blocks {
 			filemtime( $this->dir . 'blocks/bibliography/editor.js' ),
 			true
 		);
-		register_block_type( $this->dir . 'blocks/bibliography/block.json', [
+		register_block_type( $this->dir . 'blocks/bibliography/block.json', $this->block_args( 'references', [
 			'render_callback' => [ $this, 'render_block_bibliography' ],
 			'editor_style'    => 'citekit-blocks-editor',
-		] );
+		] ) );
 
 		wp_register_script(
 			'citekit-block-footnotes-editor',
@@ -59,10 +74,10 @@ final class CiteKit_Blocks {
 			filemtime( $this->dir . 'blocks/footnotes/editor.js' ),
 			true
 		);
-		register_block_type( $this->dir . 'blocks/footnotes/block.json', [
+		register_block_type( $this->dir . 'blocks/footnotes/block.json', $this->block_args( 'footnotes', [
 			'render_callback' => [ $this, 'render_block_footnotes' ],
 			'editor_style'    => 'citekit-blocks-editor',
-		] );
+		] ) );
 
 		wp_register_script(
 			'citekit-block-glossary-editor',
@@ -71,10 +86,10 @@ final class CiteKit_Blocks {
 			filemtime( $this->dir . 'blocks/glossary/editor.js' ),
 			true
 		);
-		register_block_type( $this->dir . 'blocks/glossary/block.json', [
+		register_block_type( $this->dir . 'blocks/glossary/block.json', $this->block_args( 'glossary', [
 			'render_callback' => [ $this, 'render_block_glossary' ],
 			'editor_style'    => 'citekit-blocks-editor',
-		] );
+		] ) );
 	}
 
 	public function glossary_editor_data(): void {
@@ -134,8 +149,10 @@ final class CiteKit_Blocks {
 	}
 
 	public function enqueue_format_assets(): void {
-		if ( ! $this->editor_is_supported() ) return;
+		if ( ! $this->editor_is_supported() || ! CiteKit_Manager::editor_modules_on() ) return;
+		$refs = CiteKit_Modules::on( 'references' );
 
+		if ( $refs ) {
 		wp_enqueue_style(
 			'citekit-add-source',
 			$this->url . 'assets/css/add-source.css',
@@ -150,12 +167,12 @@ final class CiteKit_Blocks {
 			true
 		);
 		wp_localize_script( 'citekit-add-source', 'citekitAddSource', $this->manager->add_source_config() );
+		}
 
 		wp_enqueue_script(
 			'citekit-formats',
 			$this->url . 'assets/js/formats.js',
-			[
-				'citekit-add-source',
+			array_merge( $refs ? [ 'citekit-add-source' ] : [], [
 				'wp-dom-ready',
 				'wp-hooks',
 				'wp-compose',
@@ -166,7 +183,7 @@ final class CiteKit_Blocks {
 				'wp-i18n',
 				'wp-api-fetch',
 				'wp-rich-text',
-			],
+			] ),
 			filemtime( $this->dir . 'assets/js/formats.js' ),
 			true
 		);
@@ -177,6 +194,17 @@ final class CiteKit_Blocks {
 			'premium'           => CiteKit_Manager::licensed(),
 			'bibTitle'          => $this->manager->site_heading( $this->manager->default_style() ),
 		] );
+		// The editor controls follow the modules that are switched on.
+		wp_add_inline_script(
+			'citekit-formats',
+			'window.citekitModules = ' . wp_json_encode( [
+				'references' => $refs,
+				'footnotes'  => CiteKit_Modules::on( 'footnotes' ),
+				'tooltips'   => CiteKit_Modules::on( 'tooltips' ),
+				'glossary'   => CiteKit_Modules::on( 'glossary' ),
+			] ) . ';',
+			'before'
+		);
 		// Source types, their fields and labels for the citation form.
 		wp_add_inline_script(
 			'citekit-formats',
@@ -186,7 +214,7 @@ final class CiteKit_Blocks {
 			'before'
 		);
 
-		if ( CiteKit_Manager::licensed() ) {
+		if ( $refs && CiteKit_Manager::licensed() ) {
 		wp_enqueue_script(
 			'citekit-doc-panel',
 			$this->url . 'assets/js/document-panel.js',

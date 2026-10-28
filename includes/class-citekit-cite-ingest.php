@@ -7,9 +7,15 @@ final class CiteKit_Cite_Ingest {
 	const FINGERPRINT_META = '_citekit_ingest_fingerprints';
 
 	private CiteKit_Manager $manager;
+	private static ?self $current = null;
+
+	public static function current(): ?self {
+		return self::$current;
+	}
 
 	public function __construct( CiteKit_Manager $manager ) {
 		$this->manager = $manager;
+		self::$current = $this;
 
 		add_action( 'save_post', [ $this, 'ingest_post' ], 20, 3 );
 		add_action( 'admin_notices', [ $this, 'render_notices' ] );
@@ -170,6 +176,150 @@ final class CiteKit_Cite_Ingest {
 		else            delete_post_meta( $post_id, self::NOTICE_META );
 	}
 
+	/**
+	 * Adds the references carried by pasted [cite] shortcodes straight to the library, without a post.
+	 * Works like saving a post that contains them: a reference already in the library is kept as it is
+	 * (an empty one is filled in), and a source the library already has under another id, by DOI,
+	 * PubMed ID or ISBN, is not added twice.
+	 *
+	 * @return array{imported:int, duplicates:int, problems:string[], capped:bool, found:int}
+	 */
+	public function import_text( string $text ): array {
+		$out = [ 'imported' => 0, 'duplicates' => 0, 'problems' => [], 'capped' => false, 'found' => 0 ];
+
+		foreach ( self::import_candidates( $text ) as $cand ) {
+			$out['found']++;
+			$attrs = $cand['attrs'];
+			if ( ! is_array( $attrs ) ) {
+				$out['problems'][] = self::snippet( $cand['raw'] ) . ': this shortcode could not be read. Check that every value is in matching quotes.';
+				continue;
+			}
+			if ( count( $attrs ) <= 1 ) {
+				$out['problems'][] = ( isset( $attrs['id'] ) ? trim( (string) $attrs['id'] ) : self::snippet( $cand['raw'] ) ) . ': this shortcode has no source details to import, only an id.';
+				continue;
+			}
+			$id     = isset( $attrs['id'] ) ? trim( (string) $attrs['id'] ) : '';
+			$result = CiteKit_Reference_Schema::normalize( $attrs, 'shortcode' );
+			$ref    = $result['reference'];
+			$label  = $id !== '' ? $id : (string) ( $attrs['title'] ?? 'A shortcode with no id' );
+
+			// An id the library already has keeps its stored details; an empty one is filled in.
+			$existing = $id !== '' ? $this->find_reference( $id ) : null;
+			if ( $existing && ! $this->is_placeholder( $existing ) ) {
+				$out['duplicates']++;
+				continue;
+			}
+			if ( $result['errors'] ) {
+				$out['problems'][] = $label . ': ' . implode( ' ', array_map( static fn( $e ) => $e['message'], $result['errors'] ) );
+				continue;
+			}
+			if ( $existing ) {
+				if ( $this->fill_placeholder( $id, $ref ) ) {
+					$out['imported']++;
+				} else {
+					$out['problems'][] = $label . ': the reference could not be saved.';
+				}
+				continue;
+			}
+			if ( strlen( $id ) > 150 ) {
+				$out['problems'][] = sprintf( '%s: the id is %d characters long; ids can be up to 150.', substr( $id, 0, 40 ) . '…', strlen( $id ) );
+				continue;
+			}
+
+
+			if ( $this->find_by_strong_identifier( $ref ) ) {
+				$out['duplicates']++;
+				continue;
+			}
+
+			$row = CiteKit_Reference_Schema::to_storage( $ref );
+			if ( trim( (string) ( $row['title'] ?? '' ) ) === '' && trim( (string) ( $row['author'] ?? '' ) ) === '' ) {
+				$out['problems'][] = $label . ': no title or author, so it was not added.';
+				continue;
+			}
+			if ( $id !== '' ) {
+				$row['uuid'] = $id;
+			}
+			if ( $this->manager->insert_imported_reference( $row ) === '' ) {
+				$out['capped'] = true;
+				break;
+			}
+			$out['imported']++;
+		}
+
+		return $out;
+	}
+
+	/**
+	 * Every [cite] in pasted text, read with quotes respected, so a value such as
+	 * title="Study [Revised Edition]" stays whole. Unlike a post, pasted text never passes
+	 * through WordPress's shortcode parser, which stops at the first "]".
+	 *
+	 * @return array<int, array{raw:string, attrs:?array}>
+	 */
+	public static function import_candidates( string $text ): array {
+		$text = self::unlink_urls( $text );
+		$out  = [];
+		$len  = strlen( $text );
+		$pos = 0;
+		while ( false !== ( $start = stripos( $text, '[cite', $pos ) ) ) {
+			$after = $start + 5;
+			if ( $after < $len && ! preg_match( '/[\s\]\/]/', $text[ $after ] ) ) { $pos = $after; continue; }
+			$quote = '';
+			$end   = -1;
+			$inner = '';
+			for ( $i = $after; $i < $len; $i++ ) {
+				$c = $text[ $i ];
+				// The next [cite starts here, so this one was never closed (often an unmatched quote).
+				if ( $c === '[' && preg_match( '/\G\[cite[\s\]\/]/i', $text, $mm, 0, $i ) ) break;
+				if ( $quote !== '' ) {
+					if ( $c === '\\' && $i + 1 < $len && ( $text[ $i + 1 ] === '"' || $text[ $i + 1 ] === "'" ) ) {
+						// shortcode_parse_atts has no escapes; carry an escaped quote as an entity.
+						$inner .= $text[ ++$i ] === '"' ? '&quot;' : '&#039;';
+						continue;
+					}
+					if ( $c === $quote ) $quote = '';
+					$inner .= $c;
+					continue;
+				}
+				if ( $c === '"' || $c === "'" ) { $quote = $c; $inner .= $c; continue; }
+				if ( $c === ']' ) { $end = $i; break; }
+				$inner .= $c;
+			}
+			if ( $end < 0 ) {
+				$stop  = $i < $len ? $i : $len;
+				$out[] = [ 'raw' => substr( $text, $start, $stop - $start ), 'attrs' => null ];
+				$pos   = max( $stop, $after );
+				continue;
+			}
+			$attrs = shortcode_parse_atts( self::clean_attr_string( $inner ) );
+			if ( is_array( $attrs ) ) {
+				foreach ( $attrs as $k => $v ) {
+					if ( is_string( $v ) ) $attrs[ $k ] = html_entity_decode( $v, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+				}
+			}
+			$out[] = [ 'raw' => substr( $text, $start, $end - $start + 1 ), 'attrs' => is_array( $attrs ) ? $attrs : null ];
+			$pos   = $end + 1;
+		}
+		return $out;
+	}
+
+	private static function unlink_urls( string $content ): string {
+		return (string) preg_replace_callback(
+			'#<a\b[^>]*>(.*?)</a>#is',
+			static function ( $m ) {
+				$text = html_entity_decode( wp_strip_all_tags( $m[1] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+				return preg_match( '#^\s*https?://#i', $text ) ? $text : $m[0];
+			},
+			$content
+		);
+	}
+
+	private static function snippet( string $raw ): string {
+		$raw = trim( preg_replace( '/\s+/', ' ', $raw ) );
+		return mb_strlen( $raw ) > 60 ? mb_substr( $raw, 0, 57 ) . '…' : $raw;
+	}
+
 	public static function extract_payloads( string $content ): array {
 		if ( strpos( $content, '[cite' ) === false ) return [];
 
@@ -180,14 +330,7 @@ final class CiteKit_Cite_Ingest {
 		// The visual editor links pasted URLs, and its link can swallow the closing "] of the
 		// shortcode (url="https://…"] becomes <a href="https://…&quot;]">https://…"]</a>).
 		// Put a link whose text is a URL back to that plain text before reading citations.
-		$content = preg_replace_callback(
-			'#<a\b[^>]*>(.*?)</a>#is',
-			static function ( $m ) {
-				$text = html_entity_decode( wp_strip_all_tags( $m[1] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
-				return preg_match( '#^\s*https?://#i', $text ) ? $text : $m[0];
-			},
-			$content
-		);
+		$content = self::unlink_urls( $content );
 
 		$out = [];
 		if ( ! preg_match_all( '/\[cite(?=[\s\]\/])([^\]]*)\]/is', $content, $m ) ) return [];

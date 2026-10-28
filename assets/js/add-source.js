@@ -82,7 +82,7 @@
 		}
 
 		/* Names, returned as "Family, Given; Family, Given" with the author type. */
-		function isInitials( t ) { return /^(?:[A-ZÀ-Þ][a-z]?\.?[\s-]*){1,4}$/.test( t.trim() ) && /[A-Z]/.test( t ); }
+		function isInitials( t ) { return /^(?:[A-ZÀ-Þ](?:[a-z]?\.)?[\s-]*){1,4}$/.test( t.trim() ) && /[A-Z]/.test( t ); }
 		function isGiven( t ) {
 			t = t.trim();
 			return isInitials( t ) || /^[A-ZÀ-Þ][a-zß-ÿ'’-]+(?:\s+(?:[A-ZÀ-Þ]\.|[A-ZÀ-Þ][a-zß-ÿ'’-]+))*$/.test( t );
@@ -574,7 +574,7 @@
 					'<label class="ck-as-lbl" for="ck-as-paste">Paste a reference, link, DOI or ISBN</label>' +
 					'<textarea id="ck-as-paste" class="ck-as-inp ck-as-paste" data-paste-input rows="4" placeholder="Smith, J. (2020). Sleep and memory in adults. Journal of Sleep Research, 29(3), 45\u201367. https://doi.org/10.1111/jsr.12345"></textarea>' +
 					'<div class="ck-as-paste-foot">' +
-						'<span class="ck-as-hint">APA, MLA, Chicago, Harvard, IEEE, Vancouver or ABNT. The details fill in below for you to check.</span>' +
+						'<span class="ck-as-hint">APA, MLA, Chicago, Harvard, IEEE or Vancouver. The details fill in below for you to check.</span>' +
 						'<button type="button" class="ck-as-btn ck-as-btn-dark" data-paste-read>Fill in details</button>' +
 					'</div>' +
 				'</div>' +

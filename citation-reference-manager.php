@@ -4,7 +4,7 @@
  * Plugin Name:       Reference Manager for WordPress with Footnotes, Citations, Bibliographies, Tooltips and Glossary
  * Plugin URI:        https://citekit.com
  * Description:       Manage references, sources, and glossary terms in one place, with inline citations, footnotes, tooltip notes, and auto-generated bibliographies (APA, MLA, Chicago, Harvard, IEEE, Vancouver, AMA, Nature, Web-Native).
- * Version:           4.4.7
+ * Version:           4.4.8
  * Author:            writerspress
  * Author URI:        https://profiles.wordpress.org/writerspress/
  * Requires at least: 6.3
@@ -92,10 +92,21 @@ if ( function_exists( 'crm_fs' ) ) {
             '',
             true
         );
+        delete_metadata(
+            'user',
+            0,
+            'citekit_hide_cta_card',
+            '',
+            true
+        );
         delete_option( 'citekit_glossary_db_version' );
         delete_option( 'citekit_glossary_schema' );
         delete_option( 'citekit_glossary_page' );
         delete_option( 'citekit_db_version' );
+        delete_option( 'citekit_count_snapshot' );
+        delete_option( 'citekit_setup_steps' );
+        delete_option( 'citekit_modules' );
+        delete_option( 'citekit_modules_choice_pending' );
         delete_option( 'citekit_bib_style' );
         delete_option( 'citekit_style_default_checked' );
         delete_option( 'citekit_bib_title' );
@@ -135,6 +146,7 @@ if ( function_exists( 'crm_fs' ) ) {
     add_filter( 'citekit_is_premium', 'citekit_license_active' );
     add_filter( 'citekit_sync_enabled', 'citekit_license_active' );
     require_once __DIR__ . '/includes/trait-citekit-formatting.php';
+    require_once __DIR__ . '/includes/class-citekit-modules.php';
     final class CiteKit_Manager {
         use CiteKit_Formatting;
         private const TABLE = 'citekit_citations';
@@ -245,48 +257,64 @@ if ( function_exists( 'crm_fs' ) ) {
             add_filter( 'the_content', [$this, 'assets_for_content'], 999 );
             add_action( 'init', [$this, 'register_style_meta'] );
             add_filter( 'the_content', [$this, 'merge_author_date_cites'], 99 );
-            add_action( 'init', [$this, 'maybe_add_owner_column'], 5 );
-            add_action(
-                'deleted_user',
-                [$this, 'reassign_reference_owner'],
-                10,
-                2
-            );
             add_action( 'admin_init', [$this, 'redirect_disabled_pricing'] );
             add_action( 'admin_enqueue_scripts', [$this, 'enqueue_admin'] );
             add_filter( 'admin_body_class', [$this, 'admin_body_class'] );
             register_activation_hook( __FILE__, [$this, 'activate'] );
-            add_action(
-                'save_post',
-                [$this, 'process_post'],
-                10,
-                3
-            );
-            add_action( 'admin_init', [$this, 'maybe_repair_cite_tags'], 20 );
-            add_action(
-                'post_updated',
-                [$this, 'on_post_updated'],
-                10,
-                3
-            );
-            add_action( 'add_meta_boxes', [$this, 'add_meta_box'] );
-            add_action( 'save_post', [$this, 'save_meta_box'], 50 );
-            add_action( 'wp_ajax_citekit_check_citation_id', [$this, 'ajax_check_citation_id'] );
-            add_action( 'delete_post', [$this, 'remember_citations'] );
-            add_action( 'trash_post', [$this, 'remember_citations'] );
-            add_action( 'deleted_post', [$this, 'on_post_deleted'] );
-            add_action( 'trashed_post', [$this, 'on_post_trashed'] );
-            add_action( 'untrash_post', [$this, 'on_post_untrashed'] );
-            add_action( 'wp_ajax_citekit_used_in', [$this, 'ajax_used_in'] );
-            add_action( 'wp_ajax_citekit_cleanup_unused', [$this, 'ajax_cleanup_unused'] );
-            add_action( 'wp_ajax_citekit_check_links_run', [$this, 'ajax_check_links_run'] );
-            add_action( 'wp_ajax_citekit_add_reference', [$this, 'ajax_add_reference'] );
-            add_action( 'wp_ajax_citekit_delete_reference', [$this, 'ajax_delete_reference'] );
-            add_action( 'wp_ajax_citekit_remove_from_post', [$this, 'ajax_remove_from_post'] );
-            add_action( 'wp_ajax_citekit_check_links_batch', [$this, 'ajax_check_links_batch'] );
-            add_action( 'wp_ajax_citekit_recalculate_counts', [$this, 'ajax_recalculate_counts'] );
-            add_action( 'admin_post_citekit_create_example_post', [$this, 'create_example_post'] );
-            add_action( 'wp_ajax_citekit_save_citation', [$this, 'ajax_save_citation'] );
+            add_action( 'admin_init', ['CiteKit_Modules', 'maybe_migrate'], 1 );
+            add_action( 'citekit_module_enabled', [$this, 'on_module_enabled'] );
+            // Library upkeep, save-time processing and Library requests: only while References is on.
+            if ( CiteKit_Modules::on( 'references' ) ) {
+                add_action( 'init', [$this, 'maybe_add_owner_column'], 5 );
+                add_action(
+                    'deleted_user',
+                    [$this, 'reassign_reference_owner'],
+                    10,
+                    2
+                );
+                add_action(
+                    'save_post',
+                    [$this, 'process_post'],
+                    10,
+                    3
+                );
+                add_action( 'admin_init', [$this, 'maybe_repair_cite_tags'], 20 );
+                add_action(
+                    'post_updated',
+                    [$this, 'on_post_updated'],
+                    10,
+                    3
+                );
+                add_action( 'add_meta_boxes', [$this, 'add_meta_box'] );
+                add_action( 'save_post', [$this, 'save_meta_box'], 50 );
+                add_action( 'wp_ajax_citekit_check_citation_id', [$this, 'ajax_check_citation_id'] );
+                add_action( 'delete_post', [$this, 'remember_citations'] );
+                add_action( 'trash_post', [$this, 'remember_citations'] );
+                add_action( 'deleted_post', [$this, 'on_post_deleted'] );
+                add_action( 'trashed_post', [$this, 'on_post_trashed'] );
+                add_action( 'untrash_post', [$this, 'on_post_untrashed'] );
+                add_action( 'save_post', [$this, 'maybe_forget_counts'], 1 );
+                add_action( 'trashed_post', [$this, 'maybe_forget_counts'], 1 );
+                add_action( 'untrashed_post', [$this, 'maybe_forget_counts'], 1 );
+                add_action( 'deleted_post', [$this, 'maybe_forget_counts'], 1 );
+                add_action(
+                    'transition_post_status',
+                    [$this, 'forget_counts_on_status'],
+                    10,
+                    3
+                );
+                add_action( 'wp_ajax_citekit_used_in', [$this, 'ajax_used_in'] );
+                add_action( 'wp_ajax_citekit_cleanup_unused', [$this, 'ajax_cleanup_unused'] );
+                add_action( 'wp_ajax_citekit_check_links_run', [$this, 'ajax_check_links_run'] );
+                add_action( 'wp_ajax_citekit_add_reference', [$this, 'ajax_add_reference'] );
+                add_action( 'wp_ajax_citekit_delete_reference', [$this, 'ajax_delete_reference'] );
+                add_action( 'wp_ajax_citekit_remove_from_post', [$this, 'ajax_remove_from_post'] );
+                add_action( 'wp_ajax_citekit_check_links_batch', [$this, 'ajax_check_links_batch'] );
+                add_action( 'wp_ajax_citekit_recalculate_counts', [$this, 'ajax_recalculate_counts'] );
+                add_action( 'wp_ajax_citekit_lib_reference', [$this, 'ajax_lib_reference'] );
+                add_action( 'admin_post_citekit_create_example_post', [$this, 'create_example_post'] );
+                add_action( 'wp_ajax_citekit_save_citation', [$this, 'ajax_save_citation'] );
+            }
             add_action( 'admin_menu', [$this, 'add_library_menu'] );
             add_action( 'admin_menu', [$this, 'order_library_menu'], 999 );
             add_action( 'admin_init', [$this, 'register_settings'] );
@@ -551,16 +579,26 @@ if ( function_exists( 'crm_fs' ) ) {
         }
 
         public function plugin_action_links( array $links ) : array {
-            $custom = ['<a href="' . admin_url( 'admin.php?page=citekit-getting-started' ) . '">Getting Started</a>', '<a href="' . admin_url( 'admin.php?page=citekit-settings' ) . '">Settings</a>'];
+            $custom = ['<a href="' . admin_url( 'admin.php?page=citekit-getting-started' ) . '">Getting Started</a>', '<a href="' . admin_url( 'admin.php?page=citekit-settings' ) . '">Settings</a>', '<a href="' . admin_url( 'admin.php?page=citekit-modules' ) . '">Modules</a>'];
             return array_merge( $custom, $links );
         }
 
         private const DB_VERSION = '4.4.2';
 
-        public const VERSION = '4.4.7';
+        public const VERSION = '4.4.8';
 
         public function activate() : void {
+            CiteKit_Modules::on_activate( $this->has_existing_references() );
             $this->maybe_upgrade_db();
+        }
+
+        /** Posts may have gained or lost citations while References was off, so the counts start fresh. */
+        public function on_module_enabled( string $id ) : void {
+            if ( 'references' !== $id ) {
+                return;
+            }
+            delete_option( self::COUNTS_OPTION );
+            $this->recalculate_all_post_counts();
         }
 
         public function maybe_upgrade_db() : void {
@@ -790,6 +828,116 @@ if ( function_exists( 'crm_fs' ) ) {
             }
             $this->cited_anywhere = $anywhere;
             $this->published_citing = $pub_posts;
+            update_option( self::COUNTS_OPTION, [
+                'version'   => self::VERSION,
+                'types'     => $this->count_types_key(),
+                'time'      => time(),
+                'published' => $pub_posts,
+                'anywhere'  => array_map( 'strval', array_keys( $anywhere ) ),
+                'posts'     => $ids,
+            ], false );
+        }
+
+        /** The result of the last full recount, reused by the Library until a citing post changes. */
+        private const COUNTS_OPTION = 'citekit_count_snapshot';
+
+        /** A saved recount older than this is redone, in case a post changed without WordPress noticing. */
+        private const COUNTS_MAX_AGE = DAY_IN_SECONDS;
+
+        private function count_types_key() : string {
+            return md5( implode( ',', $this->post_types() ) . '|' . implode( ',', $this->countable_post_types() ) );
+        }
+
+        /** Loads the counts from the last recount, or recounts when they may be out of date. */
+        private function load_post_counts() : void {
+            $snap = get_option( self::COUNTS_OPTION );
+            if ( is_array( $snap ) && ($snap['version'] ?? '') === self::VERSION && ($snap['types'] ?? '') === $this->count_types_key() && time() - (int) ($snap['time'] ?? 0) < self::COUNTS_MAX_AGE && isset( $snap['published'], $snap['anywhere'] ) ) {
+                $this->cited_anywhere = array_fill_keys( array_map( 'strval', (array) $snap['anywhere'] ), true );
+                $this->published_citing = (int) $snap['published'];
+                return;
+            }
+            $this->recalculate_all_post_counts();
+        }
+
+        /**
+         * Published posts that show a bibliography, by shortcode or block. Only posts that cite
+         * something can have one, so this looks among the posts the last recount found.
+         */
+        /**
+         * Which Getting Started steps are done. A finished step is stored and never checked again,
+         * and each check stops at the first match.
+         */
+        private function setup_steps() : array {
+            $done = get_option( 'citekit_setup_steps', [] );
+            $done = ( is_array( $done ) ? $done : [] );
+            if ( !empty( $done['source'] ) && !empty( $done['cited'] ) && !empty( $done['bib'] ) ) {
+                return $done;
+            }
+            global $wpdb;
+            $t = $wpdb->prefix . self::TABLE;
+            $was = $done;
+            if ( empty( $done['source'] ) ) {
+                $done['source'] = (bool) $wpdb->get_var( "SELECT 1 FROM `{$t}` LIMIT 1" );
+            }
+            if ( !empty( $done['source'] ) && empty( $done['cited'] ) ) {
+                $done['cited'] = (bool) $wpdb->get_var( "SELECT 1 FROM `{$t}` WHERE post_count > 0 LIMIT 1" );
+            }
+            if ( !empty( $done['cited'] ) && empty( $done['bib'] ) ) {
+                $this->load_post_counts();
+                $snap = get_option( self::COUNTS_OPTION );
+                $ids = ( is_array( $snap ) ? array_values( array_filter( array_map( 'intval', (array) ($snap['posts'] ?? []) ) ) ) : [] );
+                foreach ( array_chunk( $ids, 500 ) as $chunk ) {
+                    $in = implode( ',', $chunk );
+                    // phpcs:ignore WordPress.DB.DirectDatabaseQuery
+                    if ( $wpdb->get_var( "SELECT 1 FROM {$wpdb->posts} WHERE ID IN({$in}) AND post_status = 'publish'\n\t\t\t\t  AND ( post_content LIKE '%[bibliography%' OR post_content LIKE '%wp:citekit/bibliography%' ) LIMIT 1" ) ) {
+                        $done['bib'] = true;
+                        break;
+                    }
+                }
+            }
+            $done = array_map( 'boolval', array_merge( [
+                'source' => false,
+                'cited'  => false,
+                'bib'    => false,
+            ], $done ) );
+            if ( $done !== $was ) {
+                update_option( 'citekit_setup_steps', $done, false );
+            }
+            return $done;
+        }
+
+        public function forget_counts() : void {
+            delete_option( self::COUNTS_OPTION );
+        }
+
+        /** A post that cites something, or used to, changed: the next Library visit recounts. */
+        public function maybe_forget_counts( $post_id ) : void {
+            $post_id = (int) $post_id;
+            if ( !$post_id || wp_is_post_revision( $post_id ) || wp_is_post_autosave( $post_id ) ) {
+                return;
+            }
+            $snap = get_option( self::COUNTS_OPTION );
+            if ( !is_array( $snap ) ) {
+                return;
+            }
+            if ( in_array( $post_id, array_map( 'intval', (array) ($snap['posts'] ?? []) ), true ) ) {
+                $this->forget_counts();
+                return;
+            }
+            $post = get_post( $post_id );
+            if ( $post && $this->has_cite_markers( (string) $post->post_content ) ) {
+                $this->forget_counts();
+            }
+        }
+
+        public function forget_counts_on_status( $new, $old, $post ) : void {
+            if ( $new !== $old && $post instanceof WP_Post ) {
+                $this->maybe_forget_counts( $post->ID );
+            }
+        }
+
+        private function has_cite_markers( string $html ) : bool {
+            return strpos( $html, '[cite ' ) !== false || strpos( $html, 'ck-cite-token' ) !== false || strpos( $html, '"citationId":' ) !== false;
         }
 
         /** References a post cites, noted just before it is trashed or deleted. */
@@ -846,6 +994,61 @@ if ( function_exists( 'crm_fs' ) ) {
                 }
                 $this->update_post_count( $uuid );
             }
+        }
+
+        /** The details panel of one reference in the Reference Library. */
+        public function ajax_lib_reference() : void {
+            check_ajax_referer( 'citekit_lib_nonce', 'nonce' );
+            if ( !current_user_can( 'manage_options' ) ) {
+                wp_send_json_error();
+            }
+            $uuid = sanitize_text_field( wp_unslash( $_POST['uuid'] ?? '' ) );
+            $data = ( $uuid !== '' ? $this->library_panel( $uuid ) : null );
+            if ( !$data ) {
+                wp_send_json_error( [
+                    'message' => __( 'This reference is no longer in the library.', 'citation-reference-manager' ),
+                ] );
+            }
+            wp_send_json_success( $data );
+        }
+
+        /** The request that saves edits made in the Reference Library, when editing there is available. */
+        private function library_save_action() : string {
+            return ( (bool) apply_filters( 'citekit_is_premium', false ) ? (string) apply_filters( 'citekit_library_save_action', '' ) : '' );
+        }
+
+        /** Whether references can be edited in the Reference Library. */
+        public function library_editable() : bool {
+            return $this->library_save_action() !== '';
+        }
+
+        /**
+         * What the Library's details panel shows for a reference: its fields (read-only unless
+         * the Library can edit), how it is used, and its link status.
+         */
+        public function library_panel( string $uuid ) : ?array {
+            global $wpdb;
+            $t = $wpdb->prefix . self::TABLE;
+            $r = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM `{$t}` WHERE uuid = %s", $uuid ) );
+            if ( !$r ) {
+                return null;
+            }
+            $editable = $this->library_editable();
+            $posts = (int) ($r->post_count ?? 0);
+            return [
+                'uuid'       => (string) $r->uuid,
+                'title'      => (string) ($r->title ?? ''),
+                'author'     => (string) ($r->author ?? ''),
+                'year'       => (string) ($r->year ?? ''),
+                'url'        => (string) ($r->url ?? ''),
+                'empty'      => !$r->title && !$r->author && !$r->year && !$r->url,
+                'posts'      => $posts,
+                'link'       => (string) ($r->link_status ?? ''),
+                'checked_at' => (string) ($r->link_checked_at ?? ''),
+                'editable'   => $editable,
+                'save'       => $this->library_save_action(),
+                'html'       => $this->reference_form_html( $r, (string) $r->uuid, !$editable ),
+            ];
         }
 
         public function ajax_recalculate_counts() : void {
@@ -958,8 +1161,114 @@ if ( function_exists( 'crm_fs' ) ) {
             return $content;
         }
 
+        /** Asked once on a new site: footnotes only, or the complete toolkit. */
+        private function render_module_choice() : void {
+            if ( !CiteKit_Modules::choice_pending() || !class_exists( 'CiteKit_Modules_Admin' ) ) {
+                return;
+            }
+            ?>
+		<section class="ck-mod-choice" aria-labelledby="ck-mod-choice-h">
+			<h1 class="ck-mod-choice-h" id="ck-mod-choice-h">How will you use CiteKit?</h1>
+			<p class="ck-mod-choice-sub">Pick what fits now. You can switch individual parts on or off later under CiteKit &rarr; Modules.</p>
+			<?php 
+            CiteKit_Modules_Admin::render_presets( 'citekit-getting-started', false );
+            ?>
+		</section>
+		<?php 
+        }
+
+        /** Getting Started when References is off: footnotes, and tooltips if they're on. */
+        private function render_footnotes_start() : void {
+            $tips = CiteKit_Modules::on( 'tooltips' );
+            $fns = CiteKit_Modules::on( 'footnotes' );
+            ?>
+		<div class="ck-gs-wrap">
+			<?php 
+            $this->render_masthead();
+            ?>
+			<?php 
+            $this->render_module_choice();
+            ?>
+			<?php 
+            if ( isset( $_GET['ck-modules'] ) ) {
+                // phpcs:ignore WordPress.Security.NonceVerification
+                ?>
+				<div class="notice notice-success is-dismissible"><p>Modules saved.</p></div>
+			<?php 
+            }
+            ?>
+			<section class="ck-act">
+				<div class="ck-act-eyebrow">
+					<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h6M3 7.5h10M3 11h5"/><path d="M12.5 2.5v3.5M10.8 4.2h3.4"/></svg>
+					Footnotes
+				</div>
+				<h1 class="ck-act-h"><?php 
+            echo ( $fns ? ( $tips ? 'Add footnotes and tooltips' : 'Add a footnote in two steps' ) : (( $tips ? 'Add a tooltip' : 'CiteKit is set up with nothing switched on' )) );
+            ?></h1>
+				<?php 
+            if ( !$fns && !$tips ) {
+                ?>
+					<p class="ck-act-sub">Switch on the parts you want under <a href="<?php 
+                echo esc_url( admin_url( 'admin.php?page=citekit-modules' ) );
+                ?>">Modules</a>.</p>
+				<?php 
+            }
+            ?>
+				<div class="ck-act-steps">
+					<?php 
+            if ( $fns ) {
+                ?>
+						<div class="ck-act-step is-now">
+							<div class="ck-act-top"><span class="ck-act-dot">1</span><h3>Write the note</h3></div>
+							<p>In any paragraph, place the cursor where the note belongs and choose the footnote button in the block toolbar. Or type <code>[footnote]Your note[/footnote]</code>.</p>
+							<a class="ck-l2-btn ck-l2-btn--key" href="<?php 
+                echo esc_url( admin_url( 'post-new.php' ) );
+                ?>">Open a new post</a>
+						</div>
+						<div class="ck-act-step">
+							<div class="ck-act-top"><span class="ck-act-dot">2</span><h3>Show the list</h3></div>
+							<p>Add the Footnotes block at the end of the post, or type <code>[footnotes]</code>. Every note is numbered in order, with a link back to where it was written.</p>
+						</div>
+					<?php 
+            }
+            ?>
+					<?php 
+            if ( $tips ) {
+                ?>
+						<div class="ck-act-step">
+							<div class="ck-act-top"><span class="ck-act-dot"><?php 
+                echo ( $fns ? '3' : '1' );
+                ?></span><h3>Explain a word</h3></div>
+							<p>Select a word and choose the tooltip button, or type <code>[tooltip tip="word"]Explanation[/tooltip]</code>. Readers see the explanation when they hover or tap.</p>
+						</div>
+					<?php 
+            }
+            ?>
+				</div>
+				<div class="ck-act-foot">
+					<a href="<?php 
+            echo esc_url( admin_url( 'admin.php?page=citekit-modules' ) );
+            ?>">Need citations, a reference library or bibliographies? Switch on References</a>
+					<a href="<?php 
+            echo esc_url( admin_url( 'admin.php?page=citekit-settings' ) );
+            ?>">Footnote settings</a>
+				</div>
+			</section>
+		</div>
+		<?php 
+        }
+
+        public static function is_getting_started_screen( string $hook ) : bool {
+            return str_contains( $hook, 'citekit-getting-started' ) || !CiteKit_Modules::on( 'references' ) && str_contains( $hook, 'citekit-library' );
+        }
+
+        /** Whether any module that adds controls to the post editor is on. */
+        public static function editor_modules_on() : bool {
+            return CiteKit_Modules::on( 'references' ) || CiteKit_Modules::on( 'footnotes' ) || CiteKit_Modules::on( 'tooltips' );
+        }
+
         public static function is_citekit_screen( string $hook ) : bool {
-            if ( str_contains( $hook, 'citekit-getting-started' ) ) {
+            if ( self::is_getting_started_screen( $hook ) ) {
                 return false;
             }
             foreach ( [
@@ -968,7 +1277,8 @@ if ( function_exists( 'crm_fs' ) ) {
                 'citekit-glossary',
                 'citekit-schema',
                 'citekit-browser-extension',
-                'citekit-web-sync'
+                'citekit-web-sync',
+                'citekit-modules'
             ] as $slug ) {
                 if ( str_contains( $hook, $slug ) ) {
                     return true;
@@ -985,17 +1295,20 @@ if ( function_exists( 'crm_fs' ) ) {
             $id = (string) $screen->id;
             if ( self::is_citekit_screen( $id ) ) {
                 $classes .= ' citekit-admin';
-            } elseif ( str_contains( $id, 'citekit-getting-started' ) ) {
+            } elseif ( self::is_getting_started_screen( $id ) ) {
                 $classes .= ' citekit-gs';
             }
             return $classes;
         }
 
         public function enqueue_admin( string $hook ) : void {
-            $is_library = str_contains( $hook, 'citekit-library' );
-            $is_getting_started = str_contains( $hook, 'citekit-getting-started' );
+            // Without References, the menu's own page is Getting Started.
+            $gs_at_top = !CiteKit_Modules::on( 'references' ) && str_contains( $hook, 'citekit-library' );
+            $is_library = str_contains( $hook, 'citekit-library' ) && !$gs_at_top;
+            $is_getting_started = str_contains( $hook, 'citekit-getting-started' ) || $gs_at_top;
             $is_settings = str_contains( $hook, 'citekit-settings' );
-            $is_editor = in_array( $hook, ['post.php', 'post-new.php'], true );
+            $is_editor = in_array( $hook, ['post.php', 'post-new.php'], true ) && self::editor_modules_on();
+            $refs = CiteKit_Modules::on( 'references' );
             $is_citekit = self::is_citekit_screen( $hook );
             wp_register_style(
                 'citekit-admin-fonts',
@@ -1050,7 +1363,7 @@ if ( function_exists( 'crm_fs' ) ) {
                     true
                 );
             }
-            if ( $is_editor ) {
+            if ( $is_editor && $refs ) {
                 wp_enqueue_script(
                     'citekit-citebox',
                     $this->url . 'assets/js/citebox.js',
@@ -1117,7 +1430,7 @@ if ( function_exists( 'crm_fs' ) ) {
                 'premium'           => self::licensed(),
                 'bibTitle'          => $this->site_heading( $this->default_style() ),
             ] );
-            if ( $is_editor ) {
+            if ( $is_editor && $refs ) {
                 wp_add_inline_script( 'citekit-admin', 'window.citekitSourceTypeFields = ' . wp_json_encode( $this->source_type_fields() ) . ';' . 'window.citekitRoleLabels = ' . wp_json_encode( $this->role_labels() ) . ';' . 'window.citekitFieldLabelsByType = ' . wp_json_encode( $this->field_labels_by_type() ) . ';' . 'window.citekitSourceTypeLabels = ' . wp_json_encode( $this->source_type_labels() ) . ';', 'before' );
             }
         }
@@ -1179,6 +1492,7 @@ if ( function_exists( 'crm_fs' ) ) {
                         ['%d']
                     );
                     clean_post_cache( $last );
+                    $this->forget_counts();
                     $posts++;
                     $tags += $fix['count'];
                     $uuids = array_merge( $uuids, $fix['uuids'] );
@@ -1559,18 +1873,19 @@ if ( function_exists( 'crm_fs' ) ) {
                 'private' => __( 'Private', 'citation-reference-manager' ),
             ];
             $out = [];
-            foreach ( $this->citing_posts( $uuid ) as $p ) {
+            foreach ( $this->citing_posts_known( $uuid ) as $p ) {
                 $on = in_array( $p->post_type, $enabled, true );
                 $live = $on && $p->post_status === 'publish';
                 $type = get_post_type_object( $p->post_type );
                 $out[] = [
-                    'id'     => (int) $p->ID,
-                    'title'  => ( $p->post_title !== '' ? $p->post_title : __( '(Untitled)', 'citation-reference-manager' ) ),
-                    'status' => $p->post_status,
-                    'live'   => $live,
-                    'label'  => ( $live ? '' : $statuses[$p->post_status] ?? ucfirst( $p->post_status ) ),
-                    'type'   => ( $on ? '' : (( $type ? $type->labels->singular_name : $p->post_type )) ),
-                    'url'    => get_edit_post_link( $p->ID, 'raw' ),
+                    'id'           => (int) $p->ID,
+                    'title'        => ( $p->post_title !== '' ? $p->post_title : __( '(Untitled)', 'citation-reference-manager' ) ),
+                    'status'       => $p->post_status,
+                    'live'         => $live,
+                    'label'        => ( $live ? '' : $statuses[$p->post_status] ?? ucfirst( $p->post_status ) ),
+                    'status_label' => $statuses[$p->post_status] ?? ucfirst( $p->post_status ),
+                    'type'         => ( $on ? '' : (( $type ? $type->labels->singular_name : $p->post_type )) ),
+                    'url'          => get_edit_post_link( $p->ID, 'raw' ),
                 ];
             }
             usort( $out, static fn( $a, $b ) => [$b['live'], $a['title']] <=> [$a['live'], $b['title']] );
@@ -2024,25 +2339,28 @@ if ( function_exists( 'crm_fs' ) ) {
         }
 
         public function add_library_menu() : void {
+            $refs = CiteKit_Modules::on( 'references' );
+            // The menu keeps its address whichever modules are on; without References it opens Getting Started.
             add_menu_page(
-                'Citation Library',
-                'CiteKit Library',
+                ( $refs ? 'Citation Library' : 'CiteKit' ),
+                ( $refs ? 'CiteKit Library' : 'CiteKit' ),
                 'manage_options',
                 'citekit-library',
-                [$this, 'render_library_page'],
+                ( $refs ? [$this, 'render_library_page'] : [$this, 'render_getting_started_page'] ),
                 'dashicons-book-alt',
                 25
             );
             add_submenu_page(
                 'citekit-library',
-                'Citation Library',
-                'Library',
+                ( $refs ? 'Citation Library' : 'Getting Started – CiteKit' ),
+                ( $refs ? 'Library' : 'Getting Started' ),
                 'manage_options',
                 'citekit-library',
-                [$this, 'render_library_page']
+                ( $refs ? [$this, 'render_library_page'] : [$this, 'render_getting_started_page'] )
             );
+            // Without References the menu's own entry is Getting Started; the page stays reachable by its old address.
             add_submenu_page(
-                'citekit-library',
+                ( $refs ? 'citekit-library' : '' ),
                 'Getting Started – CiteKit',
                 'Getting Started',
                 'manage_options',
@@ -2067,14 +2385,16 @@ if ( function_exists( 'crm_fs' ) ) {
                     [$this, 'render_upgrade_page']
                 );
             }
-            add_submenu_page(
-                'citekit-library',
-                'Web Sync',
-                'Web Sync',
-                'manage_options',
-                'citekit-web-sync',
-                [$this, 'render_premium_locked_sync']
-            );
+            if ( $refs ) {
+                add_submenu_page(
+                    'citekit-library',
+                    'Web Sync',
+                    'Web Sync',
+                    'manage_options',
+                    'citekit-web-sync',
+                    [$this, 'render_premium_locked_sync']
+                );
+            }
             add_action( 'admin_head', [$this, 'premium_menu_styles'] );
         }
 
@@ -2089,6 +2409,7 @@ if ( function_exists( 'crm_fs' ) ) {
                 'citekit-glossary',
                 'citekit-browser-extension',
                 'citekit-settings',
+                'citekit-modules',
                 'citekit-upgrade'
             ];
             $rank = array_flip( $order );
@@ -2258,40 +2579,69 @@ if ( function_exists( 'crm_fs' ) ) {
             settings_fields( 'citekit_settings' );
             ?>
 
+				<?php 
+            $ck_refs = CiteKit_Modules::on( 'references' );
+            ?>
 				<div class="ck-settings-grid">
 					<div class="ck-settings-card">
 						<div class="ck-settings-card-header">
-							<div class="ck-settings-card-title">Bibliography</div>
-							<div class="ck-settings-card-desc">Default citation style and heading used when <code>[bibliography]</code> is inserted without explicit attributes.</div>
+							<?php 
+            if ( $ck_refs ) {
+                ?>
+								<div class="ck-settings-card-title">Bibliography</div>
+								<div class="ck-settings-card-desc">Default citation style and heading used when <code>[bibliography]</code> is inserted without explicit attributes.</div>
+							<?php 
+            } else {
+                ?>
+								<div class="ck-settings-card-title">Footnotes</div>
+								<div class="ck-settings-card-desc">How the list of footnotes at the end of a post looks.</div>
+							<?php 
+            }
+            ?>
 						</div>
 						<div class="ck-settings-card-body">
+							<?php 
+            if ( !$ck_refs ) {
+                ?>
+								<?php 
+                // Kept as they are while References is off, so saving this page doesn't clear them.
+                ?>
+								<input type="hidden" name="citekit_bib_style" value="<?php 
+                echo esc_attr( (string) get_option( 'citekit_bib_style', $style ) );
+                ?>">
+								<input type="hidden" name="citekit_bib_title" value="<?php 
+                echo esc_attr( (string) get_option( 'citekit_bib_title', '' ) );
+                ?>">
+							<?php 
+            } else {
+                ?>
 							<div class="ck-setting-row">
 								<label class="ck-setting-label" for="citekit_bib_style">Citation style</label>
 								<div class="ck-setting-control">
 									<select name="citekit_bib_style" id="citekit_bib_style" class="ck-settings-select">
 										<?php 
-            foreach ( $style_labels as $val => $label ) {
-                ?>
+                foreach ( $style_labels as $val => $label ) {
+                    ?>
 											<option value="<?php 
-                echo esc_attr( $val );
-                ?>" <?php 
-                selected( $style, $val );
-                ?>>
+                    echo esc_attr( $val );
+                    ?>" <?php 
+                    selected( $style, $val );
+                    ?>>
 												<?php 
-                echo esc_html( $label );
-                ?>
+                    echo esc_html( $label );
+                    ?>
 											</option>
 										<?php 
-            }
-            ?>
+                }
+                ?>
 									</select>
 									<?php 
-            if ( $this->is_premium_active() ) {
-                ?>
+                if ( $this->is_premium_active() ) {
+                    ?>
 										<p class="ck-setting-hint">Override per post in the editor's Citation Style panel, or with <code>[bibliography style="mla"]</code></p>
 									<?php 
-            }
-            ?>
+                }
+                ?>
 								</div>
 							</div>
 							<div class="ck-setting-row">
@@ -2299,15 +2649,18 @@ if ( function_exists( 'crm_fs' ) ) {
 								<div class="ck-setting-control">
 									<input type="text" name="citekit_bib_title" id="citekit_bib_title"
 									       value="<?php 
-            echo esc_attr( $title );
-            ?>"
+                echo esc_attr( $title );
+                ?>"
 									       class="ck-settings-input"
 									       placeholder="<?php 
-            echo esc_attr( self::style_heading( $style ) );
-            ?>">
+                echo esc_attr( self::style_heading( $style ) );
+                ?>">
 									<p class="ck-setting-hint">Leave blank to use the standard heading for the citation style. Override per post with <code>[bibliography title="References"]</code></p>
 								</div>
 							</div>
+							<?php 
+            }
+            ?>
 							<div class="ck-setting-row">
 								<label class="ck-setting-label" for="citekit_default_open">Default state</label>
 								<div class="ck-setting-control">
@@ -2319,7 +2672,9 @@ if ( function_exists( 'crm_fs' ) ) {
             selected( $open_default, '0' );
             ?>>Closed (collapsed)</option>
 									</select>
-									<p class="ck-setting-hint">Whether the bibliography and footnotes boxes start expanded. Override per-post with <code>[footnotes open="0"]</code>.</p>
+									<p class="ck-setting-hint"><?php 
+            echo ( $ck_refs ? 'Whether the bibliography and footnotes boxes start expanded.' : 'Whether the footnotes list starts expanded.' );
+            ?> Override per-post with <code>[footnotes open="0"]</code>.</p>
 								</div>
 							</div>
 							<div class="ck-setting-row">
@@ -2330,13 +2685,21 @@ if ( function_exists( 'crm_fs' ) ) {
 											<?php 
             checked( '1', get_option( 'citekit_show_badge', $this->badge_default() ) );
             ?>>
-										Show the CiteKit logo under bibliographies and footnotes
+										<?php 
+            echo ( $ck_refs ? 'Show the CiteKit logo under bibliographies and footnotes' : 'Show the CiteKit logo under footnotes' );
+            ?>
 									</label>
 								</div>
 							</div>
 						</div>
 					</div>
 				</div>
+
+				<?php 
+            if ( $ck_refs && class_exists( 'CiteKit_Companion' ) ) {
+                CiteKit_Companion::render( 'settings' );
+            }
+            ?>
 
 				<?php 
             do_action( 'citekit_settings_cards' );
@@ -2380,6 +2743,10 @@ if ( function_exists( 'crm_fs' ) ) {
         }
 
         public function render_getting_started_page() : void {
+            if ( !CiteKit_Modules::on( 'references' ) ) {
+                $this->render_footnotes_start();
+                return;
+            }
             ?>
 
 		<div class="ck-gs-wrap">
@@ -2387,12 +2754,14 @@ if ( function_exists( 'crm_fs' ) ) {
             $this->render_masthead();
             ?>
 			<?php 
-            global $wpdb;
-            $ck_t = $wpdb->prefix . self::TABLE;
-            $ck_refs = (int) $wpdb->get_var( "SELECT COUNT(*) FROM `{$ck_t}`" );
-            $ck_cited = (int) $wpdb->get_var( "SELECT COUNT(*) FROM `{$ck_t}` WHERE post_count > 0" );
-            $ck_bibs = (int) $wpdb->get_var( "SELECT COUNT(*) FROM {$wpdb->posts} WHERE post_status = 'publish' AND post_content LIKE '%[bibliography%'" );
-            $ck_step = ( $ck_refs === 0 ? 1 : (( $ck_cited === 0 ? 2 : (( $ck_bibs === 0 ? 3 : 0 )) )) );
+            $this->render_module_choice();
+            ?>
+			<?php 
+            $ck_done = $this->setup_steps();
+            $ck_refs = $ck_done['source'];
+            $ck_cited = $ck_done['cited'];
+            $ck_bibs = $ck_done['bib'];
+            $ck_step = ( !$ck_refs ? 1 : (( !$ck_cited ? 2 : (( !$ck_bibs ? 3 : 0 )) )) );
             ?>
 			<section class="ck-act">
 				<div class="ck-act-eyebrow">
@@ -2402,33 +2771,22 @@ if ( function_exists( 'crm_fs' ) ) {
 				<h1 class="ck-act-h"><?php 
             echo esc_html( ( 0 === $ck_step ? 'Your library, your citations and your bibliography are all working' : (( 1 === $ck_step ? 'Start by adding one source' : 'You\'re one step from a working bibliography' )) ) );
             ?></h1>
-				<p class="ck-act-sub">Three things make a cited article. This reads your site as it is right now.</p>
+				<p class="ck-act-sub">Three things make a cited article.</p>
 
 				<div class="ck-act-steps">
 
 					<div class="ck-act-step <?php 
-            echo ( $ck_refs > 0 ? 'is-done' : (( 1 === $ck_step ? 'is-now' : '' )) );
+            echo ( $ck_refs ? 'is-done' : (( 1 === $ck_step ? 'is-now' : '' )) );
             ?>">
 						<div class="ck-act-top">
 							<span class="ck-act-dot"><?php 
-            echo ( $ck_refs > 0 ? '&#10003;' : '1' );
+            echo ( $ck_refs ? '&#10003;' : '1' );
             ?></span>
 							<h3>Add a source</h3>
 						</div>
 						<p>Paste a DOI, PubMed ID, ISBN, URL or YouTube link and the details fill themselves in.</p>
 						<?php 
-            if ( $ck_refs > 0 ) {
-                ?>
-							<span class="ck-act-count is-done"><?php 
-                printf( esc_html( _n(
-                    '%s reference in your library',
-                    '%s references in your library',
-                    $ck_refs,
-                    'citation-reference-manager'
-                ) ), esc_html( number_format_i18n( $ck_refs ) ) );
-                ?></span>
-						<?php 
-            } else {
+            if ( !$ck_refs ) {
                 ?>
 							<a class="ck-l2-btn ck-l2-btn--key" href="<?php 
                 echo esc_url( admin_url( 'admin.php?page=citekit-library' ) );
@@ -2439,34 +2797,23 @@ if ( function_exists( 'crm_fs' ) ) {
 					</div>
 
 					<div class="ck-act-step <?php 
-            echo ( $ck_cited > 0 ? 'is-done' : (( 2 === $ck_step ? 'is-now' : '' )) );
+            echo ( $ck_cited ? 'is-done' : (( 2 === $ck_step ? 'is-now' : '' )) );
             ?>">
 						<div class="ck-act-top">
 							<span class="ck-act-dot"><?php 
-            echo ( $ck_cited > 0 ? '&#10003;' : '2' );
+            echo ( $ck_cited ? '&#10003;' : '2' );
             ?></span>
 							<h3>Cite it in a post</h3>
 						</div>
 						<p>Drop <code>[cite]</code> after the sentence it supports, then pick the source from the editor sidebar.</p>
 						<?php 
-            if ( $ck_cited > 0 ) {
-                ?>
-							<span class="ck-act-count is-done"><?php 
-                printf( esc_html( _n(
-                    '%s reference cited',
-                    '%s references cited',
-                    $ck_cited,
-                    'citation-reference-manager'
-                ) ), esc_html( number_format_i18n( $ck_cited ) ) );
-                ?></span>
-						<?php 
-            } elseif ( 2 === $ck_step ) {
+            if ( !$ck_cited && 2 === $ck_step ) {
                 ?>
 							<a class="ck-l2-btn ck-l2-btn--key" href="<?php 
                 echo esc_url( admin_url( 'post-new.php' ) );
                 ?>">Open a post to cite</a>
 						<?php 
-            } else {
+            } elseif ( !$ck_cited ) {
                 ?>
 							<span class="ck-act-count">Waiting on your first source</span>
 						<?php 
@@ -2475,34 +2822,23 @@ if ( function_exists( 'crm_fs' ) ) {
 					</div>
 
 					<div class="ck-act-step <?php 
-            echo ( $ck_bibs > 0 ? 'is-done' : (( 3 === $ck_step ? 'is-now' : '' )) );
+            echo ( $ck_bibs ? 'is-done' : (( 3 === $ck_step ? 'is-now' : '' )) );
             ?>">
 						<div class="ck-act-top">
 							<span class="ck-act-dot"><?php 
-            echo ( $ck_bibs > 0 ? '&#10003;' : '3' );
+            echo ( $ck_bibs ? '&#10003;' : '3' );
             ?></span>
 							<h3>Publish the list</h3>
 						</div>
 						<p>Add <code>[bibliography]</code> at the end. Every source you cited is collected and formatted.</p>
 						<?php 
-            if ( $ck_bibs > 0 ) {
-                ?>
-							<span class="ck-act-count is-done"><?php 
-                printf( esc_html( _n(
-                    '%s published post has one',
-                    '%s published posts have one',
-                    $ck_bibs,
-                    'citation-reference-manager'
-                ) ), esc_html( number_format_i18n( $ck_bibs ) ) );
-                ?></span>
-						<?php 
-            } elseif ( 3 === $ck_step ) {
+            if ( !$ck_bibs && 3 === $ck_step ) {
                 ?>
 							<a class="ck-l2-btn ck-l2-btn--key" href="<?php 
                 echo esc_url( admin_url( 'edit.php' ) );
                 ?>">Add it to a post</a>
 						<?php 
-            } else {
+            } elseif ( !$ck_bibs ) {
                 ?>
 							<span class="ck-act-count">Waiting on your first citation</span>
 						<?php 
@@ -2511,6 +2847,12 @@ if ( function_exists( 'crm_fs' ) ) {
 					</div>
 
 				</div>
+
+				<?php 
+            if ( 0 === $ck_step && class_exists( 'CiteKit_Companion' ) ) {
+                CiteKit_Companion::render( 'getting-started' );
+            }
+            ?>
 
 				<div class="ck-act-foot">
 					<a href="<?php 
@@ -3183,7 +3525,7 @@ if ( function_exists( 'crm_fs' ) ) {
         public function render_library_page() : void {
             global $wpdb;
             $t = $wpdb->prefix . self::TABLE;
-            $this->recalculate_all_post_counts();
+            $this->load_post_counts();
             $rows = $wpdb->get_results( "SELECT * FROM `{$t}` ORDER BY author, title" );
             $total_refs = count( $rows );
             $posts_with_cites = $this->published_citing;
@@ -3419,6 +3761,37 @@ if ( function_exists( 'crm_fs' ) ) {
 							</select>
 						</div>
 
+						<div class="ck-l2-keys" aria-hidden="true">
+							<span><kbd>↑</kbd><kbd>↓</kbd> <?php 
+            esc_html_e( 'move through references', 'citation-reference-manager' );
+            ?></span>
+							<span><kbd>→</kbd> <?php 
+            echo ( $this->library_editable() ? esc_html__( 'edit details, then', 'citation-reference-manager' ) : esc_html__( 'go to details, then', 'citation-reference-manager' ) );
+            ?> <kbd>↑</kbd><kbd>↓</kbd> <?php 
+            esc_html_e( 'through fields and posts', 'citation-reference-manager' );
+            ?></span>
+							<span><kbd>←</kbd><kbd>→</kbd> <?php 
+            esc_html_e( 'between a post’s buttons', 'citation-reference-manager' );
+            ?></span>
+							<span><kbd>Esc</kbd> <?php 
+            esc_html_e( 'back to the list', 'citation-reference-manager' );
+            ?></span>
+							<?php 
+            if ( $this->library_editable() ) {
+                ?>
+							<span><kbd><?php 
+                echo esc_html( ( false !== stripos( (string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 'Mac' ) ? '⌘' : 'Ctrl' ) );
+                ?></kbd><kbd>S</kbd> <?php 
+                esc_html_e( 'save', 'citation-reference-manager' );
+                ?></span>
+							<?php 
+            }
+            ?>
+							<span><kbd>/</kbd> <?php 
+            esc_html_e( 'search', 'citation-reference-manager' );
+            ?></span>
+						</div>
+
 						<div class="ck-l2-rows" id="ckBody">
 						<?php 
             foreach ( $rows as $r ) {
@@ -3552,34 +3925,6 @@ if ( function_exists( 'crm_fs' ) ) {
 									</span>
 								</div>
 							</div>
-							<div class="ck-li-act">
-								<?php 
-                if ( $cited_any ) {
-                    ?>
-									<button type="button" class="ck-icn ck-used-in-btn" data-uuid="<?php 
-                    echo esc_attr( $r->uuid );
-                    ?>" title="<?php 
-                    echo esc_attr( ( $in_use ? sprintf( _n(
-                        'Used in %d published post',
-                        'Used in %d published posts',
-                        $post_count,
-                        'citation-reference-manager'
-                    ), $post_count ) : __( 'Cited only in posts that are not published', 'citation-reference-manager' ) ) );
-                    ?>">
-										<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3.2h7.2l2.8 2.8v6.8H3z"/><path d="M5.2 7.6h5.6M5.2 10h3.6"/></svg>
-									</button>
-								<?php 
-                } else {
-                    ?>
-									<button type="button" class="ck-icn ck-trash ck-delete-btn" data-uuid="<?php 
-                    echo esc_attr( $r->uuid );
-                    ?>" title="Delete reference">
-										<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.8 4.2h10.4M6.4 4.2V2.9h3.2v1.3M5 4.2l.6 8.4h4.8l.6-8.4M6.6 6.6v3.6M9.4 6.6v3.6"/></svg>
-									</button>
-								<?php 
-                }
-                ?>
-							</div>
 						</div>
 						<?php 
             }
@@ -3604,23 +3949,6 @@ if ( function_exists( 'crm_fs' ) ) {
 			</div>
 
 		</div><!-- .ck-wrap -->
-
-		<!-- POSTS MODAL -->
-		<div class="ck-overlay" id="ckPostsOverlay">
-			<div class="ck-modal" style="max-width:480px">
-				<div class="ck-modal-header">
-					<div class="ck-modal-title" id="ckPostsModalTitle">Posts using this reference</div>
-					<button class="ck-modal-close" data-close="ckPostsOverlay">&times;</button>
-				</div>
-				<div style="padding:16px 20px 20px">
-					<div class="ck-posts-ref-bar" id="ckPostsRefBar"></div>
-					<div class="ck-posts-list" id="ckPostsList"></div>
-				</div>
-				<div class="ck-modal-footer">
-					<button class="ck-btn ck-btn-ghost" data-close="ckPostsOverlay">Close</button>
-				</div>
-			</div>
-		</div>
 
 		<?php 
         }
@@ -4116,11 +4444,17 @@ if ( function_exists( 'crm_fs' ) ) {
                 if ( $it['url'] !== '' ) {
                     $src = ' <a class="ck-reference__source-link" href="' . esc_url( $it['url'] ) . '"' . ' target="_blank" rel="noopener noreferrer"' . ' aria-label="' . esc_attr( sprintf( 'Open reference %d source in a new tab', $it['n'] ) ) . '">' . '<span class="ck-screen-reader-text">Open source</span></a>';
                 }
-                $list .= '<li class="ck-reference"' . $id_attr . '>' . '<p class="ck-reference__citation">' . (( $num !== '' ? $num . ' ' : '' )) . $it['html'] . $src . '</p></li>';
+                $list .= '<li class="ck-reference"' . $id_attr . '>' . '<p class="ck-reference__citation">' . $num . $it['html'] . $src . '</p></li>';
             }
             $desc_html = ( $desc !== '' ? '<p class="ck-bibliography__description">' . esc_html( $desc ) . '</p>' : '' );
             $section_class = 'ck-bibliography' . (( $numbering === 'unnumbered' ? ' ck-bibliography--hanging' : '' ));
-            return '<section class="' . $section_class . '" aria-label="' . esc_attr( $label ) . '">' . '<details class="ck-bibliography__details"' . (( $open ? ' open' : '' )) . '>' . '<summary class="ck-bibliography__summary">' . '<span class="ck-bibliography__title">' . '<span class="ck-bibliography__count">' . esc_html( $count ) . '</span> ' . '<span class="ck-bibliography__label">' . esc_html( $label ) . '</span>' . '</span>' . $caret . '</summary>' . '<div class="ck-bibliography__content">' . $desc_html . '<ol class="ck-bibliography__list">' . $list . '</ol>' . $this->bibliography_footer() . '</div></details></section>';
+            $num_style = '';
+            if ( $numbering !== 'unnumbered' && $count ) {
+                // Room for the widest number, so wrapped lines line up with the start of each entry.
+                $chars = strlen( (string) max( ( array_column( $items, 'n' ) ?: [$count] ) ) ) + (( $numbering === 'bracketed' ? 2 : 1 ));
+                $num_style = ' style="--ck-bib-num-w:' . (int) (ceil( $chars * 8.6 ) + 10) . 'px"';
+            }
+            return '<section class="' . $section_class . '"' . $num_style . ' aria-label="' . esc_attr( $label ) . '">' . '<details class="ck-bibliography__details"' . (( $open ? ' open' : '' )) . '>' . '<summary class="ck-bibliography__summary">' . '<span class="ck-bibliography__title">' . '<span class="ck-bibliography__count">' . esc_html( $count ) . '</span> ' . '<span class="ck-bibliography__label">' . esc_html( $label ) . '</span>' . '</span>' . $caret . '</summary>' . '<div class="ck-bibliography__content">' . $desc_html . '<ol class="ck-bibliography__list">' . $list . '</ol>' . $this->bibliography_footer() . '</div></details></section>';
         }
 
         public function badge_default() : string {
@@ -4459,6 +4793,35 @@ if ( function_exists( 'crm_fs' ) ) {
             return $out;
         }
 
+        /**
+         * Posts that cite a reference, looked up among the posts the last recount found citing
+         * anything. Much faster than searching every post; falls back to that search when there
+         * is no current recount.
+         */
+        private function citing_posts_known( string $uuid ) : array {
+            $snap = get_option( self::COUNTS_OPTION );
+            if ( !is_array( $snap ) || ($snap['version'] ?? '') !== self::VERSION || ($snap['types'] ?? '') !== $this->count_types_key() || time() - (int) ($snap['time'] ?? 0) >= self::COUNTS_MAX_AGE || !isset( $snap['posts'] ) ) {
+                return $this->citing_posts( $uuid );
+            }
+            $ids = array_values( array_filter( array_map( 'intval', (array) $snap['posts'] ) ) );
+            if ( !$ids ) {
+                return [];
+            }
+            global $wpdb;
+            $out = [];
+            foreach ( array_chunk( $ids, 500 ) as $chunk ) {
+                $in = implode( ',', $chunk );
+                $rows = (array) $wpdb->get_results( "SELECT ID, post_title, post_status, post_type, post_content FROM {$wpdb->posts}\n\t\t\t\t  WHERE ID IN({$in}) AND post_status NOT IN('trash','auto-draft','inherit') AND " . $wpdb->prepare( 'post_content LIKE %s', '%' . $wpdb->esc_like( $uuid ) . '%' ) );
+                foreach ( $rows as $r ) {
+                    if ( in_array( $uuid, $this->ids_cited_in( (string) $r->post_content ), true ) ) {
+                        unset($r->post_content);
+                        $out[] = $r;
+                    }
+                }
+            }
+            return $out;
+        }
+
         private function uuid_in_use( string $uuid ) : bool {
             return (bool) $this->citing_posts( $uuid );
         }
@@ -4790,97 +5153,148 @@ if ( function_exists( 'crm_fs' ) ) {
                 if ( $locked ) {
                     echo '<div class="ck-cb-notice">' . $this->citebox_icon( 'lock' ) . '<div>' . esc_html__( 'Another author added this source, or it’s cited in posts you can’t edit, so it can’t be changed here. An editor or administrator can update it in the Reference Library.', 'citation-reference-manager' ) . '</div></div>';
                 }
-                foreach ( $this->citebox_layout() as $section => $fields ) {
-                    $out = '';
-                    $any_vis = false;
-                    if ( $section === 'source' ) {
-                        $opts = '';
-                        foreach ( $type_labels as $v => $label ) {
-                            $opts .= sprintf(
-                                '<option value="%s"%s>%s</option>',
-                                esc_attr( $v ),
-                                selected( $type, $v, false ),
-                                esc_html( $label )
-                            );
-                        }
-                        $out .= sprintf(
-                            '<div class="ck-f s2"><label>%s</label><select data-ck-field="source_type" data-orig="%s" class="ck-source-type"%s>%s</select></div>',
-                            esc_html__( 'Source type', 'citation-reference-manager' ),
-                            esc_attr( $type ),
-                            ( $locked ? ' disabled' : '' ),
-                            $opts
-                        );
-                        $any_vis = true;
-                    }
-                    foreach ( $fields as $f => $span ) {
-                        if ( $f === 'prompt' && !$show_prompt ) {
-                            continue;
-                        }
-                        $used_in = ( in_array( $f, $always, true ) ? $all_types : [] );
-                        if ( !$used_in ) {
-                            foreach ( $type_fields as $tp => $list ) {
-                                if ( in_array( $f, $list, true ) ) {
-                                    $used_in[] = $tp;
-                                }
-                            }
-                        }
-                        $type_labels_for = [];
-                        foreach ( $by_type as $tp => $map ) {
-                            if ( isset( $map[$f] ) ) {
-                                $type_labels_for[$tp] = $map[$f];
-                            }
-                        }
-                        $value = $val( $f );
-                        $visible = $value !== '' || in_array( $type, $used_in, true );
-                        $any_vis = $any_vis || $visible;
-                        $label = $type_labels_for[$type] ?? $labels[$f];
-                        $is_name = in_array( $f, $role_keys, true ) || in_array( $f, ['author', 'editor'], true );
-                        $ph = ( $is_name ? __( 'Family, Given; Organization', 'citation-reference-manager' ) : '' );
-                        if ( $f === 'url' ) {
-                            $ph = 'https://';
-                        }
-                        $out .= sprintf(
-                            '<div class="ck-f s%1$d ck-f-%2$s" data-used-in="%3$s" data-label="%4$s" data-labels="%5$s"%6$s><label>%7$s</label>',
-                            (int) $span,
-                            esc_attr( $f ),
-                            esc_attr( implode( ',', $used_in ) ),
-                            esc_attr( $labels[$f] ),
-                            esc_attr( (string) wp_json_encode( (object) $type_labels_for ) ),
-                            ( $visible ? '' : ' hidden' ),
-                            esc_html( $label )
-                        );
-                        $attrs = sprintf(
-                            ' data-ck-field="%1$s" data-orig="%2$s"%3$s',
-                            esc_attr( $f ),
-                            esc_attr( $value ),
-                            ( $locked ? ' readonly' : '' )
-                        );
-                        if ( $f === 'prompt' ) {
-                            $out .= '<textarea rows="3"' . $attrs . '>' . esc_textarea( $value ) . '</textarea>';
-                        } elseif ( $f === 'author' || $f === 'editor' ) {
-                            $declared = ( $r ? $this->declared_types( $r, $f ) : '' );
-                            $out .= '<div class="ck-who"><input type="text" value="' . esc_attr( $value ) . '" placeholder="' . esc_attr( $ph ) . '"' . $attrs . '>' . $this->citebox_segmented( $f . '_type', $declared, $locked ) . '</div>';
-                            if ( $declared === 'mixed' ) {
-                                $out .= '<p class="ck-f-note">' . esc_html__( 'Some are people and some are organizations. Choosing one applies it to all of them.', 'citation-reference-manager' ) . '</p>';
-                            }
-                        } elseif ( $f === 'id' ) {
-                            $out .= '<input type="text" class="ck-f-mono" spellcheck="false" autocomplete="off" value="' . esc_attr( $value ) . '"' . $attrs . '>' . '<p class="ck-f-note ck-id-msg" aria-live="polite" hidden></p>';
-                        } else {
-                            $out .= '<input type="text" value="' . esc_attr( $value ) . '"' . (( $ph !== '' ? ' placeholder="' . esc_attr( $ph ) . '"' : '' )) . $attrs . '>';
-                        }
-                        $out .= '</div>';
-                    }
-                    printf(
-                        '<section class="ck-cb-section"%s><h3>%s%s</h3><div class="ck-cb-grid">%s</div></section>',
-                        ( $any_vis ? '' : ' hidden' ),
-                        $this->citebox_icon( $section ),
-                        esc_html( $sections[$section] ),
-                        $out
-                    );
-                }
+                echo $this->reference_form_html( $r, (string) $u, $locked );
+                // phpcs:ignore WordPress.Security.EscapeOutput -- escaped while built
                 echo '</div></li>';
             }
             echo '</ol></div>';
+        }
+
+        /**
+         * The fields of one reference, grouped into Source, Contributors, Publication and
+         * Identifiers and access. Used by CiteBox and by the Reference Library's details panel.
+         */
+        private function reference_form_html( $r, string $u, bool $locked ) : string {
+            $type_labels = $this->source_type_labels();
+            $type_fields = $this->source_type_fields();
+            $by_type = $this->field_labels_by_type();
+            $labels = $this->citebox_fields() + [
+                'title'  => __( 'Title', 'citation-reference-manager' ),
+                'url'    => __( 'URL', 'citation-reference-manager' ),
+                'year'   => __( 'Year', 'citation-reference-manager' ),
+                'id'     => __( 'Citation ID', 'citation-reference-manager' ),
+                'author' => __( 'Author(s)', 'citation-reference-manager' ),
+            ];
+            $sections = [
+                'source'       => __( 'Source', 'citation-reference-manager' ),
+                'contributors' => __( 'Contributors', 'citation-reference-manager' ),
+                'publication'  => __( 'Publication', 'citation-reference-manager' ),
+                'identifiers'  => __( 'Identifiers and access', 'citation-reference-manager' ),
+            ];
+            $always = [
+                'title',
+                'url',
+                'year',
+                'id',
+                'author',
+                'doi',
+                'isbn',
+                'accessed'
+            ];
+            $all_types = array_keys( $type_labels );
+            $show_prompt = $this->can_manage_references();
+            $role_keys = array_keys( $this->role_labels() );
+            $type = ( $r && !empty( $r->source_type ) ? (string) $r->source_type : 'webpage' );
+            $roles = ( $r && class_exists( 'CiteKit_Reference_Schema' ) ? CiteKit_Reference_Schema::role_strings( (string) ($r->creators ?? '') ) : [] );
+            $val = static function ( string $f ) use($r, $roles, $u) : string {
+                if ( $f === 'id' ) {
+                    return $u;
+                }
+                if ( array_key_exists( $f, $roles ) ) {
+                    return (string) $roles[$f];
+                }
+                return ( $r ? (string) ($r->{$f} ?? '') : '' );
+            };
+            $html = '';
+            foreach ( $this->citebox_layout() as $section => $fields ) {
+                $out = '';
+                $any_vis = false;
+                if ( $section === 'source' ) {
+                    $opts = '';
+                    foreach ( $type_labels as $v => $label ) {
+                        $opts .= sprintf(
+                            '<option value="%s"%s>%s</option>',
+                            esc_attr( $v ),
+                            selected( $type, $v, false ),
+                            esc_html( $label )
+                        );
+                    }
+                    $out .= sprintf(
+                        '<div class="ck-f s2"><label>%s</label><select data-ck-field="source_type" data-orig="%s" class="ck-source-type"%s>%s</select></div>',
+                        esc_html__( 'Source type', 'citation-reference-manager' ),
+                        esc_attr( $type ),
+                        ( $locked ? ' disabled' : '' ),
+                        $opts
+                    );
+                    $any_vis = true;
+                }
+                foreach ( $fields as $f => $span ) {
+                    if ( $f === 'prompt' && !$show_prompt ) {
+                        continue;
+                    }
+                    $used_in = ( in_array( $f, $always, true ) ? $all_types : [] );
+                    if ( !$used_in ) {
+                        foreach ( $type_fields as $tp => $list ) {
+                            if ( in_array( $f, $list, true ) ) {
+                                $used_in[] = $tp;
+                            }
+                        }
+                    }
+                    $type_labels_for = [];
+                    foreach ( $by_type as $tp => $map ) {
+                        if ( isset( $map[$f] ) ) {
+                            $type_labels_for[$tp] = $map[$f];
+                        }
+                    }
+                    $value = $val( $f );
+                    $visible = $value !== '' || in_array( $type, $used_in, true );
+                    $any_vis = $any_vis || $visible;
+                    $label = $type_labels_for[$type] ?? $labels[$f];
+                    $is_name = in_array( $f, $role_keys, true ) || in_array( $f, ['author', 'editor'], true );
+                    $ph = ( $is_name ? __( 'Family, Given; Organization', 'citation-reference-manager' ) : '' );
+                    if ( $f === 'url' ) {
+                        $ph = 'https://';
+                    }
+                    $out .= sprintf(
+                        '<div class="ck-f s%1$d ck-f-%2$s" data-used-in="%3$s" data-label="%4$s" data-labels="%5$s"%6$s><label>%7$s</label>',
+                        (int) $span,
+                        esc_attr( $f ),
+                        esc_attr( implode( ',', $used_in ) ),
+                        esc_attr( $labels[$f] ),
+                        esc_attr( (string) wp_json_encode( (object) $type_labels_for ) ),
+                        ( $visible ? '' : ' hidden' ),
+                        esc_html( $label )
+                    );
+                    $attrs = sprintf(
+                        ' data-ck-field="%1$s" data-orig="%2$s"%3$s',
+                        esc_attr( $f ),
+                        esc_attr( $value ),
+                        ( $locked ? ' readonly' : '' )
+                    );
+                    if ( $f === 'prompt' ) {
+                        $out .= '<textarea rows="3"' . $attrs . '>' . esc_textarea( $value ) . '</textarea>';
+                    } elseif ( $f === 'author' || $f === 'editor' ) {
+                        $declared = ( $r ? $this->declared_types( $r, $f ) : '' );
+                        $out .= '<div class="ck-who"><input type="text" value="' . esc_attr( $value ) . '" placeholder="' . esc_attr( $ph ) . '"' . $attrs . '>' . $this->citebox_segmented( $f . '_type', $declared, $locked ) . '</div>';
+                        if ( $declared === 'mixed' ) {
+                            $out .= '<p class="ck-f-note">' . esc_html__( 'Some are people and some are organizations. Choosing one applies it to all of them.', 'citation-reference-manager' ) . '</p>';
+                        }
+                    } elseif ( $f === 'id' ) {
+                        $out .= '<input type="text" class="ck-f-mono" spellcheck="false" autocomplete="off" value="' . esc_attr( $value ) . '"' . $attrs . '>' . '<p class="ck-f-note ck-id-msg" aria-live="polite" hidden></p>';
+                    } else {
+                        $out .= '<input type="text" value="' . esc_attr( $value ) . '"' . (( $ph !== '' ? ' placeholder="' . esc_attr( $ph ) . '"' : '' )) . $attrs . '>';
+                    }
+                    $out .= '</div>';
+                }
+                $html .= sprintf(
+                    '<section class="ck-cb-section"%s><h3>%s%s</h3><div class="ck-cb-grid">%s</div></section>',
+                    ( $any_vis ? '' : ' hidden' ),
+                    $this->citebox_icon( $section ),
+                    esc_html( $sections[$section] ),
+                    $out
+                );
+            }
+            return $html;
         }
 
         /** Person / Organization switch for authors or editors; the value travels in a hidden field. */
@@ -5001,6 +5415,7 @@ if ( function_exists( 'crm_fs' ) ) {
                     ['%d']
                 );
                 clean_post_cache( (int) $p->ID );
+                $this->forget_counts();
                 if ( $ingest_meta !== '' ) {
                     $prints = get_post_meta( (int) $p->ID, $ingest_meta, true );
                     if ( is_array( $prints ) && array_key_exists( $old, $prints ) ) {
@@ -5090,6 +5505,28 @@ if ( function_exists( 'crm_fs' ) ) {
                 return;
             }
             $cited = $this->extract_ids( (string) $post->post_content );
+            foreach ( $changes as $u => $fields ) {
+                $u = (string) $u;
+                if ( !is_array( $fields ) || !in_array( $u, $cited, true ) ) {
+                    continue;
+                }
+                if ( !$this->user_can_modify_reference( $u ) ) {
+                    continue;
+                }
+                $done = $this->save_reference_fields( $u, $fields );
+                if ( $done['notice'] !== '' ) {
+                    set_transient( 'citekit_box_notice_' . get_current_user_id(), $done['notice'], 5 * MINUTE_IN_SECONDS );
+                }
+            }
+        }
+
+        /**
+         * Saves the given fields of one reference, and only those. An 'id' field renames the
+         * citation ID everywhere it is cited. Returns the reference's ID afterwards, why a
+         * rename was refused (or ''), and whether the database accepted the write.
+         * Callers check permission first.
+         */
+        public function save_reference_fields( string $u, array $fields ) : array {
             global $wpdb;
             $t = $wpdb->prefix . self::TABLE;
             $role_keys = array_keys( $this->role_labels() );
@@ -5101,107 +5538,116 @@ if ( function_exists( 'crm_fs' ) ) {
                 'prompt'
             ], array_keys( self::CITEBOX_LENGTHS ) );
             $may_prompt = $this->can_manage_references();
-            foreach ( $changes as $u => $fields ) {
-                $u = (string) $u;
-                if ( !is_array( $fields ) || !in_array( $u, $cited, true ) ) {
-                    continue;
-                }
-                if ( !$this->user_can_modify_reference( $u ) ) {
-                    continue;
-                }
-                if ( array_key_exists( 'id', $fields ) ) {
-                    $new_id = ( is_scalar( $fields['id'] ) ? trim( (string) $fields['id'] ) : '' );
-                    unset($fields['id']);
-                    if ( $new_id !== '' && $new_id !== $u ) {
-                        $why = $this->rename_citation_id( $u, $new_id );
-                        if ( $why === '' ) {
-                            $u = $new_id;
-                        } else {
-                            set_transient( 'citekit_box_notice_' . get_current_user_id(), ( $why === 'taken' ? sprintf( __( '“%1$s” is already the ID of another source, so “%2$s” kept its ID.', 'citation-reference-manager' ), $new_id, $u ) : sprintf( __( '“%1$s” can’t be used as an ID. Use letters, numbers, dots, dashes, underscores or colons. “%2$s” kept its ID.', 'citation-reference-manager' ), $new_id, $u ) ), 5 * MINUTE_IN_SECONDS );
-                        }
+            $notice = '';
+            if ( array_key_exists( 'id', $fields ) ) {
+                $new_id = ( is_scalar( $fields['id'] ) ? trim( (string) $fields['id'] ) : '' );
+                unset($fields['id']);
+                if ( $new_id !== '' && $new_id !== $u ) {
+                    $why = $this->rename_citation_id( $u, $new_id );
+                    if ( $why === '' ) {
+                        $u = $new_id;
+                    } else {
+                        $notice = ( $why === 'taken' ? sprintf( __( '“%1$s” is already the ID of another source, so “%2$s” kept its ID.', 'citation-reference-manager' ), $new_id, $u ) : sprintf( __( '“%1$s” can’t be used as an ID. Use letters, numbers, dots, dashes, underscores or colons. “%2$s” kept its ID.', 'citation-reference-manager' ), $new_id, $u ) );
                     }
                 }
-                $data = [];
-                $roles = null;
-                $atype = '';
-                $etype = '';
-                foreach ( $fields as $f => $v ) {
-                    if ( !is_string( $f ) || !is_scalar( $v ) ) {
+            }
+            $data = [];
+            $roles = null;
+            $atype = '';
+            $etype = '';
+            foreach ( $fields as $f => $v ) {
+                if ( !is_string( $f ) || !is_scalar( $v ) ) {
+                    continue;
+                }
+                $v = str_replace( "\r\n", "\n", (string) $v );
+                if ( $f === 'source_type' ) {
+                    if ( in_array( $v, self::SOURCE_TYPES, true ) ) {
+                        $data['source_type'] = $v;
+                    }
+                } elseif ( $f === 'author_type' ) {
+                    if ( in_array( $v, ['person', 'organization'], true ) ) {
+                        $atype = $v;
+                    }
+                } elseif ( $f === 'editor_type' ) {
+                    if ( in_array( $v, ['person', 'organization'], true ) ) {
+                        $etype = $v;
+                    }
+                } elseif ( in_array( $f, $role_keys, true ) ) {
+                    $roles = $roles ?? [];
+                    $roles[$f] = sanitize_text_field( $v );
+                } elseif ( in_array( $f, $columns, true ) ) {
+                    if ( $f === 'prompt' && !$may_prompt ) {
                         continue;
                     }
-                    $v = str_replace( "\r\n", "\n", (string) $v );
-                    if ( $f === 'source_type' ) {
-                        if ( in_array( $v, self::SOURCE_TYPES, true ) ) {
-                            $data['source_type'] = $v;
-                        }
-                    } elseif ( $f === 'author_type' ) {
-                        if ( in_array( $v, ['person', 'organization'], true ) ) {
-                            $atype = $v;
-                        }
-                    } elseif ( $f === 'editor_type' ) {
-                        if ( in_array( $v, ['person', 'organization'], true ) ) {
-                            $etype = $v;
-                        }
-                    } elseif ( in_array( $f, $role_keys, true ) ) {
-                        $roles = $roles ?? [];
-                        $roles[$f] = sanitize_text_field( $v );
-                    } elseif ( in_array( $f, $columns, true ) ) {
-                        if ( $f === 'prompt' && !$may_prompt ) {
-                            continue;
-                        }
-                        if ( $f === 'url' ) {
-                            $v = esc_url_raw( trim( $v ) );
-                        } elseif ( $f === 'prompt' ) {
-                            $v = sanitize_textarea_field( $v );
-                        } else {
-                            $v = sanitize_text_field( $v );
-                        }
-                        if ( isset( self::CITEBOX_LENGTHS[$f] ) ) {
-                            $v = mb_substr( $v, 0, self::CITEBOX_LENGTHS[$f] );
-                        }
-                        $data[$f] = $v;
+                    if ( $f === 'url' ) {
+                        $v = esc_url_raw( trim( $v ) );
+                    } elseif ( $f === 'prompt' ) {
+                        $v = sanitize_textarea_field( $v );
+                    } else {
+                        $v = sanitize_text_field( $v );
                     }
-                }
-                if ( !$data && $roles === null && $atype === '' && $etype === '' ) {
-                    continue;
-                }
-                $row = $wpdb->get_row( $wpdb->prepare( "SELECT author, editor FROM `{$t}` WHERE uuid=%s LIMIT 1", $u ), ARRAY_A );
-                if ( !$row && $this->free_cap_reached() ) {
-                    continue;
-                }
-                $author = ( array_key_exists( 'author', $data ) ? (string) $data['author'] : (string) ($row['author'] ?? '') );
-                $editor = ( array_key_exists( 'editor', $data ) ? (string) $data['editor'] : (string) ($row['editor'] ?? '') );
-                $this->clear_creator_rows();
-                $this->sync_creators(
-                    $u,
-                    $data,
-                    $this->broadcast_type( $atype, $author ),
-                    $this->broadcast_type( $etype, $editor ),
-                    $roles
-                );
-                if ( $row ) {
-                    $wpdb->update(
-                        $t,
-                        $data,
-                        [
-                            'uuid' => $u,
-                        ],
-                        array_fill( 0, count( $data ), '%s' ),
-                        ['%s']
-                    );
-                } else {
-                    $insert = [
-                        'uuid' => $u,
-                    ] + $data;
-                    $format = array_fill( 0, count( $insert ), '%s' );
-                    if ( $this->owner_column() ) {
-                        $insert['created_by'] = get_current_user_id();
-                        $format[] = '%d';
+                    if ( isset( self::CITEBOX_LENGTHS[$f] ) ) {
+                        $v = mb_substr( $v, 0, self::CITEBOX_LENGTHS[$f] );
                     }
-                    $wpdb->insert( $t, $insert, $format );
+                    $data[$f] = $v;
                 }
-                do_action( 'citekit_ref_changed', $u );
             }
+            $result = [
+                'uuid'   => $u,
+                'notice' => $notice,
+                'ok'     => true,
+            ];
+            if ( !$data && $roles === null && $atype === '' && $etype === '' ) {
+                return $result;
+            }
+            $row = $wpdb->get_row( $wpdb->prepare( "SELECT author, editor, url FROM `{$t}` WHERE uuid=%s LIMIT 1", $u ), ARRAY_A );
+            if ( !$row && $this->free_cap_reached() ) {
+                $result['ok'] = false;
+                return $result;
+            }
+            $author = ( array_key_exists( 'author', $data ) ? (string) $data['author'] : (string) ($row['author'] ?? '') );
+            $editor = ( array_key_exists( 'editor', $data ) ? (string) $data['editor'] : (string) ($row['editor'] ?? '') );
+            $this->clear_creator_rows();
+            $this->sync_creators(
+                $u,
+                $data,
+                $this->broadcast_type( $atype, $author ),
+                $this->broadcast_type( $etype, $editor ),
+                $roles
+            );
+            // A new link hasn't been checked yet.
+            if ( $row && array_key_exists( 'url', $data ) && $data['url'] !== (string) ($row['url'] ?? '') ) {
+                $data['link_status'] = '';
+                $data['link_checked_at'] = null;
+            }
+            if ( $row ) {
+                $written = ( $data ? $wpdb->update(
+                    $t,
+                    $data,
+                    [
+                        'uuid' => $u,
+                    ],
+                    array_fill( 0, count( $data ), '%s' ),
+                    ['%s']
+                ) : 0 );
+            } else {
+                $insert = [
+                    'uuid' => $u,
+                ] + $data;
+                $format = array_fill( 0, count( $insert ), '%s' );
+                if ( $this->owner_column() ) {
+                    $insert['created_by'] = get_current_user_id();
+                    $format[] = '%d';
+                }
+                $written = $wpdb->insert( $t, $insert, $format );
+            }
+            if ( false === $written ) {
+                self::log_db_failure( 'save reference ' . $u );
+                $result['ok'] = false;
+                return $result;
+            }
+            do_action( 'citekit_ref_changed', $u );
+            return $result;
         }
 
         private function author_type_options( string $current ) : string {
@@ -5328,26 +5774,24 @@ if ( function_exists( 'crm_fs' ) ) {
     CiteKit_Manager::instance();
     require_once plugin_dir_path( __FILE__ ) . 'includes/class-blocks.php';
     new CiteKit_Blocks(CiteKit_Manager::instance(), plugin_dir_url( __FILE__ ), plugin_dir_path( __FILE__ ));
-    require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-lookup.php';
-    new CiteKit_Lookup();
+    // Each module loads only while it is switched on. Shortcodes and blocks already in posts keep
+    // rendering either way; see CiteKit_Modules.
     require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-reference-schema.php';
-    require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-interop.php';
-    new CiteKit_Interop(CiteKit_Manager::instance());
+    if ( CiteKit_Modules::on( 'references' ) ) {
+        require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-lookup.php';
+        new CiteKit_Lookup();
+        require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-interop.php';
+        new CiteKit_Interop(CiteKit_Manager::instance());
+        require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-cite-ingest.php';
+        new CiteKit_Cite_Ingest(CiteKit_Manager::instance());
+    }
+    if ( CiteKit_Modules::on( 'extension' ) ) {
+        require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-extension.php';
+        new CiteKit_Extension(CiteKit_Manager::instance());
+    }
+    // Glossary output (glossaries, term links and term pages) renders whether or not the module is on.
     require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-glossary-schema.php';
     CiteKit_Glossary_Schema::instance();
-    // carry @fs_premium_only, so Freemius stripped the file from the free build
-    if ( is_admin() ) {
-        // file_exists first: this file used to be listed in the @fs_premium_only
-        $ck_glossary_admin = plugin_dir_path( __FILE__ ) . 'includes/class-citekit-glossary-admin.php';
-        if ( file_exists( $ck_glossary_admin ) ) {
-            require_once $ck_glossary_admin;
-            CiteKit_Glossary_Admin::instance();
-        }
-    }
-    require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-cite-ingest.php';
-    new CiteKit_Cite_Ingest(CiteKit_Manager::instance());
-    require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-extension.php';
-    new CiteKit_Extension(CiteKit_Manager::instance());
     require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-glossary.php';
     CiteKit_Glossary::instance();
     require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-glossary-pages.php';
@@ -5356,4 +5800,25 @@ if ( function_exists( 'crm_fs' ) ) {
     CiteKit_Glossary_SEO::instance();
     require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-glossary-links.php';
     CiteKit_Glossary_Links::instance();
+    if ( is_admin() && CiteKit_Modules::on( 'glossary' ) ) {
+        // Checked first: older builds left this file out of the free edition.
+        $ck_glossary_admin = plugin_dir_path( __FILE__ ) . 'includes/class-citekit-glossary-admin.php';
+        if ( file_exists( $ck_glossary_admin ) ) {
+            require_once $ck_glossary_admin;
+            CiteKit_Glossary_Admin::instance();
+        }
+    }
+    if ( is_admin() ) {
+        require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-modules-admin.php';
+        CiteKit_Modules_Admin::instance();
+        require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-companion.php';
+        CiteKit_Companion::instance();
+    }
+    // Scheduled glossary jobs stop when the Glossary module is switched off, and start again when it comes back.
+    add_action( 'citekit_module_disabled', static function ( $id ) {
+        if ( 'glossary' === $id && function_exists( 'wp_unschedule_hook' ) ) {
+            wp_unschedule_hook( 'citekit_glossary_sync' );
+            wp_unschedule_hook( 'citekit_glossary_usage_rebuild' );
+        }
+    } );
 }

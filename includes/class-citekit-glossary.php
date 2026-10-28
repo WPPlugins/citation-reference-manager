@@ -26,6 +26,12 @@ final class CiteKit_Glossary {
 	}
 
 	private function __construct() {
+		// Glossaries already in posts keep rendering when the Glossary module is off.
+		add_shortcode( 'glossary', [ $this, 'sc_glossary' ] );
+		if ( ! CiteKit_Modules::on( 'glossary' ) ) {
+			return;
+		}
+
 		add_action( 'init',                  [ $this, 'maybe_install' ], 5 );
 		add_action( 'admin_menu',            [ $this, 'add_menu' ], 20 );
 		add_action( 'admin_enqueue_scripts', [ $this, 'enqueue' ] );
@@ -37,8 +43,6 @@ final class CiteKit_Glossary {
 
 		add_action( 'wp_ajax_citekit_glossary_link',   [ $this, 'ajax_link' ] );
 		add_action( 'wp_ajax_citekit_glossary_lookup', [ $this, 'ajax_lookup' ] );
-
-		add_shortcode( 'glossary', [ $this, 'sc_glossary' ] );
 	}
 
 	private function table(): string {
@@ -715,15 +719,35 @@ final class CiteKit_Glossary {
 		return is_array( $d ) ? array_values( array_map( 'strval', $d ) ) : [];
 	}
 
+	private $usage_map = null;
+
+	/** Counts posts using each glossary term, read in one pass and kept for the request. */
 	public function tooltip_usage( int $id ): int {
-		global $wpdb;
-		$like = '%data-glossary="' . $wpdb->esc_like( (string) $id ) . '"%';
-		return (int) $wpdb->get_var( $wpdb->prepare(
-			"SELECT COUNT(ID) FROM {$wpdb->posts}
-			  WHERE post_status NOT IN('trash','auto-draft','inherit')
-			    AND post_content LIKE %s",
-			$like
-		) );
+		if ( null === $this->usage_map ) {
+			global $wpdb;
+			$this->usage_map = [];
+			$last = 0;
+			do {
+				// phpcs:ignore WordPress.DB.DirectDatabaseQuery
+				$rows = $wpdb->get_results( $wpdb->prepare(
+					"SELECT ID, post_content FROM {$wpdb->posts}
+					  WHERE ID > %d AND post_status NOT IN('trash','auto-draft','inherit')
+					    AND post_content LIKE %s
+					  ORDER BY ID ASC LIMIT 200",
+					$last,
+					'%data-glossary="%'
+				) );
+				foreach ( (array) $rows as $r ) {
+					$last = (int) $r->ID;
+					if ( preg_match_all( '/data-glossary="(\d+)"/', (string) $r->post_content, $m ) ) {
+						foreach ( array_unique( $m[1] ) as $gid ) {
+							$this->usage_map[ (int) $gid ] = ( $this->usage_map[ (int) $gid ] ?? 0 ) + 1;
+						}
+					}
+				}
+			} while ( $rows && count( $rows ) === 200 );
+		}
+		return (int) ( $this->usage_map[ $id ] ?? 0 );
 	}
 
 	public function normalize( array $raw ) {

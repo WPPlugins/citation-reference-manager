@@ -145,12 +145,12 @@
   --ck-bib-serif:       Newsreader, Georgia, "Times New Roman", serif;
   --ck-bib-sans:        "Inter Tight", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --ck-bib-mono:        "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  --ck-bib-frame:       52px;
 
   position: relative;
   width: 100%;
   margin: 2em 0;
-  padding: 0 24px;
+  padding: 0;
+  border-top: 1px solid var(--ck-bib-rule);
   color: var(--ck-bib-text);
   font-family: var(--ck-bib-sans);
   box-sizing: border-box;
@@ -158,25 +158,6 @@
 .ck-bibliography *,
 .ck-bibliography *::before,
 .ck-bibliography *::after { box-sizing: border-box; }
-
-.ck-bibliography::before {
-  content: "";
-  position: absolute;
-  top: 0; left: 0;
-  width: var(--ck-bib-frame); height: 32px;
-  border-top: 1px solid var(--ck-bib-rule);
-  border-left: 1px solid var(--ck-bib-rule);
-  pointer-events: none;
-}
-.ck-bibliography::after {
-  content: "";
-  position: absolute;
-  right: 0; bottom: 0;
-  width: var(--ck-bib-frame); height: 32px;
-  border-right: 1px solid var(--ck-bib-rule);
-  border-bottom: 1px solid var(--ck-bib-rule);
-  pointer-events: none;
-}
 
 .ck-bibliography__details { margin: 0; padding: 0; }
 
@@ -260,6 +241,13 @@
   line-height: 1.75;
 }
 .ck-bibliography.ck-bibliography--hanging .ck-reference__citation { padding-left: 2em; text-indent: -2em; }
+.ck-bibliography:not(.ck-bibliography--hanging) .ck-reference__citation { padding-left: var(--ck-bib-num-w, 36px); }
+.ck-bibliography:not(.ck-bibliography--hanging) .ck-reference__number {
+  display: inline-block;
+  width: var(--ck-bib-num-w, 36px);
+  margin: 0 0 0 calc(-1 * var(--ck-bib-num-w, 36px));
+  white-space: nowrap;
+}
 
 .ck-reference__number {
   display: inline;
@@ -375,9 +363,6 @@
 }
 
 @media (max-width: 640px) {
-  .ck-bibliography { padding: 0 17px; --ck-bib-frame: 38px; }
-  .ck-bibliography::before,
-  .ck-bibliography::after { height: 25px; }
   .ck-bibliography__summary { padding: 20px 0 19px; }
   .ck-bibliography__description { margin-bottom: 20px; font-size: 13.5px; }
   .ck-reference__citation { font-size: 16px; line-height: 1.7; }

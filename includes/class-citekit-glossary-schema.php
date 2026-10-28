@@ -22,8 +22,10 @@ final class CiteKit_Glossary_Schema {
 	private function __construct() {
 		add_action( 'citekit_glossary_rendered', [ $this, 'collect' ], 10, 2 );
 		add_action( 'wp_footer',                 [ $this, 'render' ], 20 );
-		add_action( 'admin_init',                [ $this, 'register_settings' ] );
-		add_action( 'citekit_settings_cards',    [ $this, 'render_card' ] );
+		if ( CiteKit_Modules::on( 'glossary' ) ) {
+			add_action( 'admin_init',             [ $this, 'register_settings' ] );
+			add_action( 'citekit_settings_cards', [ $this, 'render_card' ] );
+		}
 	}
 
 	public function register_settings(): void {

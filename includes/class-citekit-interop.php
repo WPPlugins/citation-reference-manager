@@ -129,6 +129,26 @@ final class CiteKit_Interop {
 
 		if ( $format === 'auto' ) $format = $this->detect_format( $data );
 
+		// [cite] shortcodes carrying their own details go in the way they would from a saved post.
+		if ( $format === 'cite' ) {
+			$ingest = class_exists( 'CiteKit_Cite_Ingest' ) ? CiteKit_Cite_Ingest::current() : null;
+			if ( ! $ingest ) {
+				wp_send_json_error( [ 'message' => 'Shortcode import is not available right now.' ] );
+			}
+			$res = $ingest->import_text( $data );
+			if ( ! $res['found'] ) {
+				wp_send_json_error( [ 'message' => 'No [cite] shortcodes were found.' ] );
+			}
+			wp_send_json_success( [
+				'imported'   => $res['imported'],
+				'skipped'    => 0,
+				'duplicates' => $res['duplicates'],
+				'capped'     => $res['capped'],
+				'problems'   => $res['problems'],
+				'format'     => 'cite',
+			] );
+		}
+
 		switch ( $format ) {
 			case 'bibtex':  $records = $this->parse_bibtex( $data );   break;
 			case 'ris':     $records = $this->parse_ris( $data );      break;
@@ -293,6 +313,7 @@ final class CiteKit_Interop {
 	}
 
 	private function detect_format( string $data ): string {
+		if ( preg_match( '/\[cite(?=[\s\]\/])/i', $data ) ) return 'cite';
 		$head = ltrim( $data );
 		if ( $head !== '' && ( $head[0] === '{' || $head[0] === '[' ) ) return 'csljson';
 		if ( preg_match( '/^\s*@\w+\s*\{/m', $data ) ) return 'bibtex';

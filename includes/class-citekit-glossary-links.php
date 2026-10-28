@@ -23,7 +23,9 @@ final class CiteKit_Glossary_Links {
 	private function __construct() {
 		add_action( 'init', [ $this, 'register' ], 20 );
 		add_filter( 'the_content', [ $this, 'resolve_links' ], 12 );
-		add_filter( 'the_content', [ $this, 'autolink' ], 13 );
+		if ( CiteKit_Modules::on( 'glossary' ) ) {
+			add_filter( 'the_content', [ $this, 'autolink' ], 13 );
+		}
 	}
 
 	public function register(): void {
