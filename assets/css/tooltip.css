@@ -413,3 +413,10 @@
 .ck-glossary__definition{margin:0;}
 .ck-glossary__examples{margin:.5em 0 0 1.2em;padding:0;font-size:.92em;opacity:.85;}
 .ck-glossary__related{margin:.5em 0 0;font-size:.9em;opacity:.8;}
+
+/* Reference Sets: group headings inside the list */
+.ck-reference-set .ck-reference-set__group { margin: 22px 0 10px; padding: 0; font-size: 1em; font-weight: 700; line-height: 1.35; letter-spacing: 0; text-transform: none; }
+.ck-reference-set .ck-bibliography__description + .ck-reference-set__group,
+.ck-reference-set .ck-bibliography__content > .ck-reference-set__group:first-child { margin-top: 4px; }
+.ck-reference-set .ck-reference-set__group + .ck-bibliography__list { margin-top: 0; }
+

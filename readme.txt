@@ -4,7 +4,7 @@ Tags: footnotes, citations, bibliographies, tooltips, glossary
 Requires at least: 6.3
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 4.4.8
+Stable tag: 4.5.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -20,7 +20,7 @@ CiteKit keeps the source information behind your published content in WordPress,
 
 **🧩 Simple footnotes when that's all you need. Complete reference management when you need more.**
 
-Activate what you need. Disable what you don't. Under CiteKit → Modules, switch on Footnotes, Tooltips, References (the Reference Library, citations, bibliographies and citation styles), Glossary and the Browser extension one by one, or pick a preset: **Footnotes only** for numbered footnotes with no library, styles or bibliographies to set up, or **Complete toolkit** for everything. A module that is switched off loads none of its code, editor controls, admin screens or scheduled jobs. Its data is kept, content already published with it keeps showing, and switching it back on brings it back as it was.
+Activate what you need. Disable what you don't. Under CiteKit → Modules, switch on Footnotes, Tooltips, References (the Reference Library, citations, bibliographies and citation styles), Reference Sets, Glossary and the Browser extension one by one, or pick a preset: **Footnotes only** for numbered footnotes with no library, styles or bibliographies to set up, or **Complete toolkit** for everything. A module that is switched off loads none of its code, editor controls, admin screens or scheduled jobs. Its data is kept, content already published with it keeps showing, and switching it back on brings it back as it was.
 
 **🎯 Built for content that cites its sources:**
 
@@ -40,6 +40,7 @@ Activate what you need. Disable what you don't. Under CiteKit → Modules, switc
 * **Source types for online publishing** — web pages, journal articles, books and chapters, reports, news, theses, datasets and standards, plus videos, social posts, wiki articles and code repositories, films, TV episodes, podcast episodes, music recordings and audiobooks. Each records what identifies the exact version cited, from a DOI to a wiki revision id to a commit, or a series, season and episode.
 * **Reference import and export** — import existing references from BibTeX, RIS, or CSL-JSON and export CiteKit references back into those formats for use in other reference-management and publishing systems. References already in your library are recognised by DOI, PubMed ID or ISBN and skipped, so importing twice doesn't create duplicates.
 * **Multiple citation styles** — publish references using APA, MLA, Chicago Author-Date, Chicago Notes-Bibliography, Harvard, IEEE, Vancouver, AMA, Nature, or Web-Native. Author-date styles cite as (Smith, 2024) in the text; numbered styles cite as [1] or a superscript number. Choose one style for the whole site; each style uses its standard bibliography heading unless you set your own.
+* **Reference Sets** — make named, reusable groups of references from your library, such as My Publications, Selected Publications, a course reading list or a project's sources, and show one anywhere with `[reference_set id="my-publications"]` or the Reference Set block. Order a set by hand or by newest, oldest, title or author, and group it by year or source type. A reference can be in any number of sets, and editing it in the library updates every set it's in.
 * **Reference reuse** — cite the same source from multiple posts while maintaining one underlying source record instead of duplicating its metadata throughout the site.
 * **Structured creators** — record each author or editor as a person or an organization, so institutional names are published whole and personal names are inverted or initialised as the citation style requires. Films, broadcasts, podcasts, recordings and audiobooks also record directors, writers, producers, performers, hosts, composers and narrators.
 * **CiteBox** — every source a post cites, listed under the editor as it will appear in the bibliography, with missing details flagged. Open any of them to fill in or correct its details, or rename its citation ID across every post that uses it. Works in the block editor, the classic editor, Divi and other page builders.
@@ -64,6 +65,7 @@ Activate what you need. Disable what you don't. Under CiteKit → Modules, switc
 * **Custom Citation Style Builder** — build your own in-text and bibliography formats (author order, punctuation, italics, separators) with a live preview, applied site-wide, per post type, or per post.
 * **Multi-style switching** — give any post, or any one bibliography, its own citation style instead of one style for the whole site.
 * **Global reference editing** — edit a reference in your Reference Library and the change propagates to every post that cites it.
+* **Reference Tags** — label references with tags such as My Publication, Methods or Project Alpha, right in the Reference Library's details panel; filter the library by tag, rename or delete a tag everywhere at once, and add `tags="…"` to `[cite]` shortcodes you import. Tags travel in CiteKit's CSL-JSON export and as keywords in BibTeX and RIS. If Premium lapses, your tags are kept and come back when you renew.
 * **In-post reference search** — search your Reference Library and insert a predefined reference right from the post editor.
 * **Custom post type support** — use CiteKit on all posts, pages, and custom post types, and apply a custom-built citation style per post.
 * **Citation schema** — publish schema.org / JSON-LD data for the sources a post cites, switched on per post, so search engines and other tools can read the citation metadata.
@@ -74,9 +76,11 @@ Activate what you need. Disable what you don't. Under CiteKit → Modules, switc
 
 == 🧱 CiteKit Blocks & Formats ==
 
-Three blocks in the CiteKit category of the block inserter:
+Four blocks in the CiteKit category of the block inserter:
 
 **Bibliography by CiteKit** — the formatted, backlinked bibliography for the current post.
+
+**Reference Set** — one of your Reference Sets, such as a publication list or reading list, with its own sort and grouping.
 
 **Footnotes by CiteKit** — the numbered footnote list collected from earlier in the post, with hover previews and integration with the rest of the plugin.
 
@@ -86,17 +90,16 @@ Three buttons on the Paragraph block toolbar — **Cite**, **Tooltip**, and **Fo
 
 == ⚙️ Try These Free Tools from CiteKit ==
 
-Use CiteKit's free browser tools to find source information, generate citations and bibliographies, check citation links, create citation schema, and inspect reference data before publishing.
+Use CiteKit's free browser tools to find source information, generate citations and bibliographies, check citation links and create citation schema.
 
 * [Bibliography Generator](https://citekit.com/bibliography-generator/)
 * [Citation Generator](https://citekit.com/citation-generator/)
 * [Citation Link Checker](https://citekit.com/citation-link-checker/)
 * [Citation Schema Generator](https://citekit.com/citation-schema-generator/)
-* [LLM Reference Auditor](https://citekit.com/llm-reference-auditor/)
 
 == 🔌 External Services ==
 
-CiteKit Reference Manager can look up source details for you instead of making you type them. Each lookup is something you start, in the admin, by pasting a URL, DOI, ISBN or PubMed ID, or by searching. Nothing is sent automatically, nothing is sent from the front end of your site, and no personal data or site data is transmitted — only the identifier you entered.
+CiteKit Reference Manager can look up source details for you instead of making you type them. Each lookup is something you start, in the admin, by pasting a URL, DOI, ISBN or PubMed ID, or by searching. Nothing is sent from the front end of your site, and no personal data or site data is transmitted — only the identifier you entered.
 
 **Crossref** — when you add a source by DOI or by a link that contains one, search by title, or add a web page that states its DOI but not its authors, date or type of work, the DOI or your search text is sent to `api.crossref.org` to retrieve the work's title, authors, journal and publication date.
 [Privacy policy](https://www.crossref.org/operations-and-sustainability/privacy/)
@@ -114,6 +117,9 @@ CiteKit Reference Manager can look up source details for you instead of making y
 [Terms of service](https://www.youtube.com/t/terms) · [Privacy policy](https://policies.google.com/privacy)
 
 **Web pages you add or check** — when you add a source by URL, your site requests that page directly to read its citation metadata. The link checker does the same for sources already in your library, to report which links no longer resolve. These requests go to whatever address you saved. A `doi.org` or PubMed link is looked up at Crossref or PubMed as described above; for any other address no third party is involved.
+
+**CiteKit.com** — the **What's New with CiteKit** box on the Dashboard, shown to administrators, reads the latest release notes and the five newest blog posts from the public pages of `citekit.com`, at most twice a day. The request sends nothing about your site, its users or its content. Hide the box under **Screen Options** on the Dashboard.
+[Privacy policy](https://citekit.com/privacy/)
 
 **Freemius** — the plugin's licensing and update service. It is contacted for licence checks, updates and, if you choose to buy, checkout. It also handles the optional opt-in; if you skip the opt-in, no account data is shared.
 [Terms of service](https://freemius.com/terms/) · [Privacy policy](https://freemius.com/privacy/)
@@ -160,13 +166,13 @@ Yes. Choose **Footnotes only** under CiteKit → Modules, or when CiteKit first 
 
 It stays exactly as it is. Citations, footnotes, tooltips, bibliographies and glossaries already in your posts keep showing; only the editor controls, admin screens and background work for that module go. Nothing is deleted, and switching the module back on restores its settings. Deleting the plugin is separate: your data is removed only if you chose that under Settings → Data & Privacy.
 
+= Can I list references that aren't cited in a post, like my publications? =
+
+Yes. Under **CiteKit → Reference Sets**, make a set, pick its references from your library and choose how it's ordered and grouped, then show it with `[reference_set id="…"]` or the Reference Set block. `[bibliography]` keeps listing only the sources a post cites.
+
 = Is this a replacement for Zotero or EndNote? =
 
 No. CiteKit is optimised for WordPress publishing workflows, not full academic reference management.
-
-= Does this work with the block editor? =
-
-Yes. CiteKit provides Bibliography, Footnotes, and Glossary blocks, Cite, Tooltip and Footnote buttons on the Paragraph toolbar, and a sidebar panel for each source's full details. The CiteBox under the editor works in the classic editor and page builders too.
 
 = Which citation styles are included? =
 

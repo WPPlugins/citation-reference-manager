@@ -18,6 +18,9 @@ final class CiteKit_Blocks {
 		if ( CiteKit_Modules::on( 'references' ) ) {
 			add_action( 'rest_api_init',               [ $this, 'register_rest_routes' ] );
 		}
+		if ( CiteKit_Modules::on( 'sets' ) ) {
+			add_action( 'enqueue_block_editor_assets', [ $this, 'reference_set_editor_data' ] );
+		}
 		if ( CiteKit_Modules::on( 'glossary' ) ) {
 			add_action( 'enqueue_block_editor_assets', [ $this, 'glossary_editor_data' ] );
 		}
@@ -64,6 +67,18 @@ final class CiteKit_Blocks {
 		);
 		register_block_type( $this->dir . 'blocks/bibliography/block.json', $this->block_args( 'references', [
 			'render_callback' => [ $this, 'render_block_bibliography' ],
+			'editor_style'    => 'citekit-blocks-editor',
+		] ) );
+
+		wp_register_script(
+			'citekit-block-reference-set-editor',
+			$this->url . 'blocks/reference-set/editor.js',
+			[ 'wp-blocks', 'wp-element', 'wp-block-editor', 'wp-components', 'wp-i18n', 'wp-server-side-render' ],
+			filemtime( $this->dir . 'blocks/reference-set/editor.js' ),
+			true
+		);
+		register_block_type( $this->dir . 'blocks/reference-set/block.json', $this->block_args( 'sets', [
+			'render_callback' => [ $this, 'render_block_reference_set' ],
 			'editor_style'    => 'citekit-blocks-editor',
 		] ) );
 
@@ -256,6 +271,30 @@ final class CiteKit_Blocks {
 		if ( ! empty( $atts['style'] ) ) $sc_atts['style'] = sanitize_text_field( $atts['style'] );
 		if ( ! empty( $atts['title'] ) ) $sc_atts['title'] = sanitize_text_field( $atts['title'] );
 		return $this->manager->sc_bibliography( $sc_atts );
+	}
+
+	public function render_block_reference_set( array $atts ): string {
+		if ( ! class_exists( 'CiteKit_Reference_Sets' ) ) return '';
+		return CiteKit_Reference_Sets::instance()->render( [
+			'id'    => (string) ( $atts['set'] ?? '' ),
+			'style' => (string) ( $atts['style'] ?? '' ),
+			'sort'  => (string) ( $atts['sort'] ?? '' ),
+			'group' => (string) ( $atts['group'] ?? '' ),
+		] );
+	}
+
+	public function reference_set_editor_data(): void {
+		if ( ! class_exists( 'CiteKit_Reference_Sets' ) ) return;
+		wp_add_inline_script(
+			'citekit-block-reference-set-editor',
+			'window.CiteKitRefSetBlock = ' . wp_json_encode( [
+				'sets'    => CiteKit_Reference_Sets::instance()->block_options(),
+				'styles'  => $this->manager->style_options_for_panel(),
+				'premium' => CiteKit_Manager::licensed(),
+				'admin'   => admin_url( 'admin.php?page=' . CiteKit_Reference_Sets::PAGE ),
+			] ) . ';',
+			'before'
+		);
 	}
 
 	public function render_block_footnotes( array $atts ): string {

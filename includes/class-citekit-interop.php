@@ -165,12 +165,14 @@ final class CiteKit_Interop {
 		$seen = [];
 		foreach ( $records as $rec ) {
 			if ( ( $rec['title'] ?? '' ) === '' && ( $rec['author'] ?? '' ) === '' ) { $skipped++; continue; }
+			$tags = class_exists( 'CiteKit_Tags' ) && CiteKit_Tags::editable() ? CiteKit_Tags::parse( (array) ( $rec['_tags'] ?? [] ) ) : [];
 			$rec  = $this->through_schema( $rec, $format );
 			$keys = $this->duplicate_keys( $rec );
 			// Already in the library, or earlier in this same file: keep the one we have.
 			if ( array_intersect( $keys, array_keys( $seen ) ) || $this->in_library( $rec ) ) { $duplicates++; continue; }
 			$uuid = $this->manager->insert_imported_reference( $rec );
 			if ( $uuid === '' ) { $capped = true; break; }
+			if ( $tags ) CiteKit_Tags::instance()->add( $uuid, $tags );
 			foreach ( $keys as $k ) $seen[ $k ] = true;
 			$imported++;
 		}
@@ -393,6 +395,8 @@ final class CiteKit_Interop {
 				'version'        => $llm ? '' : $version,
 				'accessed'       => $accessed,
 				'_names'         => $names,
+				// CiteKit's own tags travel in "custom"; keywords from other tools are not read as tags.
+				'_tags'          => is_array( $item['custom']['citekit_tags'] ?? null ) ? $item['custom']['citekit_tags'] : [],
 			] );
 		}
 		return $out;
@@ -694,6 +698,13 @@ final class CiteKit_Interop {
 		return array_values( array_filter( array_map( 'trim', preg_split( '/\s*;\s*/', $s ) ) ) );
 	}
 
+	/** A reference's tag names, for the keyword fields other reference managers read as tags. */
+	private function tag_labels( $r ): array {
+		if ( ! class_exists( 'CiteKit_Tags' ) || empty( $r->tags ) ) return [];
+		$t = CiteKit_Tags::instance();
+		return array_map( [ $t, 'label' ], CiteKit_Tags::slugs_in( $r->tags ) );
+	}
+
 	private function export_csl_json( array $rows ): string {
 		$items = [];
 		foreach ( $rows as $r ) {
@@ -705,6 +716,11 @@ final class CiteKit_Interop {
 				// CiteKit's own source type, so a CiteKit import gets back exactly what was exported.
 				'custom' => [ 'citekit_type' => $type ],
 			];
+			$tag_labels = $this->tag_labels( $r );
+			if ( $tag_labels ) {
+				$item['custom']['citekit_tags'] = $tag_labels;
+				$item['keyword'] = implode( ', ', $tag_labels );
+			}
 			if ( $g( 'title' ) !== '' ) $item['title'] = $g( 'title' );
 
 			// Contributors, from the structured list where there is one (keeps people and organizations apart).
@@ -828,6 +844,8 @@ final class CiteKit_Interop {
 			if ( ( $r->source_type ?? '' ) === 'ai' ) {
 				$fields['note'] = trim( 'Large language model. ' . ( $fields['note'] ?? '' ) );
 			}
+			$tag_labels = $this->tag_labels( $r );
+			if ( $tag_labels ) $fields['keywords'] = implode( ', ', $tag_labels );
 
 			$lines = [ '@' . $etype . '{' . $key . ',' ];
 			foreach ( $fields as $fk => $fv ) {
@@ -882,6 +900,7 @@ final class CiteKit_Interop {
 			if ( ! empty( $r->accessed ) ) $L[] = 'Y2  - ' . $r->accessed;
 			if ( ! empty( $r->model ) )    $L[] = 'C1  - Model: ' . $r->model;
 			if ( ! empty( $r->prompt ) )   $L[] = 'N1  - ' . $r->prompt;
+			foreach ( $this->tag_labels( $r ) as $kw ) $L[] = 'KW  - ' . $kw;
 			$L[] = 'ER  - ';
 			$out[] = implode( "\r\n", $L );
 		}

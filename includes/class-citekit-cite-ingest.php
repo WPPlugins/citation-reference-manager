@@ -49,6 +49,7 @@ final class CiteKit_Cite_Ingest {
 			if ( $id === '' ) continue;
 			$touched[] = $id;
 
+			$tags     = self::take_tags( $attrs );
 			$existing = $this->find_reference( $id );
 			$result   = CiteKit_Reference_Schema::normalize( $attrs, 'shortcode' );
 			$ref      = $result['reference'];
@@ -64,6 +65,7 @@ final class CiteKit_Cite_Ingest {
 					continue;
 				}
 				if ( $this->fill_placeholder( $id, $ref ) ) {
+					self::tag( $id, $tags );
 					$lines = array_map( static fn( $w ) => $w['message'], $result['warnings'] );
 					array_unshift( $lines, 'Added from this post. Ingestion is not verification — review it before publishing.' );
 					$notices[] = [
@@ -144,6 +146,7 @@ final class CiteKit_Cite_Ingest {
 			$row         = CiteKit_Reference_Schema::to_storage( $ref );
 			$row['uuid'] = $id;
 			$uuid        = $this->manager->insert_imported_reference( $row );
+			if ( $uuid !== '' ) self::tag( $uuid, $tags );
 
 			if ( $uuid === '' ) {
 				$notices[] = [
@@ -194,11 +197,18 @@ final class CiteKit_Cite_Ingest {
 				$out['problems'][] = self::snippet( $cand['raw'] ) . ': this shortcode could not be read. Check that every value is in matching quotes.';
 				continue;
 			}
+			$tags = self::take_tags( $attrs );
+			$id   = isset( $attrs['id'] ) ? trim( (string) $attrs['id'] ) : '';
+			// [cite id="…" tags="…"] tags a reference the library already has.
+			if ( count( $attrs ) <= 1 && $tags && $id !== '' && ( $have = $this->find_reference( $id ) ) && ! $this->is_placeholder( $have ) ) {
+				self::tag( $id, $tags );
+				$out['duplicates']++;
+				continue;
+			}
 			if ( count( $attrs ) <= 1 ) {
 				$out['problems'][] = ( isset( $attrs['id'] ) ? trim( (string) $attrs['id'] ) : self::snippet( $cand['raw'] ) ) . ': this shortcode has no source details to import, only an id.';
 				continue;
 			}
-			$id     = isset( $attrs['id'] ) ? trim( (string) $attrs['id'] ) : '';
 			$result = CiteKit_Reference_Schema::normalize( $attrs, 'shortcode' );
 			$ref    = $result['reference'];
 			$label  = $id !== '' ? $id : (string) ( $attrs['title'] ?? 'A shortcode with no id' );
@@ -206,6 +216,7 @@ final class CiteKit_Cite_Ingest {
 			// An id the library already has keeps its stored details; an empty one is filled in.
 			$existing = $id !== '' ? $this->find_reference( $id ) : null;
 			if ( $existing && ! $this->is_placeholder( $existing ) ) {
+				self::tag( $id, $tags );
 				$out['duplicates']++;
 				continue;
 			}
@@ -215,6 +226,7 @@ final class CiteKit_Cite_Ingest {
 			}
 			if ( $existing ) {
 				if ( $this->fill_placeholder( $id, $ref ) ) {
+					self::tag( $id, $tags );
 					$out['imported']++;
 				} else {
 					$out['problems'][] = $label . ': the reference could not be saved.';
@@ -227,7 +239,8 @@ final class CiteKit_Cite_Ingest {
 			}
 
 
-			if ( $this->find_by_strong_identifier( $ref ) ) {
+			if ( $match = $this->find_by_strong_identifier( $ref ) ) {
+				self::tag( (string) $match->uuid, $tags );
 				$out['duplicates']++;
 				continue;
 			}
@@ -240,10 +253,12 @@ final class CiteKit_Cite_Ingest {
 			if ( $id !== '' ) {
 				$row['uuid'] = $id;
 			}
-			if ( $this->manager->insert_imported_reference( $row ) === '' ) {
+			$uuid = $this->manager->insert_imported_reference( $row );
+			if ( $uuid === '' ) {
 				$out['capped'] = true;
 				break;
 			}
+			self::tag( $uuid, $tags );
 			$out['imported']++;
 		}
 
@@ -313,6 +328,23 @@ final class CiteKit_Cite_Ingest {
 			},
 			$content
 		);
+	}
+
+	/**
+	 * tags="…" is organizing information, not a citation detail: it is taken out before the
+	 * shortcode is read as a reference. Without Premium it is left alone, never applied.
+	 */
+	private static function take_tags( array &$attrs ): array {
+		$raw = null;
+		foreach ( $attrs as $k => $v ) {
+			if ( is_string( $k ) && strtolower( trim( $k ) ) === 'tags' ) { $raw = $v; unset( $attrs[ $k ] ); }
+		}
+		if ( null === $raw || ! class_exists( 'CiteKit_Tags' ) || ! CiteKit_Tags::editable() ) return [];
+		return CiteKit_Tags::parse( (string) $raw );
+	}
+
+	private static function tag( string $uuid, array $tags ): void {
+		if ( $tags && $uuid !== '' && class_exists( 'CiteKit_Tags' ) ) CiteKit_Tags::instance()->add( $uuid, $tags );
 	}
 
 	private static function snippet( string $raw ): string {

@@ -4,7 +4,7 @@
  * Plugin Name:       Reference Manager for WordPress with Footnotes, Citations, Bibliographies, Tooltips and Glossary
  * Plugin URI:        https://citekit.com
  * Description:       Manage references, sources, and glossary terms in one place, with inline citations, footnotes, tooltip notes, and auto-generated bibliographies (APA, MLA, Chicago, Harvard, IEEE, Vancouver, AMA, Nature, Web-Native).
- * Version:           4.4.8
+ * Version:           4.5.0
  * Author:            writerspress
  * Author URI:        https://profiles.wordpress.org/writerspress/
  * Requires at least: 6.3
@@ -80,6 +80,8 @@ if ( function_exists( 'crm_fs' ) ) {
                 // phpcs:ignore
             }
             delete_option( 'citekit_glossary_sets' );
+            delete_option( 'citekit_reference_sets' );
+            delete_option( 'citekit_reference_tags' );
             delete_option( 'citekit_glossary_slug_history' );
             unset($table);
         }
@@ -103,6 +105,8 @@ if ( function_exists( 'crm_fs' ) ) {
         delete_option( 'citekit_glossary_schema' );
         delete_option( 'citekit_glossary_page' );
         delete_option( 'citekit_db_version' );
+        delete_option( 'citekit_news_cache' );
+        delete_transient( 'citekit_news_fresh' );
         delete_option( 'citekit_count_snapshot' );
         delete_option( 'citekit_setup_steps' );
         delete_option( 'citekit_modules' );
@@ -583,9 +587,9 @@ if ( function_exists( 'crm_fs' ) ) {
             return array_merge( $custom, $links );
         }
 
-        private const DB_VERSION = '4.4.2';
+        private const DB_VERSION = '4.5.0';
 
-        public const VERSION = '4.4.8';
+        public const VERSION = '4.5.0';
 
         public function activate() : void {
             CiteKit_Modules::on_activate( $this->has_existing_references() );
@@ -701,7 +705,7 @@ if ( function_exists( 'crm_fs' ) ) {
         public function create_table() : void {
             global $wpdb;
             $t = $wpdb->prefix . self::TABLE;
-            $sql = "CREATE TABLE `{$t}` (\n\t\t\tuuid            VARCHAR(150)  NOT NULL,\n\t\t\tsource_type     VARCHAR(32)   NOT NULL DEFAULT 'webpage',\n\t\t\tauthor          VARCHAR(255)  DEFAULT '',\n\t\t\ttitle           TEXT,\n\t\t\tyear            VARCHAR(10)   DEFAULT '',\n\t\t\turl             TEXT,\n\t\t\tlink_status     VARCHAR(10)   DEFAULT '',\n\t\t\tlink_checked_at DATETIME      DEFAULT NULL,\n\t\t\tpost_count      SMALLINT      NOT NULL DEFAULT 0,\n\t\t\tjournal         VARCHAR(500)  DEFAULT NULL,\n\t\t\tjournal_abbrev  VARCHAR(500)  DEFAULT NULL,\n\t\t\tvolume          VARCHAR(50)   DEFAULT NULL,\n\t\t\tissue           VARCHAR(50)   DEFAULT NULL,\n\t\t\tpages           VARCHAR(50)   DEFAULT NULL,\n\t\t\tpublisher       VARCHAR(500)  DEFAULT NULL,\n\t\t\tplace           VARCHAR(255)  DEFAULT NULL,\n\t\t\teditor          VARCHAR(500)  DEFAULT NULL,\n\t\t\tcreators        LONGTEXT      DEFAULT NULL,\n\t\t\tedition         VARCHAR(50)   DEFAULT NULL,\n\t\t\tdoi             VARCHAR(255)  DEFAULT NULL,\n\t\t\tmodel           VARCHAR(255)  DEFAULT NULL,\n\t\t\tprompt          TEXT,\n\t\t\taccessed        VARCHAR(32)   DEFAULT NULL,\n\t\t\tissued          VARCHAR(32)   DEFAULT NULL,\n\t\t\tnumber          VARCHAR(100)  DEFAULT NULL,\n\t\t\tgenre           VARCHAR(160)  DEFAULT NULL,\n\t\t\tversion         VARCHAR(100)  DEFAULT NULL,\n\t\t\tisbn            VARCHAR(20)   DEFAULT NULL,\n\t\t\tissn            VARCHAR(20)   DEFAULT NULL,\n\t\t\tpmid            VARCHAR(20)   DEFAULT NULL,\n\t\t\tlanguage        VARCHAR(20)   DEFAULT NULL,\n\t\t\tnote            TEXT,\n\t\t\tcreated_by      BIGINT UNSIGNED NOT NULL DEFAULT 0,\n\t\t\tPRIMARY KEY  (uuid)\n\t\t) {$wpdb->get_charset_collate()};";
+            $sql = "CREATE TABLE `{$t}` (\n\t\t\tuuid            VARCHAR(150)  NOT NULL,\n\t\t\tsource_type     VARCHAR(32)   NOT NULL DEFAULT 'webpage',\n\t\t\tauthor          VARCHAR(255)  DEFAULT '',\n\t\t\ttitle           TEXT,\n\t\t\tyear            VARCHAR(10)   DEFAULT '',\n\t\t\turl             TEXT,\n\t\t\tlink_status     VARCHAR(10)   DEFAULT '',\n\t\t\tlink_checked_at DATETIME      DEFAULT NULL,\n\t\t\tpost_count      SMALLINT      NOT NULL DEFAULT 0,\n\t\t\tjournal         VARCHAR(500)  DEFAULT NULL,\n\t\t\tjournal_abbrev  VARCHAR(500)  DEFAULT NULL,\n\t\t\tvolume          VARCHAR(50)   DEFAULT NULL,\n\t\t\tissue           VARCHAR(50)   DEFAULT NULL,\n\t\t\tpages           VARCHAR(50)   DEFAULT NULL,\n\t\t\tpublisher       VARCHAR(500)  DEFAULT NULL,\n\t\t\tplace           VARCHAR(255)  DEFAULT NULL,\n\t\t\teditor          VARCHAR(500)  DEFAULT NULL,\n\t\t\tcreators        LONGTEXT      DEFAULT NULL,\n\t\t\tedition         VARCHAR(50)   DEFAULT NULL,\n\t\t\tdoi             VARCHAR(255)  DEFAULT NULL,\n\t\t\tmodel           VARCHAR(255)  DEFAULT NULL,\n\t\t\tprompt          TEXT,\n\t\t\taccessed        VARCHAR(32)   DEFAULT NULL,\n\t\t\tissued          VARCHAR(32)   DEFAULT NULL,\n\t\t\tnumber          VARCHAR(100)  DEFAULT NULL,\n\t\t\tgenre           VARCHAR(160)  DEFAULT NULL,\n\t\t\tversion         VARCHAR(100)  DEFAULT NULL,\n\t\t\tisbn            VARCHAR(20)   DEFAULT NULL,\n\t\t\tissn            VARCHAR(20)   DEFAULT NULL,\n\t\t\tpmid            VARCHAR(20)   DEFAULT NULL,\n\t\t\tlanguage        VARCHAR(20)   DEFAULT NULL,\n\t\t\tnote            TEXT,\n\t\t\ttags            TEXT,\n\t\t\tcreated_by      BIGINT UNSIGNED NOT NULL DEFAULT 0,\n\t\t\tPRIMARY KEY  (uuid)\n\t\t) {$wpdb->get_charset_collate()};";
             require_once ABSPATH . 'wp-admin/includes/upgrade.php';
             dbDelta( $sql );
             $table_exists = $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $t ) );
@@ -1047,7 +1051,8 @@ if ( function_exists( 'crm_fs' ) ) {
                 'checked_at' => (string) ($r->link_checked_at ?? ''),
                 'editable'   => $editable,
                 'save'       => $this->library_save_action(),
-                'html'       => $this->reference_form_html( $r, (string) $r->uuid, !$editable ),
+                'html'       => $this->reference_form_html( $r, (string) $r->uuid, !$editable ) . (( class_exists( 'CiteKit_Tags' ) ? CiteKit_Tags::instance()->panel_html( (string) $r->uuid, $editable && CiteKit_Tags::editable() ) : '' )),
+                'tags'       => ( class_exists( 'CiteKit_Tags' ) ? CiteKit_Tags::instance()->for_reference( (string) $r->uuid ) : [] ),
             ];
         }
 
@@ -1085,10 +1090,11 @@ if ( function_exists( 'crm_fs' ) ) {
             'bibliography',
             'tooltip',
             'glossary',
-            'term'
+            'term',
+            'reference_set'
         ];
 
-        private const FRONT_MARKERS = '/\\[(?:cite|footnotes?|bibliography|tooltip|glossary|term)\\b|wp:citekit\\/|ck-cite-token|class="[^"]*\\bck-(?:cite|footnote|tooltip|bibliography|term|glossary)/i';
+        private const FRONT_MARKERS = '/\\[(?:cite|footnotes?|bibliography|tooltip|glossary|term|reference_set)\\b|wp:citekit\\/|ck-cite-token|class="[^"]*\\bck-(?:cite|footnote|tooltip|bibliography|term|glossary)/i';
 
         /** Registered early (block themes render content before wp_head), enqueued only when needed. */
         public function register_front_assets() : void {
@@ -1406,6 +1412,15 @@ if ( function_exists( 'crm_fs' ) ) {
                 );
                 wp_localize_script( 'citekit-add-source', 'citekitAddSource', $this->add_source_config() );
                 wp_add_inline_script( 'citekit-add-source', '( function () {' . '  document.addEventListener( "click", function ( e ) {' . '    var b = e.target.closest( "#ck-lib-add-source" ); if ( ! b ) return;' . '    e.preventDefault();' . '    if ( ! window.CiteKitAddSource ) return;' . '    window.CiteKitAddSource.open( {' . '      context: "library", title: "Add source to library",' . '      onSave: function ( f ) {' . '        window.CiteKitAddSource.saveToLibrary( f, function ( uuid, d ) { if ( uuid ) { location.reload(); return; } window.alert( ( d && d.data && d.data.message ) || "The reference could not be saved. Please try again." ); } );' . '      }' . '    } );' . '  } );' . '} )();', 'after' );
+                if ( class_exists( 'CiteKit_Tags' ) ) {
+                    wp_enqueue_script(
+                        'citekit-tags',
+                        $this->url . 'assets/js/tags.js',
+                        ['jquery'],
+                        filemtime( $this->dir . 'assets/js/tags.js' ),
+                        true
+                    );
+                }
                 wp_enqueue_script(
                     'citekit-interop',
                     $this->url . 'assets/js/interop.js',
@@ -1905,8 +1920,9 @@ if ( function_exists( 'crm_fs' ) ) {
             $t = $wpdb->prefix . self::TABLE;
             $this->recalculate_all_post_counts();
             $removed = [];
+            $in_sets = ( class_exists( 'CiteKit_Reference_Sets' ) ? CiteKit_Reference_Sets::instance()->member_ids() : [] );
             foreach ( (array) $wpdb->get_results( "SELECT * FROM `{$t}`" ) as $r ) {
-                if ( !$this->is_bare_reference( $r ) || isset( $this->cited_anywhere[(string) $r->uuid] ) ) {
+                if ( !$this->is_bare_reference( $r ) || isset( $this->cited_anywhere[(string) $r->uuid] ) || isset( $in_sets[(string) $r->uuid] ) ) {
                     continue;
                 }
                 if ( $this->uuid_in_use( (string) $r->uuid ) ) {
@@ -2406,6 +2422,7 @@ if ( function_exists( 'crm_fs' ) ) {
             $order = [
                 'citekit-getting-started',
                 'citekit-library',
+                'citekit-reference-sets',
                 'citekit-glossary',
                 'citekit-browser-extension',
                 'citekit-settings',
@@ -3548,6 +3565,19 @@ if ( function_exists( 'crm_fs' ) ) {
                 }
             }
             $last_checked = $wpdb->get_var( "SELECT MAX(link_checked_at) FROM `{$t}` WHERE link_checked_at IS NOT NULL" );
+            $ck_tags = ( class_exists( 'CiteKit_Tags' ) ? CiteKit_Tags::instance() : null );
+            $tag_options = [];
+            if ( $ck_tags && CiteKit_Tags::editable() ) {
+                foreach ( $rows as $r ) {
+                    foreach ( CiteKit_Tags::slugs_in( $r->tags ?? '' ) as $ck_slug ) {
+                        $tag_options[$ck_slug] = ($tag_options[$ck_slug] ?? 0) + 1;
+                    }
+                }
+                uksort( $tag_options, fn( $a, $b ) => strnatcasecmp( $ck_tags->label( $a ), $ck_tags->label( $b ) ) );
+            }
+            $tag_editable = $ck_tags && CiteKit_Tags::editable();
+            $tag_pick = ( $ck_tags && isset( $_GET['tag'] ) ? CiteKit_Tags::slug( sanitize_text_field( wp_unslash( (string) $_GET['tag'] ) ) ) : '' );
+            // phpcs:ignore WordPress.Security.NonceVerification.Recommended
             ?>
 		<div class="wrap ck-wrap">
 			<?php 
@@ -3756,6 +3786,54 @@ if ( function_exists( 'crm_fs' ) ) {
 							<button type="button" class="ck-l2-showall" id="ckShowAll" hidden><?php 
             esc_html_e( 'Show all', 'citation-reference-manager' );
             ?></button>
+							<?php 
+            if ( $tag_options ) {
+                ?>
+								<span class="ck-l2-tagfilter">
+									<?php 
+                echo CiteKit_Tags::icon();
+                // phpcs:ignore WordPress.Security.EscapeOutput -- fixed markup
+                ?>
+									<label class="screen-reader-text" for="ckFilterTag"><?php 
+                esc_html_e( 'Filter by tag', 'citation-reference-manager' );
+                ?></label>
+									<select id="ckFilterTag">
+										<option value=""><?php 
+                esc_html_e( 'Filter by tag', 'citation-reference-manager' );
+                ?></option>
+										<?php 
+                foreach ( $tag_options as $ck_slug => $ck_n ) {
+                    ?>
+											<option value="<?php 
+                    echo esc_attr( $ck_slug );
+                    ?>" <?php 
+                    selected( $tag_pick, (string) $ck_slug );
+                    ?>><?php 
+                    echo esc_html( $ck_tags->label( (string) $ck_slug ) . ' (' . $ck_n . ')' );
+                    ?></option>
+										<?php 
+                }
+                ?>
+									</select>
+								</span>
+							<?php 
+            }
+            ?>
+							<?php 
+            if ( $tag_editable ) {
+                ?>
+								<a class="ck-l2-showall ck-l2-managetags" href="<?php 
+                echo esc_url( admin_url( 'admin.php?page=' . CiteKit_Tags::PAGE ) );
+                ?>"><?php 
+                esc_html_e( 'Manage tags', 'citation-reference-manager' );
+                ?></a>
+								<?php 
+                echo $ck_tags->datalist_html();
+                // phpcs:ignore WordPress.Security.EscapeOutput -- escaped in datalist_html()
+                ?>
+							<?php 
+            }
+            ?>
 							<select class="ck-l2-hidden-filter" id="ckFilterStatus" aria-hidden="true" tabindex="-1">
 								<option value=""></option>
 							</select>
@@ -3859,6 +3937,9 @@ if ( function_exists( 'crm_fs' ) ) {
 						     data-anywhere="<?php 
                 echo ( $cited_any ? '1' : '0' );
                 ?>"
+						     data-tags="<?php 
+                echo esc_attr( implode( ',', $row_tags = ( $ck_tags ? CiteKit_Tags::slugs_in( $r->tags ?? '' ) : [] ) ) );
+                ?>"
 						     tabindex="0" role="button">
 							<div class="ck-li-main">
 								<div class="ck-li-t">
@@ -3880,6 +3961,17 @@ if ( function_exists( 'crm_fs' ) ) {
 										<span class="ck-ref-id"><?php 
                     echo esc_html( $r->uuid );
                     ?></span>
+									<?php 
+                }
+                ?>
+									<?php 
+                foreach ( $row_tags as $ck_slug ) {
+                    ?>
+										<span class="ck-tag ck-tag--sm"><?php 
+                    echo esc_html( $ck_tags->label( $ck_slug ) );
+                    ?><span class="screen-reader-text"> <?php 
+                    echo esc_html( $ck_slug );
+                    ?></span></span>
 									<?php 
                 }
                 ?>
@@ -4455,6 +4547,142 @@ if ( function_exists( 'crm_fs' ) ) {
                 $num_style = ' style="--ck-bib-num-w:' . (int) (ceil( $chars * 8.6 ) + 10) . 'px"';
             }
             return '<section class="' . $section_class . '"' . $num_style . ' aria-label="' . esc_attr( $label ) . '">' . '<details class="ck-bibliography__details"' . (( $open ? ' open' : '' )) . '>' . '<summary class="ck-bibliography__summary">' . '<span class="ck-bibliography__title">' . '<span class="ck-bibliography__count">' . esc_html( $count ) . '</span> ' . '<span class="ck-bibliography__label">' . esc_html( $label ) . '</span>' . '</span>' . $caret . '</summary>' . '<div class="ck-bibliography__content">' . $desc_html . '<ol class="ck-bibliography__list">' . $list . '</ol>' . $this->bibliography_footer() . '</div></details></section>';
+        }
+
+        /**
+         * Library rows for these citation ids, fetched in one query and keyed by id.
+         * Ids that are no longer in the library are left out.
+         */
+        public function references_by_ids( array $uuids ) : array {
+            $uuids = array_values( array_unique( array_filter( array_map( 'strval', $uuids ), 'strlen' ) ) );
+            if ( !$uuids ) {
+                return [];
+            }
+            global $wpdb;
+            $t = $wpdb->prefix . self::TABLE;
+            $out = [];
+            foreach ( array_chunk( $uuids, 500 ) as $chunk ) {
+                $ph = implode( ', ', array_fill( 0, count( $chunk ), '%s' ) );
+                $rows = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM `{$t}` WHERE uuid IN ({$ph})", $chunk ) );
+                foreach ( (array) $rows as $r ) {
+                    $out[(string) $r->uuid] = $r;
+                }
+            }
+            return $out;
+        }
+
+        /** The style a reference list uses: its own when one is allowed and set, otherwise the page's. */
+        public function list_style( string $requested ) : string {
+            $requested = strtolower( trim( $requested ) );
+            if ( $requested !== '' && $this->is_premium_active() && in_array( $requested, apply_filters( 'citekit_allowed_styles', self::STYLES ), true ) ) {
+                return $requested;
+            }
+            return $this->resolve_post_style();
+        }
+
+        /** What a reference list sorts on: lead names as the style orders them, year and title. */
+        public function list_sort_fields( stdClass $r, string $style ) : array {
+            $names = $this->citation_surnames( $r );
+            $lead = ( $names ? implode( ' ', $names ) : '' );
+            $title = preg_replace( '/^(the|a|an)\\s+/i', '', trim( (string) ($r->title ?? '') ) );
+            $fold = static function ( string $s ) : string {
+                return strtolower( ( function_exists( 'remove_accents' ) ? remove_accents( $s ) : $s ) );
+            };
+            return [
+                'author' => $fold( $lead ),
+                'year'   => $this->source_year( $r ),
+                'title'  => $fold( (string) $title ),
+            ];
+        }
+
+        /** Whether a library row has none of the details a list entry needs. */
+        public function reference_is_empty( $r ) : bool {
+            return $this->is_empty_reference( $r );
+        }
+
+        /**
+         * A reference list that isn't tied to the citations in a post, such as a Reference Set.
+         * Entries are formatted exactly as in a bibliography, without numbers or links back to
+         * citations, under optional group headings.
+         *
+         * @param array<int, array{heading:string, rows:array}> $groups
+         */
+        public function render_reference_list(
+            string $label,
+            string $desc,
+            array $groups,
+            string $style_override,
+            bool $open,
+            string $extra_class = ''
+        ) : string {
+            $style = $this->list_style( $style_override );
+            $schema = ( trim( $style_override ) === '' ? $this->active_schema() : null );
+            $use_schema = $schema && !empty( $schema['bibliography'] ) && class_exists( 'CiteKit_CSL' ) && class_exists( 'CiteKit_Schema_Render' );
+            $all = [];
+            foreach ( $groups as $g ) {
+                foreach ( $g['rows'] as $r ) {
+                    $all[] = $r;
+                }
+            }
+            $saved_suffix = $this->year_suffix;
+            $this->year_suffix = ( in_array( $style, ['apa', 'harvard', 'chicago-ad'], true ) ? $this->list_suffixes( $all ) : [] );
+            $count = 0;
+            $body = '';
+            foreach ( $groups as $g ) {
+                $this->mla_prev_names = null;
+                $list = '';
+                foreach ( $g['rows'] as $r ) {
+                    if ( $this->is_empty_reference( $r ) ) {
+                        continue;
+                    }
+                    $html = ( $use_schema ? CiteKit_Schema_Render::render( $schema['bibliography'], CiteKit_CSL::to_csl( $r ) ) : $this->format_entry( $r, $style, (string) $r->uuid ) );
+                    $list .= '<li class="ck-reference"><p class="ck-reference__citation">' . $html . '</p></li>';
+                    $count++;
+                }
+                if ( $list === '' ) {
+                    continue;
+                }
+                if ( $g['heading'] !== '' ) {
+                    $body .= '<h3 class="ck-reference-set__group">' . esc_html( $g['heading'] ) . '</h3>';
+                }
+                $body .= '<ol class="ck-bibliography__list">' . $list . '</ol>';
+            }
+            $this->year_suffix = $saved_suffix;
+            $this->mla_prev_names = null;
+            if ( !$count ) {
+                return '';
+            }
+            $label = ( $label !== '' ? $label : $this->site_heading( $style ) );
+            $caret = '<span class="ck-bibliography__caret" aria-hidden="true">' . '<svg viewBox="0 0 20 20" focusable="false" aria-hidden="true"><path d="M5 7.5L10 12.5L15 7.5"></path></svg>' . '</span>';
+            $desc_html = ( $desc !== '' ? '<p class="ck-bibliography__description">' . esc_html( $desc ) . '</p>' : '' );
+            $class = 'ck-bibliography ck-bibliography--hanging ck-reference-set' . (( $extra_class !== '' ? ' ' . $extra_class : '' ));
+            return '<section class="' . esc_attr( $class ) . '" aria-label="' . esc_attr( $label ) . '">' . '<details class="ck-bibliography__details"' . (( $open ? ' open' : '' )) . '>' . '<summary class="ck-bibliography__summary">' . '<span class="ck-bibliography__title">' . '<span class="ck-bibliography__label">' . esc_html( $label ) . '</span>' . '</span>' . $caret . '</summary>' . '<div class="ck-bibliography__content">' . $desc_html . $body . $this->bibliography_footer() . '</div></details></section>';
+        }
+
+        /** Letters for works by the same authors in the same year (2020a, 2020b) within one list. */
+        private function list_suffixes( array $rows ) : array {
+            $groups = [];
+            foreach ( $rows as $r ) {
+                $names = $this->citation_surnames( $r );
+                if ( !$names ) {
+                    continue;
+                }
+                $k = strtolower( implode( '|', $names ) ) . '#' . (( $this->source_year( $r ) ?: 'nd' ));
+                // Letters follow title order, ignoring a leading "A", "An" or "The", as the list itself sorts.
+                $groups[$k][(string) $r->uuid] = strtolower( (string) preg_replace( '/^(the|a|an)\\s+/i', '', trim( (string) ($r->title ?? '') ) ) );
+            }
+            $map = [];
+            foreach ( $groups as $members ) {
+                if ( count( $members ) < 2 ) {
+                    continue;
+                }
+                asort( $members );
+                $i = 0;
+                foreach ( array_keys( $members ) as $u ) {
+                    $map[$u] = chr( 97 + $i++ );
+                }
+            }
+            return $map;
         }
 
         public function badge_default() : string {
@@ -5551,6 +5779,15 @@ if ( function_exists( 'crm_fs' ) ) {
                     }
                 }
             }
+            // Tags are kept on the reference but are not citation details; they change only with Premium.
+            if ( array_key_exists( 'tags', $fields ) ) {
+                $tags = $fields['tags'];
+                unset($fields['tags']);
+                if ( class_exists( 'CiteKit_Tags' ) && CiteKit_Tags::editable() && is_scalar( $tags ) ) {
+                    CiteKit_Tags::instance()->set( $u, CiteKit_Tags::parse( (string) $tags ) );
+                    do_action( 'citekit_ref_changed', $u );
+                }
+            }
             $data = [];
             $roles = null;
             $atype = '';
@@ -5789,6 +6026,14 @@ if ( function_exists( 'crm_fs' ) ) {
         require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-extension.php';
         new CiteKit_Extension(CiteKit_Manager::instance());
     }
+    // Reference Sets render wherever they are placed; their screen follows the References module.
+    require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-reference-sets.php';
+    CiteKit_Reference_Sets::instance();
+    // Reference Tags are Premium; the free edition doesn't include them.
+    if ( file_exists( plugin_dir_path( __FILE__ ) . 'includes/class-citekit-tags.php' ) ) {
+        require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-tags.php';
+        CiteKit_Tags::instance();
+    }
     // Glossary output (glossaries, term links and term pages) renders whether or not the module is on.
     require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-glossary-schema.php';
     CiteKit_Glossary_Schema::instance();
@@ -5809,6 +6054,8 @@ if ( function_exists( 'crm_fs' ) ) {
         }
     }
     if ( is_admin() ) {
+        require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-news.php';
+        CiteKit_News::instance();
         require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-modules-admin.php';
         CiteKit_Modules_Admin::instance();
         require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-companion.php';

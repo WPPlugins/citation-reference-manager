@@ -20,6 +20,7 @@
 	function applyFilters() {
 		var q       = $( '#ckSearch' ).val().toLowerCase();
 		var status  = $( '#ckFilterStatus' ).val().toLowerCase();
+		var tag     = $( '#ckFilterTag' ).val() || '';
 		var visible = 0;
 
 		$( '#ckBody .ck-li' ).each( function () {
@@ -28,14 +29,15 @@
 			var rowSt  = ( $row.data( 'status' ) || '' ).toLowerCase();
 			var matchQ = ! q || text.includes( q );
 			var matchS = ! status || rowSt === status;
+			var matchT = ! tag || ( ',' + ( $row.attr( 'data-tags' ) || '' ) + ',' ).indexOf( ',' + tag + ',' ) !== -1;
 
-			if ( matchQ && matchS ) { $row.removeClass( 'ck-row-hidden' ); visible++; }
+			if ( matchQ && matchS && matchT ) { $row.removeClass( 'ck-row-hidden' ); visible++; }
 			else                    { $row.addClass( 'ck-row-hidden' ); }
 		} );
 
 		var total = $( '#ckBody .ck-li' ).length;
 		var $cnt  = $( '#ckFooterCount' );
-		if ( ! q && ! status ) {
+		if ( ! q && ! status && ! tag ) {
 			$cnt.text( 'Showing ' + total + ' references' );
 		} else {
 			$cnt.text( visible + ' match' + ( visible !== 1 ? 'es' : '' ) + ' found' );
@@ -44,6 +46,8 @@
 
 	$( '#ckSearch' ).on( 'input', applyFilters );
 	$( '#ckFilterStatus' ).on( 'change', applyFilters );
+	$( '#ckFilterTag' ).on( 'change', applyFilters );
+	if ( $( '#ckFilterTag' ).val() ) { applyFilters(); }
 
 	var sortDir = {};
 	$( document ).on( 'click', '.ck-l2-sort', function () {
@@ -738,6 +742,7 @@
 			$( this ).find( 'button' ).each( function () { this.setAttribute( 'aria-pressed', this.getAttribute( 'data-value' ) === v ? 'true' : 'false' ); } );
 		} );
 		$form().find( '.ck-id-msg' ).prop( 'hidden', true ).text( '' );
+		$form().find( '[data-ck-tags]' ).trigger( 'ck-tags-reset' );
 		var $type = $form().find( '.ck-source-type' );
 		if ( $type.length ) { applyType( $type.val() ); }
 		update();

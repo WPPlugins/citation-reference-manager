@@ -1,0 +1,24 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/block.json",
+	"apiVersion": 3,
+	"name": "citekit/reference-set",
+	"version": "1.0.0",
+	"title": "Reference Set",
+	"category": "citekit",
+	"icon": "excerpt-view",
+	"description": "Show one of your Reference Sets: a publication list, reading list or any group of references you chose from your library.",
+	"keywords": ["reference set", "publications", "publication list", "reading list", "further reading", "sources", "references"],
+	"textdomain": "citation-reference-manager",
+	"attributes": {
+		"set": { "type": "string", "default": "" },
+		"style": { "type": "string", "default": "" },
+		"sort": { "type": "string", "default": "" },
+		"group": { "type": "string", "default": "" }
+	},
+	"supports": {
+		"html": false,
+		"inserter": true
+	},
+	"editorScript": "citekit-block-reference-set-editor",
+	"viewScript": false
+}
