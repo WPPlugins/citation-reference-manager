@@ -392,11 +392,99 @@
   text-decoration: underline;
 }
 
+/* Footnotes: focus, and the note opened in the text on touch screens */
+.ck-footnote > .ck-footnote-ref:focus-visible,
+.ck-footnote-back:focus-visible,
+.ck-tooltip:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+.ck-footnotes li:focus { outline: none; }
+.ck-footnotes li:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 3px; }
+.ck-footnote.is-expanded > .ck-footnote-ref { text-decoration: underline; text-underline-offset: 0.15em; }
+
+.ck-fn-inline {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  box-sizing: border-box;
+  margin: 0.4em 0 1.1em;
+  padding: 10px 12px;
+  border: 1px solid #d6d6d2;
+  border-left: 3px solid #5c5c58;
+  border-radius: 3px;
+  background: #fafaf8;
+  color: #222220;
+  font-size: 0.95em;
+  font-weight: normal;
+  line-height: 1.6;
+  text-align: left;
+  white-space: normal;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+li > .ck-fn-inline,
+td > .ck-fn-inline,
+th > .ck-fn-inline,
+dd > .ck-fn-inline,
+dt > .ck-fn-inline { margin: 0.5em 0 0.2em; }
+.ck-fn-inline__num {
+  flex: none;
+  min-width: 1.2em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.ck-fn-inline__body { flex: 1; min-width: 0; }
+.ck-fn-inline__body > :first-child { margin-top: 0; }
+.ck-fn-inline__body > :last-child { margin-bottom: 0; }
+.ck-fn-inline__body p { margin: 0 0 0.6em; }
+.ck-fn-inline__body img { max-width: 100%; height: auto; }
+.ck-fn-inline__close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin: -6px -6px -6px 0;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.ck-fn-inline__close:focus-visible { outline: 2px solid currentColor; outline-offset: 0; }
+
+.ck-print-note { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ck-popup { transition: none; }
+}
+
 @media print {
-  .ck-popup {
+  .ck-popup,
+  .ck-fn-inline,
+  .ck-footnote-back,
+  .ck-bibliography__caret {
     display: none !important;
   }
-
+  .ck-print-note { display: inline; font-size: 0.85em; }
+  .ck-tooltip { text-decoration: none; }
+  /* Themes that print each link's address shouldn't add "#fn-1" after every number. */
+  .ck-footnote-ref::after,
+  .ck-footnote-back::after,
+  .ck-cite a::after,
+  .ck-bibliography a[href^="#"]::after {
+    content: none !important;
+  }
+  /* Collapsed lists print in full. */
+  details.ck-bibliography__details::details-content {
+    content-visibility: visible;
+    display: block;
+  }
+  .ck-footnotes li:target { animation: none; background: none; }
   .ck-footnotes-section {
     break-inside: avoid;
     page-break-inside: avoid;

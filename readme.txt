@@ -4,7 +4,7 @@ Tags: footnotes, citations, bibliographies, tooltips, glossary
 Requires at least: 6.3
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 4.5.0
+Stable tag: 4.5.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -51,7 +51,7 @@ Activate what you need. Disable what you don't. Under CiteKit → Modules, switc
 
 * **Citations** — insert inline citations connected to structured references throughout WordPress content.
 * **Bibliographies** — generate formatted, backlinked bibliographies from the references cited in a post, with configurable headings and citation styles.
-* **Footnotes** — add numbered footnotes with hover previews and publish a complete numbered footnote list.
+* **Footnotes** — add numbered footnotes with hover and keyboard previews, notes that open in the text on phones, and a complete numbered footnote list that prints in full.
 * **Tooltips** — add inline definitions, explanations, and asides using dashed or dotted terms or superscript symbols, with the explanatory content displayed on hover.
 * **Glossary** — maintain a separate structured terminology library containing terms, definitions, aliases, concepts, related terms, examples, and URLs; import and export glossary data; promote tooltip definitions into reusable glossary terms; and publish a glossary or an index of it. Glossary terms are published with schema.org DefinedTermSet data.
 * **Glossary term pages** — give every term its own URL under the glossary page, with a definition, aliases, related terms, examples and source links. Renamed terms redirect from their old URL, removed terms redirect to the glossary page, and addresses that never existed return a proper 404.
@@ -59,6 +59,7 @@ Activate what you need. Disable what you don't. Under CiteKit → Modules, switc
 * **Glossary auto-linking** — optional: switch it on and the first mention of a term in your content links to its glossary entry, skipping headings, existing links and code. Links are added as the page renders, so switching it off puts everything back.
 * **Glossary search and A–Z** — filter a long glossary as you type and jump to a letter, without leaving the page.
 * **Linked tooltips** — a tooltip linked to a glossary term shows the term's current definition, so editing the term once updates every tooltip linked to it.
+* **Editor toolbar** — Cite, Tooltip and Footnote buttons on the Paragraph block toolbar. In headings, lists, quotes and tables, use the `[cite]`, `[tooltip]` and `[footnote]` shortcodes.
 
 == ⭐ CiteKit Premium ==
 
@@ -73,20 +74,6 @@ Activate what you need. Disable what you don't. Under CiteKit → Modules, switc
 * **Glossary sync from Google Sheets** — keep the glossary in a sheet and let the site follow it on a schedule. Every sync is all or nothing: a broken row never takes the live glossary down, and you get the line number that caused it.
 * **Multiple glossaries** — run more than one glossary, each with its own page, URLs, sync source and structured data — a glossary per brand, per section, or per language.
 * **Glossary term control** — formatted definitions and images on term pages, a per-term SEO title and description, auto-linking rules per post type, and a report of which posts use which terms.
-
-== 🧱 CiteKit Blocks & Formats ==
-
-Four blocks in the CiteKit category of the block inserter:
-
-**Bibliography by CiteKit** — the formatted, backlinked bibliography for the current post.
-
-**Reference Set** — one of your Reference Sets, such as a publication list or reading list, with its own sort and grouping.
-
-**Footnotes by CiteKit** — the numbered footnote list collected from earlier in the post, with hover previews and integration with the rest of the plugin.
-
-**Glossary by CiteKit** — publish the site's glossary as a full term list or index.
-
-Three buttons on the Paragraph block toolbar — **Cite**, **Tooltip**, and **Footnote**. In headings, lists, quotes and tables, use the `[cite]`, `[tooltip]` and `[footnote]` shortcodes.
 
 == ⚙️ Try These Free Tools from CiteKit ==
 
@@ -123,68 +110,6 @@ CiteKit Reference Manager can look up source details for you instead of making y
 
 **Freemius** — the plugin's licensing and update service. It is contacted for licence checks, updates and, if you choose to buy, checkout. It also handles the optional opt-in; if you skip the opt-in, no account data is shared.
 [Terms of service](https://freemius.com/terms/) · [Privacy policy](https://freemius.com/privacy/)
-
-== ❓ Frequently Asked Questions ==
-
-= Can I reuse the same reference across multiple posts? =
-
-Yes. The same reference can be reused across multiple posts without duplicating the underlying source metadata.
-
-= What is the difference between a tooltip and a glossary term? =
-
-A tooltip is the contextual presentation of a definition in one article. A glossary term is a reusable structured terminology record for the whole site. Tooltip definitions can be promoted into reusable glossary terms.
-
-= What is the difference between a tooltip and a footnote? =
-
-Tooltips are inline definitions or explanations that appear on hover only. Footnotes are numbered notes that appear both on hover and in a full list at the end of the post. Citations, by contrast, connect claims or passages to external sources represented by CiteKit references. The **Getting Started page** inside your CiteKit admin includes a "What's the difference?" section that explains each feature side-by-side with examples.
-
-= How are footnotes numbered? =
-
-Footnotes are auto-numbered in order of appearance within each post, starting from 1. Numbering is per-post — each post has its own footnote sequence. Footnotes are distinct from citations: citations are marked the way your citation style asks, such as [1] or (Smith, 2024), while footnotes use superscript numbers like ¹. In Chicago Notes-Bibliography, citations become footnotes and share the same numbering.
-
-= What's the difference between the Footnotes by CiteKit block and WordPress's built-in Footnotes block? =
-
-WordPress includes native footnotes for straightforward numbered notes. CiteKit footnotes add hover previews, custom heading control, and integration with CiteKit's other publishing features. If WordPress core footnotes already cover what you need, you can continue using them; CiteKit's footnotes are useful when you want the additional display and publishing workflow features.
-
-= Does each glossary term get its own page? =
-
-Yes. Terms are published as pages under your glossary page — for example /glossary/open-access/ — with their definition, aliases, related terms and sources, plus schema.org DefinedTerm data and a sitemap entry. Rename a term and its old URL redirects to the new one.
-
-= Do glossary terms create posts in my database? =
-
-No. Terms live in CiteKit's own tables and their pages are served by CiteKit, so your posts list, categories and search results stay exactly as they are. Deactivating the plugin removes the term URLs without leaving orphaned posts behind.
-
-= Can the first mention of a term link to the glossary automatically? =
-
-Yes. Turn on auto-linking under Glossary → Settings and the first mention of each term in your content links to it, skipping headings, existing links and code. It is off until you switch it on, and switching it off restores every page exactly as it was — links are added as the page renders, never written into your content. Which post types it runs on, how many mentions to link and which elements to skip are configurable in CiteKit Premium.
-
-= Can I use CiteKit just for footnotes? =
-
-Yes. Choose **Footnotes only** under CiteKit → Modules, or when CiteKit first asks how you'll use it. You get the footnote button, the Footnotes block and the `[footnote]` shortcode, with no Reference Library, citation styles or bibliographies to set up. Switch on References later and everything else is there.
-
-= What happens to my content if I switch a module off? =
-
-It stays exactly as it is. Citations, footnotes, tooltips, bibliographies and glossaries already in your posts keep showing; only the editor controls, admin screens and background work for that module go. Nothing is deleted, and switching the module back on restores its settings. Deleting the plugin is separate: your data is removed only if you chose that under Settings → Data & Privacy.
-
-= Can I list references that aren't cited in a post, like my publications? =
-
-Yes. Under **CiteKit → Reference Sets**, make a set, pick its references from your library and choose how it's ordered and grouped, then show it with `[reference_set id="…"]` or the Reference Set block. `[bibliography]` keeps listing only the sources a post cites.
-
-= Is this a replacement for Zotero or EndNote? =
-
-No. CiteKit is optimised for WordPress publishing workflows, not full academic reference management.
-
-= Which citation styles are included? =
-
-Web-Native, APA, MLA, Chicago Author-Date, Chicago Notes-Bibliography, Harvard, IEEE, Vancouver, AMA and Nature, all in the free version. New sites start with Web-Native. CiteKit Premium lets one post or one bibliography use a different style from the rest of the site, and lets you build your own.
-
-= Is there a limit on references? =
-
-The free version stores up to 500 references; existing references keep working if you reach it. CiteKit Premium removes the limit. Glossary terms don't count towards it.
-
-= Does CiteKit support custom post types? =
-
-Posts and pages are supported in the free version. Custom post type support is available in CiteKit Premium.
 
 == Screenshots ==
 

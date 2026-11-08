@@ -4,7 +4,7 @@
  * Plugin Name:       Reference Manager for WordPress with Footnotes, Citations, Bibliographies, Tooltips and Glossary
  * Plugin URI:        https://citekit.com
  * Description:       Manage references, sources, and glossary terms in one place, with inline citations, footnotes, tooltip notes, and auto-generated bibliographies (APA, MLA, Chicago, Harvard, IEEE, Vancouver, AMA, Nature, Web-Native).
- * Version:           4.5.0
+ * Version:           4.5.1
  * Author:            writerspress
  * Author URI:        https://profiles.wordpress.org/writerspress/
  * Requires at least: 6.3
@@ -108,6 +108,12 @@ if ( function_exists( 'crm_fs' ) ) {
         delete_option( 'citekit_news_cache' );
         delete_transient( 'citekit_news_fresh' );
         delete_option( 'citekit_count_snapshot' );
+        // Which posts cite which references: rebuilt from the posts on reinstall, so always removed.
+        $wpdb->query( "DROP TABLE IF EXISTS `{$wpdb->prefix}citekit_citation_usage`" );
+        // phpcs:ignore
+        delete_option( 'citekit_usage_index' );
+        wp_clear_scheduled_hook( 'citekit_usage_index_batch' );
+        wp_clear_scheduled_hook( 'citekit_usage_index_daily' );
         delete_option( 'citekit_setup_steps' );
         delete_option( 'citekit_modules' );
         delete_option( 'citekit_modules_choice_pending' );
@@ -116,6 +122,8 @@ if ( function_exists( 'crm_fs' ) ) {
         delete_option( 'citekit_bib_title' );
         delete_option( 'citekit_delete_on_uninstall' );
         delete_option( 'citekit_default_open' );
+        delete_option( 'citekit_compat_efn' );
+        delete_option( 'citekit_compat_fme' );
         delete_option( 'citekit_show_badge' );
         delete_option( 'citekit_cite_tag_repair' );
         delete_option( 'citekit_cap_grandfathered' );
@@ -231,6 +239,15 @@ if ( function_exists( 'crm_fs' ) ) {
 
         private array $footnotes = [];
 
+        /** Footnote anchor ids: the first post on a page keeps fn-1; others, and repeat renders, get a prefix. */
+        private array $fn_prefix = [];
+
+        private array $fn_renders = [];
+
+        private array $fn_repeats = [];
+
+        private int $fn_first = 0;
+
         private array $noted = [];
 
         public static function instance() : self {
@@ -269,6 +286,23 @@ if ( function_exists( 'crm_fs' ) ) {
             add_action( 'citekit_module_enabled', [$this, 'on_module_enabled'] );
             // Library upkeep, save-time processing and Library requests: only while References is on.
             if ( CiteKit_Modules::on( 'references' ) ) {
+                require_once __DIR__ . '/includes/class-citekit-usage-index.php';
+                $this->usage = new CiteKit_Usage_Index(fn( string $html ): array => $this->ids_cited_in( $html ));
+                add_action(
+                    'post_updated',
+                    [$this, 'index_post_updated'],
+                    1,
+                    3
+                );
+                add_action(
+                    'save_post',
+                    [$this, 'index_saved_post'],
+                    2,
+                    2
+                );
+                add_action( 'save_post', [$this, 'end_post_save'], 999 );
+                add_action( 'deleted_post', [$this, 'index_deleted_post'], 5 );
+                add_action( 'citekit_usage_index_ready', [$this, 'forget_counts'] );
                 add_action( 'init', [$this, 'maybe_add_owner_column'], 5 );
                 add_action(
                     'deleted_user',
@@ -327,8 +361,10 @@ if ( function_exists( 'crm_fs' ) ) {
             add_shortcode( 'cite', [$this, 'sc_cite'] );
             add_shortcode( 'tooltip', [$this, 'sc_tooltip'] );
             add_shortcode( 'footnote', [$this, 'sc_footnote'] );
+            add_filter( 'query', [$this, 'watch_ref_writes'] );
             add_filter( 'the_content', [$this, 'group_adjacent_cites'], 8 );
-            add_filter( 'the_content', [$this, 'reset_notes_for_render'], 9 );
+            add_filter( 'the_content', [$this, 'reset_notes_for_render'], 1 );
+            add_shortcode( 'citekit_footnote', [$this, 'sc_footnote'] );
             add_shortcode( 'footnotes', [$this, 'sc_footnotes'] );
             add_shortcode( 'bibliography', [$this, 'sc_bibliography'] );
         }
@@ -589,11 +625,18 @@ if ( function_exists( 'crm_fs' ) ) {
 
         private const DB_VERSION = '4.5.0';
 
-        public const VERSION = '4.5.0';
+        public const VERSION = '4.5.1';
 
         public function activate() : void {
             CiteKit_Modules::on_activate( $this->has_existing_references() );
             $this->maybe_upgrade_db();
+            // Posts may have changed while CiteKit was inactive.
+            if ( $this->usage ) {
+                $this->usage->maybe_install();
+            }
+            if ( $this->usage && $this->usage->ready() ) {
+                $this->usage->restart();
+            }
         }
 
         /** Posts may have gained or lost citations while References was off, so the counts start fresh. */
@@ -602,6 +645,10 @@ if ( function_exists( 'crm_fs' ) ) {
                 return;
             }
             delete_option( self::COUNTS_OPTION );
+            if ( $this->usage ) {
+                $this->usage->maybe_install();
+                $this->usage->restart();
+            }
             $this->recalculate_all_post_counts();
         }
 
@@ -775,6 +822,24 @@ if ( function_exists( 'crm_fs' ) ) {
             global $wpdb;
             $t = $wpdb->prefix . self::TABLE;
             $enabled = $this->post_types();
+            if ( $this->index_ready() ) {
+                $live = "p.post_status NOT IN('trash','auto-draft','inherit') AND p.post_type IN({$this->post_types_in_sql()})";
+                $on_sql = "'" . implode( "','", array_map( 'esc_sql', $enabled ) ) . "'";
+                $pub_where = "p.post_status = 'publish' AND p.post_type IN({$on_sql})";
+                $published = $this->usage->published_counts( $pub_where );
+                $anywhere = array_fill_keys( array_keys( $this->usage->published_counts( $live ) ), true );
+                $authors = $this->usage->cited_with_first_author( "p.post_status NOT IN('trash','auto-draft','inherit') AND p.post_type IN({$on_sql})" );
+                $ids = $this->usage->posts( $live );
+                $pub_posts = count( $this->usage->posts( $pub_where ) );
+                $this->apply_post_counts(
+                    $published,
+                    $anywhere,
+                    $authors,
+                    $pub_posts,
+                    $ids
+                );
+                return;
+            }
             $ids = array_map( 'intval', (array) $wpdb->get_col( "SELECT ID FROM {$wpdb->posts}\n\t\t\t  WHERE post_status NOT IN('trash','auto-draft','inherit')\n\t\t\t    AND post_type IN({$this->post_types_in_sql()})\n\t\t\t    AND ( post_content LIKE '%[cite %'\n\t\t\t       OR post_content LIKE '%ck-cite-token%'\n\t\t\t       OR post_content LIKE '%\"citationId\":%' )" ) );
             $published = [];
             $anywhere = [];
@@ -804,6 +869,25 @@ if ( function_exists( 'crm_fs' ) ) {
                     }
                 }
             }
+            $this->apply_post_counts(
+                $published,
+                $anywhere,
+                $authors,
+                $pub_posts,
+                $ids
+            );
+        }
+
+        /** Stores a recount: placeholders for newly cited references, changed counts, and the snapshot. */
+        private function apply_post_counts(
+            array $published,
+            array $anywhere,
+            array $authors,
+            int $pub_posts,
+            array $ids
+        ) : void {
+            global $wpdb;
+            $t = $wpdb->prefix . self::TABLE;
             $current = [];
             foreach ( (array) $wpdb->get_results( "SELECT uuid, post_count FROM `{$t}`", ARRAY_A ) as $r ) {
                 $current[(string) $r['uuid']] = (int) $r['post_count'];
@@ -854,6 +938,10 @@ if ( function_exists( 'crm_fs' ) ) {
 
         /** Loads the counts from the last recount, or recounts when they may be out of date. */
         private function load_post_counts() : void {
+            // Sites whose scheduled tasks don't run still finish building the index, a batch per Library visit.
+            if ( $this->usage && !$this->usage->ready() ) {
+                $this->usage->run_batch();
+            }
             $snap = get_option( self::COUNTS_OPTION );
             if ( is_array( $snap ) && ($snap['version'] ?? '') === self::VERSION && ($snap['types'] ?? '') === $this->count_types_key() && time() - (int) ($snap['time'] ?? 0) < self::COUNTS_MAX_AGE && isset( $snap['published'], $snap['anywhere'] ) ) {
                 $this->cited_anywhere = array_fill_keys( array_map( 'strval', (array) $snap['anywhere'] ), true );
@@ -918,6 +1006,11 @@ if ( function_exists( 'crm_fs' ) ) {
         public function maybe_forget_counts( $post_id ) : void {
             $post_id = (int) $post_id;
             if ( !$post_id || wp_is_post_revision( $post_id ) || wp_is_post_autosave( $post_id ) ) {
+                return;
+            }
+            // An edit that changes neither the post's citations nor its status changes no count.
+            $ch = $this->cite_change[$post_id] ?? null;
+            if ( $ch && 'save_post' === current_filter() && !$ch['status'] && !array_diff( $ch['before'], $ch['after'] ) && !array_diff( $ch['after'], $ch['before'] ) ) {
                 return;
             }
             $snap = get_option( self::COUNTS_OPTION );
@@ -1086,6 +1179,8 @@ if ( function_exists( 'crm_fs' ) ) {
         private const FRONT_SHORTCODES = [
             'cite',
             'footnote',
+            'citekit_footnote',
+            'efn_note',
             'footnotes',
             'bibliography',
             'tooltip',
@@ -1094,7 +1189,7 @@ if ( function_exists( 'crm_fs' ) ) {
             'reference_set'
         ];
 
-        private const FRONT_MARKERS = '/\\[(?:cite|footnotes?|bibliography|tooltip|glossary|term|reference_set)\\b|wp:citekit\\/|ck-cite-token|class="[^"]*\\bck-(?:cite|footnote|tooltip|bibliography|term|glossary)/i';
+        private const FRONT_MARKERS = '/\\[(?:cite|footnotes?|citekit_footnote|efn_note|bibliography|tooltip|glossary|term|reference_set)\\b|wp:citekit\\/|ck-cite-token|class="[^"]*\\bck-(?:cite|footnote|tooltip|bibliography|term|glossary)/i';
 
         /** Registered early (block themes render content before wp_head), enqueued only when needed. */
         public function register_front_assets() : void {
@@ -1141,7 +1236,7 @@ if ( function_exists( 'crm_fs' ) ) {
                 return;
             }
             $post = ( is_singular() ? get_queried_object() : null );
-            if ( $post instanceof WP_Post && preg_match( self::FRONT_MARKERS, (string) $post->post_content ) ) {
+            if ( $post instanceof WP_Post && (preg_match( self::FRONT_MARKERS, (string) $post->post_content ) || class_exists( 'CiteKit_Footnote_Compat' ) && CiteKit_Footnote_Compat::has_parens( (string) $post->post_content )) ) {
                 $this->front_assets();
             }
         }
@@ -1570,9 +1665,80 @@ if ( function_exists( 'crm_fs' ) ) {
                     3
                 );
             }
-            foreach ( $this->extract_ids( $new_html ) as $u ) {
-                $this->insert_placeholder( (string) $u, get_current_user_id() );
+            // The block editor saves a post more than once; the counts are updated once per change.
+            $sig = md5( $new_html . '|' . $post->post_status );
+            if ( ($this->counted[$post_id] ?? '') === $sig ) {
+                return;
+            }
+            $this->counted[$post_id] = $sig;
+            $ids = $this->extract_ids( $new_html );
+            $this->insert_placeholders( $ids, get_current_user_id() );
+            // An edit recounts only the references it added (removed ones are recounted when the
+            // edit is saved); a new post, or one whose status changed, recounts everything it cites.
+            $ch = $this->cite_change[$post_id] ?? null;
+            $recount = ( $ch && !$ch['status'] ? array_diff( $ids, $ch['before'] ) : $ids );
+            foreach ( $recount as $u ) {
                 $this->update_post_count( (string) $u );
+            }
+        }
+
+        /** Before an edit is saved: the index follows the new content, and the change is noted. */
+        public function index_post_updated( int $post_id, WP_Post $after, WP_Post $before ) : void {
+            if ( wp_is_post_autosave( $post_id ) || wp_is_post_revision( $post_id ) ) {
+                return;
+            }
+            if ( $this->usage ) {
+                $this->usage->sync_post( $post_id, (string) $after->post_content, (string) $after->post_type );
+            }
+            $this->cite_change[$post_id] = [
+                'before' => $this->ids_cited_in( (string) $before->post_content ),
+                'after'  => $this->ids_cited_in( (string) $after->post_content ),
+                'status' => $before->post_status !== $after->post_status,
+            ];
+        }
+
+        /** Every save, including new posts and status-only changes such as scheduled publishing. */
+        public function index_saved_post( int $post_id, $post ) : void {
+            if ( !$this->usage || !$post instanceof WP_Post || wp_is_post_autosave( $post_id ) || wp_is_post_revision( $post_id ) ) {
+                return;
+            }
+            $this->usage->sync_post( $post_id, (string) $post->post_content, (string) $post->post_type );
+        }
+
+        public function end_post_save( $post_id ) : void {
+            unset($this->cite_change[(int) $post_id]);
+        }
+
+        public function index_deleted_post( $post_id ) : void {
+            if ( $this->usage ) {
+                $this->usage->remove_post( (int) $post_id );
+            }
+        }
+
+        private function index_ready() : bool {
+            return null !== $this->usage && $this->usage->ready();
+        }
+
+        /** Entries for references that aren't in the library yet, in one query. */
+        private function insert_placeholders( array $uuids, int $owner ) : void {
+            $uuids = array_values( array_unique( array_filter( array_map( 'strval', $uuids ), 'strlen' ) ) );
+            if ( !$uuids ) {
+                return;
+            }
+            global $wpdb;
+            $t = $wpdb->prefix . self::TABLE;
+            $owned = $this->owner_column();
+            foreach ( array_chunk( $uuids, 200 ) as $chunk ) {
+                $args = [];
+                foreach ( $chunk as $u ) {
+                    $args[] = $u;
+                    if ( $owned ) {
+                        $args[] = $owner;
+                    }
+                }
+                $values = implode( ',', array_fill( 0, count( $chunk ), ( $owned ? '(%s,%d)' : '(%s)' ) ) );
+                $cols = ( $owned ? '(uuid, created_by)' : '(uuid)' );
+                $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO `{$t}` {$cols} VALUES {$values}", $args ) );
             }
         }
 
@@ -2531,6 +2697,15 @@ if ( function_exists( 'crm_fs' ) ) {
                 },
                 'default'           => $this->badge_default(),
             ] );
+            foreach ( ['citekit_compat_efn', 'citekit_compat_fme'] as $ck_opt ) {
+                register_setting( 'citekit_settings', $ck_opt, [
+                    'type'              => 'string',
+                    'sanitize_callback' => function ( $val ) {
+                        return ( $val ? '1' : '0' );
+                    },
+                    'default'           => '0',
+                ] );
+            }
             register_setting( 'citekit_settings', 'citekit_delete_on_uninstall', [
                 'type'              => 'boolean',
                 'sanitize_callback' => function ( $val ) {
@@ -2711,6 +2886,12 @@ if ( function_exists( 'crm_fs' ) ) {
 						</div>
 					</div>
 				</div>
+
+				<?php 
+            if ( class_exists( 'CiteKit_Footnote_Compat' ) ) {
+                CiteKit_Footnote_Compat::render_settings_card();
+            }
+            ?>
 
 				<?php 
             if ( $ck_refs && class_exists( 'CiteKit_Companion' ) ) {
@@ -4085,7 +4266,7 @@ if ( function_exists( 'crm_fs' ) ) {
                 if ( !$this->is_shown( $id ) ) {
                     continue;
                 }
-                $r = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM `{$t}` WHERE uuid=%s", $id ) );
+                $r = $this->ref_row( (string) $id );
                 if ( $this->is_empty_reference( $r ) ) {
                     $pieces[] = $this->missing_details_text( $id );
                     continue;
@@ -4109,7 +4290,12 @@ if ( function_exists( 'crm_fs' ) ) {
             }
             $this->footnotes[$post_id][] = $note;
             $n = count( $this->footnotes[$post_id] );
-            return '<sup class="ck-footnote ck-cite-note" id="fnref-' . $n . '" tabindex="0" data-ck-popup="' . self::popup_attr( $note ) . '">' . '<a href="#fn-' . $n . '" class="ck-footnote-ref">' . $n . '</a>' . '</sup>';
+            return $this->fn_marker(
+                $post_id,
+                $n,
+                $note,
+                'ck-footnote ck-cite-note'
+            );
         }
 
         /**
@@ -4162,12 +4348,57 @@ if ( function_exists( 'crm_fs' ) ) {
             return ( is_string( $out ) ? $out : $content );
         }
 
-        public function reset_notes_for_render( string $content ) : string {
+        public function reset_notes_for_render( $content ) {
             global $post;
             if ( $post instanceof WP_Post ) {
-                unset($this->footnotes[(int) $post->ID], $this->noted[(int) $post->ID]);
+                $id = (int) $post->ID;
+                unset(
+                    $this->footnotes[$id],
+                    $this->noted[$id],
+                    $this->fn_prefix[$id],
+                    $this->fn_repeats[$id]
+                );
+                $this->fn_renders[$id] = ($this->fn_renders[$id] ?? 0) + 1;
             }
             return $content;
+        }
+
+        /**
+         * Anchor id prefix for a post's footnotes. The first post on the page keeps plain ids
+         * (fn-1, fnref-1) so existing links to them still work; any other post on the same page,
+         * and a post whose content is rendered again, gets ids of its own.
+         */
+        private function fn_prefix( int $post_id ) : string {
+            if ( isset( $this->fn_prefix[$post_id] ) ) {
+                return $this->fn_prefix[$post_id];
+            }
+            if ( !$this->fn_first ) {
+                $this->fn_first = $post_id;
+            }
+            $render = max( 1, (int) ($this->fn_renders[$post_id] ?? 1) );
+            $prefix = '';
+            if ( $post_id !== $this->fn_first ) {
+                $prefix .= $post_id . '-';
+            }
+            if ( $render > 1 ) {
+                $prefix .= 'r' . $render . '-';
+            }
+            return $this->fn_prefix[$post_id] = $prefix;
+        }
+
+        /** A footnote marker: the number links to the note in the list and carries the note for the preview. */
+        private function fn_marker(
+            int $post_id,
+            int $n,
+            string $note,
+            string $class = 'ck-footnote',
+            string $ref_id = ''
+        ) : string {
+            $p = $this->fn_prefix( $post_id );
+            $rid = ( $ref_id !== '' ? $ref_id : 'fnref-' . $p . $n );
+            /* translators: %d: footnote number */
+            $label = sprintf( __( 'Footnote %d', 'citation-reference-manager' ), $n );
+            return '<sup class="' . esc_attr( $class ) . '" data-ck-popup="' . self::popup_attr( $note ) . '">' . '<a href="#fn-' . $p . $n . '" id="' . esc_attr( $rid ) . '" class="ck-footnote-ref" aria-label="' . esc_attr( $label ) . '">' . $n . '</a>' . '</sup>';
         }
 
         public function sc_cite( array $a ) : string {
@@ -4201,7 +4432,7 @@ if ( function_exists( 'crm_fs' ) ) {
             if ( $schema && !empty( $schema['in_text'] ) ) {
                 global $wpdb;
                 $t = $wpdb->prefix . self::TABLE;
-                $r = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM `{$t}` WHERE uuid=%s", $a['id'] ) );
+                $r = $this->ref_row( (string) $a['id'] );
                 if ( $r ) {
                     $rendered = CiteKit_Schema_Render::render( $schema['in_text'], CiteKit_CSL::to_csl( $r ) );
                     if ( trim( $rendered ) !== '' ) {
@@ -4213,7 +4444,7 @@ if ( function_exists( 'crm_fs' ) ) {
             if ( !$schema && in_array( $style, self::AUTHOR_DATE_STYLES, true ) ) {
                 global $wpdb;
                 $t = $wpdb->prefix . self::TABLE;
-                $r = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM `{$t}` WHERE uuid=%s", $a['id'] ) );
+                $r = $this->ref_row( (string) $a['id'] );
                 $this->year_suffix = ( $r && $style !== 'mla' ? $this->post_suffixes() : [] );
                 $text = ( $this->is_empty_reference( $r ) ? esc_html__( 'details missing', 'citation-reference-manager' ) : $this->author_date_marker( $this->titled( $r ), $style ) );
                 return '<span class="ck-cite ck-cite--author-date" id="ref-' . esc_attr( $a['id'] ) . '">(' . '<a href="#cite-' . esc_attr( $a['id'] ) . '">' . $text . '</a>)</span>';
@@ -4303,29 +4534,50 @@ if ( function_exists( 'crm_fs' ) ) {
             return nl2br( esc_html( $stored ), false );
         }
 
-        public function sc_footnote( $atts, string $content = '' ) : string {
+        /**
+         * [footnote]Note[/footnote], and [footnote ref="2"] to point at footnote 2 again.
+         * Every other footnote syntax CiteKit reads ends up here.
+         */
+        public function sc_footnote( $atts, $content = '' ) : string {
             global $post;
             if ( !$post instanceof WP_Post ) {
                 return '';
             }
-            $text = trim( wp_kses_post( $content ) );
+            $post_id = (int) $post->ID;
+            $atts = ( is_array( $atts ) ? $atts : [] );
+            if ( isset( $atts['ref'] ) ) {
+                $n = absint( $atts['ref'] );
+                if ( !$n || empty( $this->footnotes[$post_id] ) || $n > count( $this->footnotes[$post_id] ) ) {
+                    return '';
+                }
+                $k = $this->fn_repeats[$post_id][$n] = ($this->fn_repeats[$post_id][$n] ?? 1) + 1;
+                $p = $this->fn_prefix( $post_id );
+                return $this->fn_marker(
+                    $post_id,
+                    $n,
+                    $this->footnotes[$post_id][$n - 1],
+                    'ck-footnote ck-footnote--repeat',
+                    'fnref-' . $p . $n . '-' . $k
+                );
+            }
+            $text = trim( wp_kses_post( (string) $content ) );
             if ( $text === '' ) {
                 return '';
             }
-            $post_id = (int) $post->ID;
             if ( !isset( $this->footnotes[$post_id] ) ) {
                 $this->footnotes[$post_id] = [];
             }
             $this->footnotes[$post_id][] = $text;
             $n = count( $this->footnotes[$post_id] );
-            return '<sup class="ck-footnote" id="fnref-' . $n . '" tabindex="0" data-ck-popup="' . self::popup_attr( $text ) . '">' . '<a href="#fn-' . $n . '" class="ck-footnote-ref">' . $n . '</a>' . '</sup>';
+            return $this->fn_marker( $post_id, $n, $text );
         }
 
         private function render_footnotes_box(
             string $label,
             array $notes,
             bool $open,
-            bool $backlinks
+            bool $backlinks,
+            string $prefix = ''
         ) : string {
             if ( empty( $notes ) ) {
                 return '';
@@ -4336,8 +4588,9 @@ if ( function_exists( 'crm_fs' ) ) {
             $list = '';
             foreach ( array_values( $notes ) as $i => $text ) {
                 $n = $i + 1;
-                $back = ( $backlinks ? ' <a href="#fnref-' . $n . '" class="ck-footnote-back" aria-label="' . esc_attr( sprintf( 'Back to reference %d', $n ) ) . '">&#8617;</a>' : '' );
-                $list .= '<li id="fn-' . $n . '">' . $text . $back . '</li>';
+                /* translators: %d: footnote number */
+                $back = ( $backlinks ? ' <a href="#fnref-' . $prefix . $n . '" class="ck-footnote-back" aria-label="' . esc_attr( sprintf( __( 'Back to footnote %d in the text', 'citation-reference-manager' ), $n ) ) . '">&#8617;</a>' : '' );
+                $list .= ( $backlinks ? '<li id="fn-' . $prefix . $n . '" tabindex="-1">' . $text . $back . '</li>' : '<li>' . $text . '</li>' );
             }
             return '<section class="ck-bibliography ck-footnotes-section" aria-label="' . esc_attr( $label ) . '">' . '<details class="ck-bibliography__details"' . (( $open ? ' open' : '' )) . '>' . '<summary class="ck-bibliography__summary">' . '<span class="ck-bibliography__title">' . '<span class="ck-bibliography__count">' . esc_html( $count ) . '</span> ' . '<span class="ck-bibliography__label">' . esc_html( $label ) . '</span>' . '</span>' . $caret . '</summary>' . '<div class="ck-bibliography__content">' . '<ol class="ck-footnotes">' . $list . '</ol>' . $this->bibliography_footer() . '</div></details></section>';
         }
@@ -4378,7 +4631,8 @@ if ( function_exists( 'crm_fs' ) ) {
                 $title,
                 $this->footnotes[$post_id],
                 $open,
-                true
+                true,
+                $this->fn_prefix( $post_id )
             );
         }
 
@@ -4427,8 +4681,9 @@ if ( function_exists( 'crm_fs' ) ) {
                 $t = $wpdb->prefix . self::TABLE;
                 $rows = [];
                 $missing = [];
+                $this->prime_refs( $ids );
                 foreach ( $ids as $u ) {
-                    $r = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM `{$t}` WHERE uuid=%s", $u ) );
+                    $r = $this->ref_row( (string) $u );
                     if ( $r ) {
                         $rows[$u] = $r;
                     } else {
@@ -4714,6 +4969,17 @@ if ( function_exists( 'crm_fs' ) ) {
         }
 
         private function extract_ids( string $html ) : array {
+            $key = md5( $html );
+            if ( isset( $this->ids_memo[$key] ) ) {
+                return $this->ids_memo[$key];
+            }
+            if ( count( $this->ids_memo ) > 50 ) {
+                $this->ids_memo = [];
+            }
+            return $this->ids_memo[$key] = $this->find_ids( $html );
+        }
+
+        private function find_ids( string $html ) : array {
             $html = self::strip_code_regions( $html );
             // Every citation form, collected with its position so the numbers follow the order in the post.
             $found = [];
@@ -4795,6 +5061,68 @@ if ( function_exists( 'crm_fs' ) ) {
 
         private array $shown_cache = [];
 
+        /** Which posts cite which references (null while References is off). */
+        private ?CiteKit_Usage_Index $usage = null;
+
+        /** What an edit saved in this request changed: citations before and after, and whether the status changed. */
+        private array $cite_change = [];
+
+        /** Posts whose counts this request has already updated, with the content they were updated for. */
+        private array $counted = [];
+
+        /** Reference rows read during this request, keyed by citation id (null: not in the library). */
+        private array $ref_rows = [];
+
+        /** Citation ids found in a piece of content, keyed by its hash. */
+        private array $ids_memo = [];
+
+        /**
+         * Reads the given references in one query and keeps them for the rest of the request, so a
+         * post that is rendered more than once, or that asks for the same source in several places,
+         * reads each reference once.
+         */
+        public function prime_refs( array $uuids ) : void {
+            $need = [];
+            foreach ( $uuids as $u ) {
+                $u = (string) $u;
+                if ( $u !== '' && !array_key_exists( $u, $this->ref_rows ) ) {
+                    $need[$u] = true;
+                }
+            }
+            if ( !$need ) {
+                return;
+            }
+            global $wpdb;
+            $t = $wpdb->prefix . self::TABLE;
+            foreach ( array_chunk( array_keys( $need ), 200 ) as $chunk ) {
+                $ph = implode( ',', array_fill( 0, count( $chunk ), '%s' ) );
+                $rows = $wpdb->get_results( $wpdb->prepare( "SELECT * FROM `{$t}` WHERE uuid IN ({$ph})", $chunk ) );
+                $by = [];
+                foreach ( (array) $rows as $r ) {
+                    $by[strtolower( (string) $r->uuid )] = $r;
+                }
+                foreach ( $chunk as $u ) {
+                    $this->ref_rows[$u] = $by[strtolower( $u )] ?? null;
+                }
+            }
+        }
+
+        /** One reference row, from this request's reads. */
+        public function ref_row( string $uuid ) {
+            if ( !array_key_exists( $uuid, $this->ref_rows ) ) {
+                $this->prime_refs( [$uuid] );
+            }
+            return $this->ref_rows[$uuid] ?? null;
+        }
+
+        /** Any change to the references table makes the rows read so far out of date. */
+        public function watch_ref_writes( $query ) {
+            if ( $this->ref_rows && is_string( $query ) && false !== stripos( $query, self::TABLE ) && preg_match( '/^\\s*(?:UPDATE|INSERT|DELETE|REPLACE|TRUNCATE|ALTER)\\b/i', $query ) ) {
+                $this->ref_rows = [];
+            }
+            return $query;
+        }
+
         /**
          * The cited references in the current post that are published, in citation order.
          * Editors see every citation; visitors don't see citations whose reference is missing
@@ -4806,6 +5134,7 @@ if ( function_exists( 'crm_fs' ) ) {
                 return [];
             }
             $ids = array_values( $this->extract_ids( (string) $post->post_content ) );
+            $this->prime_refs( $ids );
             $editor = $this->sees_missing_details();
             if ( $editor ) {
                 return $ids;
@@ -4817,8 +5146,7 @@ if ( function_exists( 'crm_fs' ) ) {
             $t = $wpdb->prefix . self::TABLE;
             $out = [];
             foreach ( $ids as $u ) {
-                $r = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM `{$t}` WHERE uuid=%s", $u ) );
-                if ( !$this->is_empty_reference( $r ) ) {
+                if ( !$this->is_empty_reference( $this->ref_row( $u ) ) ) {
                     $out[] = $u;
                 }
             }
@@ -4973,6 +5301,9 @@ if ( function_exists( 'crm_fs' ) ) {
         }
 
         private function posts_citing( string $uuid ) : array {
+            if ( $this->index_ready() ) {
+                return array_map( static fn( $r ) => (int) $r->ID, $this->usage->citing( $uuid, "p.post_status NOT IN('trash','auto-draft','inherit') AND p.post_type IN({$this->post_types_in_sql()})" ) );
+            }
             global $wpdb;
             $sc_like = '%[cite id="' . $wpdb->esc_like( $uuid ) . '"%';
             $block_like = '%"citationId":"' . $wpdb->esc_like( $uuid ) . '"%';
@@ -5007,6 +5338,9 @@ if ( function_exists( 'crm_fs' ) ) {
          * Text that only mentions the ID, or shows a citation inside a code block, doesn't count.
          */
         private function citing_posts( string $uuid, bool $published_only = false ) : array {
+            if ( $this->index_ready() ) {
+                return $this->usage->citing( $uuid, $this->citing_where( $published_only ) );
+            }
             global $wpdb;
             $where = ( $published_only ? "post_status='publish' AND post_type IN('" . implode( "','", array_map( 'esc_sql', $this->post_types() ) ) . "')" : "post_status NOT IN('trash','auto-draft','inherit') AND post_type IN({$this->post_types_in_sql()})" );
             $markers = "( post_content LIKE '%[cite %' OR post_content LIKE '%ck-cite-token%' OR post_content LIKE '%\"citationId\":%' )";
@@ -5026,7 +5360,15 @@ if ( function_exists( 'crm_fs' ) ) {
          * anything. Much faster than searching every post; falls back to that search when there
          * is no current recount.
          */
+        /** The posts a count includes, as a condition on the posts table (alias p). */
+        private function citing_where( bool $published_only ) : string {
+            return ( $published_only ? "p.post_status='publish' AND p.post_type IN('" . implode( "','", array_map( 'esc_sql', $this->post_types() ) ) . "')" : "p.post_status NOT IN('trash','auto-draft','inherit') AND p.post_type IN({$this->post_types_in_sql()})" );
+        }
+
         private function citing_posts_known( string $uuid ) : array {
+            if ( $this->index_ready() ) {
+                return $this->citing_posts( $uuid );
+            }
             $snap = get_option( self::COUNTS_OPTION );
             if ( !is_array( $snap ) || ($snap['version'] ?? '') !== self::VERSION || ($snap['types'] ?? '') !== $this->count_types_key() || time() - (int) ($snap['time'] ?? 0) >= self::COUNTS_MAX_AGE || !isset( $snap['posts'] ) ) {
                 return $this->citing_posts( $uuid );
@@ -5060,7 +5402,7 @@ if ( function_exists( 'crm_fs' ) ) {
             $wpdb->update(
                 $wpdb->prefix . self::TABLE,
                 [
-                    'post_count' => count( $this->citing_posts( $uuid, true ) ),
+                    'post_count' => ( $this->index_ready() ? $this->usage->count_citing( $uuid, $this->citing_where( true ) ) : count( $this->citing_posts( $uuid, true ) ) ),
                 ],
                 [
                     'uuid' => $uuid,
@@ -6026,6 +6368,9 @@ if ( function_exists( 'crm_fs' ) ) {
         require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-extension.php';
         new CiteKit_Extension(CiteKit_Manager::instance());
     }
+    // Footnotes written for other footnote plugins (off until switched on in Settings).
+    require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-footnote-compat.php';
+    CiteKit_Footnote_Compat::instance();
     // Reference Sets render wherever they are placed; their screen follows the References module.
     require_once plugin_dir_path( __FILE__ ) . 'includes/class-citekit-reference-sets.php';
     CiteKit_Reference_Sets::instance();

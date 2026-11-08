@@ -669,8 +669,10 @@ trait CiteKit_Formatting {
 
 		$t      = $wpdb->prefix . self::TABLE;
 		$groups = [];
-		foreach ( $this->extract_ids( (string) $post->post_content ) as $u ) {
-			$r = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM `$t` WHERE uuid=%s", $u ) );
+		$ids = $this->extract_ids( (string) $post->post_content );
+		$this->prime_refs( $ids );
+		foreach ( $ids as $u ) {
+			$r = $this->ref_row( (string) $u );
 			if ( ! $r ) continue;
 			$names = $this->lead_names( $r, 'mla' );
 			if ( $names ) $groups[ strtolower( implode( '|', $names ) ) ][] = $u;
@@ -899,8 +901,10 @@ trait CiteKit_Formatting {
 
 		$t      = $wpdb->prefix . self::TABLE;
 		$groups = [];
-		foreach ( $this->extract_ids( (string) $post->post_content ) as $u ) {
-			$r = $wpdb->get_row( $wpdb->prepare( "SELECT * FROM `$t` WHERE uuid=%s", $u ) );
+		$ids = $this->extract_ids( (string) $post->post_content );
+		$this->prime_refs( $ids );
+		foreach ( $ids as $u ) {
+			$r = $this->ref_row( (string) $u );
 			if ( ! $r ) continue;
 			$names = $this->citation_surnames( $r );
 			if ( ! $names ) continue;
