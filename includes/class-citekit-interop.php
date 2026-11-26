@@ -116,7 +116,7 @@ final class CiteKit_Interop {
 	public function ajax_import(): void {
 		check_ajax_referer( self::NONCE, 'nonce' );
 
-		if ( ! current_user_can( 'manage_options' ) ) {
+		if ( ! current_user_can( CiteKit_Roles::IMPORT_EXPORT ) ) {
 			wp_send_json_error( [ 'message' => 'Not allowed.' ] );
 		}
 
@@ -666,7 +666,7 @@ final class CiteKit_Interop {
 	}
 
 	public function ajax_export(): void {
-		if ( ! current_user_can( 'manage_options' ) ) wp_die( 'Not allowed.' );
+		if ( ! current_user_can( CiteKit_Roles::IMPORT_EXPORT ) ) wp_die( 'Not allowed.' );
 		check_admin_referer( self::NONCE, 'nonce' );
 
 		$format = sanitize_text_field( wp_unslash( $_GET['format'] ?? 'csljson' ) );

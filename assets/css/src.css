@@ -828,10 +828,15 @@ body.citekit-admin .wrap input[type="radio"]:focus-visible {
   .ck-field-row { grid-template-columns: 1fr; }
 }
 
+.ck-settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
 .ck-settings-grid {
   display: grid;
   gap: 18px;
-  margin-bottom: 20px;
 }
 
 .ck-settings-card {
@@ -842,22 +847,23 @@ body.citekit-admin .wrap input[type="radio"]:focus-visible {
 }
 
 .ck-settings-card-header {
-  padding: 15px 20px;
+  padding: 18px 24px;
   border-bottom: 1px solid var(--ck-border);
   background: transparent;
 }
 
 .ck-settings-card-title {
-  font-size: 15.5px;
+  font-size: 16px;
   font-weight: 600;
   color: var(--ck-heading);
   margin-bottom: 4px;
 }
 
 .ck-settings-card-desc {
-  font-size: 13.5px;
+  font-size: 14px;
   color: var(--ck-text-2);
-  line-height: 1.5;
+  line-height: 1.55;
+  max-width: 72ch;
 }
 
 .ck-settings-card-desc code {
@@ -871,24 +877,39 @@ body.citekit-admin .wrap input[type="radio"]:focus-visible {
 }
 
 .ck-settings-card-body {
-  padding: 20px;
+  padding: 2px 24px;
 }
+
+.ck-settings-card-body > .ck-setting-hint { margin: 18px 0; }
 
 .ck-setting-row {
   display: block;
-  padding: 0 0 18px;
-  border-bottom: 0;
+  padding: 18px 0;
+  border-top: 1px solid var(--ck-border);
 }
 
-.ck-setting-row:last-child { border-bottom: none; }
+.ck-setting-row:first-of-type { border-top: 0; }
 
 .ck-setting-label {
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--ck-heading);
   display: block;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
+
+/* A checkbox with its label beside it. */
+.ck-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--ck-text-1);
+  cursor: pointer;
+}
+.ck-check + .ck-check { margin-top: 8px; }
+.ck-check input[type="checkbox"] { margin: 0; }
+.ck-check-slug { color: var(--ck-text-3); }
 
 .ck-setting-control { min-width: 0; }
 
@@ -926,15 +947,18 @@ body.citekit-admin .wrap input[type="radio"]:focus-visible {
 .ck-settings-input::placeholder { color: var(--ck-text-3); }
 
 .ck-setting-hint {
-  font-size: 13px;
+  font-size: 14px;
   color: var(--ck-text-2);
-  margin-top: 6px;
-  line-height: 1.5;
+  margin: 8px 0 0;
+  line-height: 1.55;
+  max-width: 72ch;
 }
+.ck-setting-hint--first { margin-top: 0; }
 
 .ck-setting-hint code {
+  white-space: nowrap;
   font-family: var(--ck-mono);
-  font-size: 11px;
+  font-size: 12px;
   background: var(--ck-surface-2);
   border: 1px solid var(--ck-border);
   padding: 1px 5px;
@@ -942,8 +966,19 @@ body.citekit-admin .wrap input[type="radio"]:focus-visible {
   color: var(--ck-accent-txt);
 }
 
+/* Save floats at the bottom of the screen on long settings pages, with nothing behind it. */
 .ck-settings-footer {
-  padding: 4px 0 8px;
+  position: sticky;
+  bottom: 20px;
+  z-index: 20;
+  display: flex;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+.ck-settings-footer .button {
+  margin: 0;
+  pointer-events: auto;
+  box-shadow: 0 6px 18px rgba(20, 32, 58, .22);
 }
 
 .ck-actions-cell {
@@ -1612,7 +1647,13 @@ body.citekit-admin .wrap a.ck-btn:not(.ck-btn-primary):hover {
 .ck-dp-k{display:flex;align-items:center;gap:7px;font-size:13px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--ck-accent)}
 #ckDetail .ck-dp-title{margin:6px 0 0;font-family:var(--ck-serif);font-size:20px;font-weight:600;line-height:1.3;color:var(--ck-heading);overflow-wrap:anywhere}
 .ck-dp-title.is-bare{font-style:italic;font-weight:500;color:var(--ck-text-2)}
-.ck-dp-usage{display:flex;align-items:center;gap:8px;margin-top:6px;font-size:14px;color:var(--ck-text-2)}
+.ck-dp-usage{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--ck-text-2);min-width:0}
+.ck-dp-meta{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:8px}
+.ck-dp-meta .ck-l2-btn{font-size:14px;padding:6px 11px;white-space:nowrap;flex:none}
+.ck-dp-meta .ck-l2-btn[hidden],.ck-dp-bar[hidden]{display:none}
+.ck-l2-split.is-fit{min-height:0}
+.ck-l2-split.is-fit .ck-l2-list{min-height:0}
+.ck-l2-split.is-fit .ck-l2-rows{max-height:none;min-height:0}
 .ck-dp-link{all:unset;color:var(--ck-accent);font-weight:600;cursor:pointer}
 .ck-dp-link:hover{text-decoration:underline}
 .ck-dp-link:focus-visible{outline:2px solid var(--ck-accent);outline-offset:2px;border-radius:2px}
@@ -1790,3 +1831,123 @@ body.citekit-admin .ck-l2-managetags{text-decoration:none}
 body.citekit-admin .ck-dp-tags .ck-f.ck-tags{display:block!important;grid-template-columns:none!important;width:100%}
 body.citekit-admin .ck-dp-tags .ck-tags-box{width:100%;box-sizing:border-box}
 body.citekit-admin .ck-dp-tags .ck-tags-box .ck-tags-input{background:transparent!important}
+
+/* Settings: roles and permissions */
+.ck-roles-scroll { overflow-x: auto; }
+.ck-roles-table { width: 100%; border-collapse: collapse; font-size: 14px; color: var(--ck-text-1); }
+.ck-roles-table th, .ck-roles-table td { padding: 12px 10px; border-bottom: 1px solid var(--ck-border); text-align: center; vertical-align: middle; }
+.ck-roles-table thead th { font-size: 13.5px; font-weight: 600; color: var(--ck-heading); white-space: nowrap; }
+.ck-roles-table thead th:first-child, .ck-roles-table tbody th { text-align: left; }
+.ck-roles-table tbody th { font-weight: 400; min-width: 260px; }
+.ck-roles-table tbody tr:last-child th, .ck-roles-table tbody tr:last-child td { border-bottom: 0; }
+.ck-roles-label { display: block; font-size: 14px; font-weight: 600; color: var(--ck-heading); }
+.ck-roles-help { display: block; margin-top: 3px; font-size: 13px; line-height: 1.45; color: var(--ck-text-2); }
+.ck-roles-check { display: inline-flex; padding: 4px; cursor: pointer; }
+.ck-roles-check input { margin: 0; }
+.ck-roles-reset { display: flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 14px; color: var(--ck-text-1); cursor: pointer; }
+.ck-dp-res.is-info{background:var(--ck-surface-2);color:var(--ck-text-1)}
+.ck-dp-cite.is-others .ck-dp-cite-t{color:var(--ck-text-2);font-weight:400}
+.ck-roles-table .ck-roles-group th { padding: 14px 10px 10px; font-size: 15px; font-weight: 700; text-align: left; color: var(--ck-accent-txt); background: var(--ck-surface-2); border-bottom: 1px solid var(--ck-border); }
+.ck-roles-table tbody tr:first-child.ck-roles-group th { padding-top: 10px; }
+
+/* More styles */
+/* More styles */
+.ck-citator-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; max-width: 640px; margin-bottom: 10px; }
+.ck-citator-head .ck-setting-label { margin: 0; }
+.ck-citator-status { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 12px; font-size: 14px; color: var(--ck-text-1); }
+.ck-citator-link { font-size: 14px; color: var(--ck-accent); text-decoration: none; }
+.ck-citator-link:hover, .ck-citator-link:focus { color: var(--ck-accent-txt); text-decoration: underline; }
+.ck-citator { max-width: 640px; margin-top: 2px; border: 1px solid var(--ck-border); border-radius: var(--ck-radius-sm); background: var(--ck-surface); }
+.ck-citator-section { padding: 16px 18px; }
+.ck-citator-section + .ck-citator-section { border-top: 1px solid var(--ck-border); }
+.ck-citator-section > p { margin: 0 0 12px; font-size: 14px; line-height: 1.55; color: var(--ck-text-1); }
+.ck-citator-section > p:last-child { margin-bottom: 0; }
+.ck-citator-section .ck-setting-hint { margin: 8px 0 0; }
+.ck-citator-title { display: block; margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--ck-heading); }
+.ck-citator-sample { margin: 14px 0 0; padding: 12px 14px; border-left: 3px solid var(--ck-accent); border-radius: 0 var(--ck-radius-sm) var(--ck-radius-sm) 0; background: var(--ck-surface-2); }
+.ck-citator-sample p { margin: 0; font-size: 14.5px; line-height: 1.55; color: var(--ck-text-1); }
+.ck-citator-sample .ck-citator-sample-name { margin-bottom: 6px; font-size: 13px; font-weight: 600; color: var(--ck-accent-txt); }
+.ck-citator-note { margin: 10px 0 0 !important; font-size: 14px; color: var(--ck-text-1); }
+.ck-citator-custom { list-style: none; margin: 0 0 12px; padding: 0; border: 1px solid var(--ck-border); border-radius: var(--ck-radius-sm); }
+.ck-citator-custom li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; padding: 10px 12px; font-size: 14px; color: var(--ck-text-1); }
+.ck-citator-custom li + li { border-top: 1px solid var(--ck-border); }
+.ck-citator-custom-name span { color: var(--ck-text-2); }
+.ck-citator-custom-actions { display: inline-flex; align-items: center; gap: 14px; }
+.ck-citator-upload { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.ck-citator-upload input[type="file"] { font-size: 14px; }
+.ck-citator-delete, .ck-citator-delete:hover, .ck-citator-delete:focus { color: var(--ck-red); }
+
+/* Citator unified style browser */
+.ck-citator-browse-button { margin: 0 0 0 8px !important; vertical-align: middle !important; }
+.ck-citator-advanced { max-width: 640px; margin-top: 14px; border: 1px solid var(--ck-border); border-radius: 8px; }
+.ck-citator-advanced > summary { padding: 14px 17px; cursor: pointer; font-weight: 600; }
+.ck-citator-advanced > .ck-citator-section { border-top: 1px solid var(--ck-border); }
+.ck-citator-preview { background: var(--ck-surface-2); line-height: 1.55; }
+.ck-citator-preview p { margin: 6px 0 0; }
+.ck-citator-preview-name { font-weight: 600; }
+.ck-citator-browser[hidden] { display: none !important; }
+.ck-citator-browser { position: fixed; inset: 0; z-index: 100100; background: rgba(15,23,42,.55); display: flex; align-items: center; justify-content: center; padding: 20px; }
+.ck-citator-browser-panel { width: min(100%,580px); max-height: 88vh; overflow: auto; background: #fff; border-radius: 12px; box-shadow: 0 18px 60px rgba(0,0,0,.28); padding: 22px; color: #202936; }
+.ck-citator-browser-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
+.ck-citator-browser-top h2 { margin: 0; font-size: 20px; }
+.ck-citator-browser-top button { font-size: 23px; line-height: 1; }
+.ck-citator-browser-panel label { display: block; font-weight: 600; margin-bottom: 8px; }
+.ck-citator-browser-panel input { width: 100%; max-width: none; }
+.ck-citator-browser-results { margin-top: 12px; min-height: 75px; max-height: 310px; overflow-y: auto; border: 1px solid #dcdcde; border-radius: 6px; }
+.ck-citator-browser-result { display: flex; flex-direction: column; width: 100%; gap: 3px; text-align: left; border: 0; border-bottom: 1px solid #e5e7eb; padding: 11px 14px; background: #fff; cursor: pointer; }
+.ck-citator-browser-result:last-child { border-bottom: none; }
+.ck-citator-browser-result:hover, .ck-citator-browser-result:focus, .ck-citator-browser-result[aria-selected="true"] { background: #eaf3fb; outline: none; }
+.ck-citator-browser-result small { color: #606b79; }
+.ck-citator-browser-panel .description { margin: 10px 0; }
+.ck-citator-browser-foot { margin-top: 18px; display: flex; justify-content: flex-end; gap: 10px; }
+body.ck-citator-modal-open { overflow: hidden; }
+@media(max-width: 650px) { .ck-citator-browse-button { margin: 10px 0 0 !important; } }
+
+/* Settings: every field in a card is the same width, and the style panels span the row like
+   the lines between rows. */
+.ck-settings-select,
+.ck-settings-input { box-sizing: border-box; max-width: 520px; }
+.ck-style-pick { display: flex; align-items: center; gap: 8px; max-width: 520px; }
+.ck-style-pick .ck-settings-select { flex: 1 1 auto; min-width: 0; max-width: none; }
+.ck-style-pick .ck-citator-browse-button { flex: none; height: 36px; margin: 0 !important; padding: 0 14px; font-size: 14px; }
+.ck-citator-head,
+.ck-citator,
+.ck-citator-advanced { max-width: none; }
+.ck-citator { margin-top: 0; }
+.ck-citator > .ck-citator-advanced { margin: 0; border: 0; border-radius: 0; }
+.ck-citator > .ck-citator-preview + .ck-citator-advanced { border-top: 1px solid var(--ck-border); }
+.ck-citator-advanced > summary { padding: 14px 18px; font-size: 14px; color: var(--ck-heading); }
+.ck-citator-advanced[open] > summary { border-bottom: 0; }
+.ck-citator-preview > strong { display: block; font-size: 13px; letter-spacing: .02em; color: var(--ck-text-2); }
+.ck-citator-preview p { font-size: 14.5px; color: var(--ck-text-1); }
+.ck-citator-preview .ck-citator-preview-name { color: var(--ck-heading); }
+
+/* Library: the reference list and details fill the screen, and the details panel takes a larger share of
+   wide screens. */
+.ck-l2-split { grid-template-columns: minmax(0, 1fr) clamp(460px, 40%, 680px); }
+
+/* The floating Save button sits just inside the cards' right edge. */
+.ck-settings-footer { padding-right: 16px; }
+/* WordPress caps admin dropdowns at 25rem; settings fields keep the shared width. */
+.ck-setting-control .ck-settings-select,
+.ck-setting-control .ck-settings-input { width: 100%; max-width: 520px; margin-left: 0; margin-right: 0; }
+.ck-setting-control .ck-style-pick .ck-settings-select { max-width: none; }
+
+/* Settings guide: desktop sidebar, mobile inline onboarding. */
+.ck-settings-layout { display: grid; grid-template-columns: minmax(0,1fr) 320px; grid-template-areas: "form guide"; gap: 20px; align-items: start; }
+.ck-settings-layout > .ck-settings-form { grid-area: form; min-width: 0; }
+.ck-settings-layout > .ck-settings-guide { grid-area: guide; position: sticky; top: 48px; max-height: calc(100vh - 68px); overflow-y: auto; overscroll-behavior: contain; }
+.ck-settings-guide .ck-settings-card-header { padding: 16px; }
+.ck-settings-guide .ck-settings-card-body { padding: 14px 16px 16px; }
+.ck-guide-connection { padding: 12px; border: 1px solid #c3d4e8; border-radius: 6px; background: #f6f9fc; margin-bottom: 16px; overflow-wrap: anywhere; }
+.ck-guide-connection p { margin: 8px 0; line-height: 1.5; }
+.ck-guide-connection .button { max-width: 100%; white-space: normal; height: auto; text-align: center; }
+.ck-guide-label { font-weight: 600; color: var(--ck-heading); margin-bottom: 8px; }
+.ck-guide-list { list-style: none; margin: 0; padding: 0; }
+.ck-guide-list li { margin: 0; border-top: 1px solid var(--ck-border); padding: 8px 6px; border-inline-start: 3px solid transparent; }
+.ck-guide-list li.is-current { border-inline-start-color: #2271b1; background: #f0f6fc; }
+.ck-guide-list summary { cursor: pointer; font-weight: 600; color: var(--ck-heading); }
+.ck-guide-list p { margin: 7px 0; line-height: 1.5; }
+.ck-guide-jump { display: inline-block; margin-bottom: 3px; }
+.ck-settings-layout [id^="ck-settings-"], .ck-settings-layout #citekit-more-styles { scroll-margin-top: 80px; }
+@media (max-width: 1200px) { .ck-settings-layout { grid-template-columns: minmax(0,1fr); grid-template-areas: "guide" "form"; } .ck-settings-layout > .ck-settings-guide { position: static; max-height: none; overflow: visible; } }

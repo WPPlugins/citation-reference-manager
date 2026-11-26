@@ -77,7 +77,7 @@ final class CiteKit_Extension {
 	}
 
 	private static function capability(): string {
-		return (string) apply_filters( 'citekit_extension_capability', 'edit_posts' );
+		return (string) apply_filters( 'citekit_extension_capability', CiteKit_Roles::EXTENSION );
 	}
 
 	private static function connections(): array {

@@ -209,3 +209,6 @@ select.ck-as-inp{height:34px}
 .ck-imp-probs{margin:0 0 4px;padding:0 0 0 18px;max-height:240px;overflow:auto}
 .ck-imp-probs li{margin:0 0 4px;word-break:break-word}
 .ck-imp-status .ck-imp-probs+p{margin-top:10px}
+
+/* Keep the Existing ID mode isolated from the new-reference review and save actions. */
+.ck-as-drawer [hidden] { display: none !important; }

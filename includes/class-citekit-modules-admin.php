@@ -108,7 +108,6 @@ final class CiteKit_Modules_Admin {
 			'extension'  => '<path d="M7.5 3.5h5v3a1.5 1.5 0 0 0 3 0h1v10h-13v-10h1a1.5 1.5 0 0 0 3 0z"/>',
 			'schema'     => '<path d="M7 4.5c-2 0-2 1.2-2 2.7S4 9.5 3 10c1 .5 2 .8 2 2.3S5 15.5 7 15.5M13 4.5c2 0 2 1.2 2 2.7s1 2.3 2 2.8c-1 .5-2 .8-2 2.3s0 3.2-2 3.2"/>',
 			'cpt'        => '<rect x="3" y="3.5" width="14" height="13" rx="1.5"/><path d="M3 7.5h14M7.5 7.5v9"/>',
-			'styles'     => '<path d="M5 15.5l9-9 1.5 1.5-9 9H5z"/><path d="M12.5 5l2.5 2.5"/>',
 		];
 		return '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' . ( $p[ $id ] ?? '' ) . '</svg>';
 	}

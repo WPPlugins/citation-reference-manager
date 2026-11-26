@@ -568,6 +568,7 @@
 					'<button class="ck-as-tab" data-tab="search">Search</button>' +
 					'<button class="ck-as-tab" data-tab="ai">AI</button>' +
 					'<button class="ck-as-tab" data-tab="manual">Manual</button>' +
+					'<button class="ck-as-tab" data-tab="existing" data-existing-tab hidden>Existing ID</button>' +
 				'</div>' +
 
 				'<div class="ck-as-pane" data-pane="paste">' +
@@ -619,6 +620,12 @@
 					'<div class="ck-as-field"><label>Prompt <span class="ck-as-opt">(optional)</span></label><input type="text" class="ck-as-inp" data-ai="prompt"></div>' +
 					'<button type="button" class="ck-as-btn ck-as-btn-dark" data-ai-use>Use this AI source</button>' +
 				'</div>' +
+				'<div class="ck-as-pane" data-pane="existing" hidden>' +
+					'<label class="ck-as-lbl">Cite a saved Citation ID</label>' +
+					'<div class="ck-as-row"><input class="ck-as-inp" data-existing-id placeholder="e.g. smith-2024" autocomplete="off">' +
+					'<button type="button" class="ck-as-btn ck-as-btn-dark" data-existing-cite>Cite this ID</button></div>' +
+					'<p class="ck-as-hint">Uses the saved reference without creating or overwriting it. To rename an ID, edit the reference in the Library; existing citations are updated.</p>' +
+				'</div>' +
 				'<div class="ck-as-pane" data-pane="manual" hidden>' +
 					'<p class="ck-as-hint">Enter the source details in the fields below, then add it.</p>' +
 				'</div>' +
@@ -627,6 +634,7 @@
 
 				'<div class="ck-as-review" data-review>' +
 					'<div class="ck-as-review-h">Details</div>' +
+					'<div class="ck-as-field"><label>Custom Citation ID <span class="ck-as-opt">(optional)</span></label><input type="text" class="ck-as-inp" data-custom-id placeholder="Automatically generated" autocomplete="off"><div class="ck-as-hint">Letters, numbers, dots, dashes, underscores or colons. Change a saved ID in the Library.</div></div>' +
 					'<div class="ck-as-field"><label>Source type</label><select class="ck-as-inp" data-field="source_type">' + typeOpts + '</select></div>' +
 					'<div class="ck-as-field"><label>Author(s) <span class="ck-as-opt">(semicolon-separated: Smith, J.; Doe, A.)</span></label><input type="text" class="ck-as-inp" data-field="author"></div>' +
 					'<div class="ck-as-field"><label>Author type <span class="ck-as-opt">(a comma marks a person: Smith, Jane)</span></label>' +
@@ -666,6 +674,7 @@
 			if ( e.key === 'Enter' ) {
 				var li = e.target.closest( '[data-lookup-input]' );
 				if ( li ) { e.preventDefault(); doLookup( li.getAttribute( 'data-lookup-input' ) ); }
+				if ( e.target.closest( '[data-existing-id]' ) ) { e.preventDefault(); citeExistingId(); }
 			}
 		} );
 		document.addEventListener( 'keydown', function ( e ) {
@@ -715,6 +724,7 @@
 	function gather() {
 		var year = getField( 'year' );
 		var out = {
+			id:             ( q( '[data-custom-id]' ) ? q( '[data-custom-id]' ).value.trim() : '' ),
 			// A full date is kept only while it still agrees with the year in the form.
 			issued:         ( CARRY.issued && year && CARRY.issued.indexOf( year ) === 0 ) ? CARRY.issued : '',
 			isbn:           CARRY.isbn || '',
@@ -761,6 +771,9 @@
 	function activateTab( name ) {
 		qa( '.ck-as-tab' ).forEach( function ( t ) { t.classList.toggle( 'on', t.getAttribute( 'data-tab' ) === name ); } );
 		qa( '.ck-as-pane' ).forEach( function ( p ) { p.hidden = p.getAttribute( 'data-pane' ) !== name; } );
+		var existing = name === 'existing';
+		var review = q( '[data-review]' ); if ( review ) review.hidden = existing;
+		qa( '[data-commit]' ).forEach( function ( b ) { b.hidden = existing; } );
 		var focusable = q( '.ck-as-pane[data-pane="' + name + '"] [data-lookup-input], .ck-as-pane[data-pane="' + name + '"] [data-paste-input]' );
 		if ( focusable ) focusable.focus();
 	}
@@ -905,17 +918,49 @@
 	function commit( which ) {
 		var f = gather();
 		if ( ! f.title && ! f.author ) { status( 'Add a title or author first.', true ); return; }
-		if ( which === 'cite' && typeof OPTS.onCite === 'function' ) {
-			OPTS.onCite( f );
+		var finish = function () {
+			if ( which === 'cite' && typeof OPTS.onCite === 'function' ) OPTS.onCite( f );
+			else if ( typeof OPTS.onSave === 'function' ) OPTS.onSave( f );
 			close();
-		} else if ( typeof OPTS.onSave === 'function' ) {
-			OPTS.onSave( f );
+		};
+		if ( ! f.id ) { finish(); return; }
+		// A custom ID must never overwrite an unrelated saved reference.
+		var body = new URLSearchParams();
+		body.set( 'action', 'citekit_check_citation_id' );
+		body.set( 'nonce', cfg().box_nonce || '' );
+		body.set( 'id', f.id );
+		body.set( 'current', '' );
+		status( 'Checking Citation ID…' );
+		window.fetch( cfg().ajax_url, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: body.toString() } )
+			.then( function ( r ) { return r.json(); } )
+			.then( function ( d ) {
+				if ( ! d || ! d.success ) { status( 'Could not validate this ID. Please try again.', true ); return; }
+				var problem = d.data && d.data.status;
+				if ( problem === 'taken' ) { status( 'That Citation ID already exists. Use Existing ID to cite it, or choose another.', true ); return; }
+				if ( problem ) { status( 'Invalid Citation ID. Use letters, numbers, dots, dashes, underscores or colons.', true ); return; }
+				finish();
+			} ).catch( function () { status( 'Could not validate this ID. Please try again.', true ); } );
+	}
+
+	function citeExistingId() {
+		var field = q( '[data-existing-id]' );
+		var id = field ? field.value.trim() : '';
+		if ( ! id || ! /^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test( id ) ) { status( 'Enter a valid saved Citation ID.', true ); return; }
+		if ( typeof OPTS.onExisting !== 'function' ) return;
+		status( 'Finding saved reference…' );
+		var root = window.wpApiSettings && window.wpApiSettings.root ? window.wpApiSettings.root : '/wp-json/';
+		var request = window.wp && window.wp.apiFetch
+			? window.wp.apiFetch( { path: '/citekit/v1/references/' + encodeURIComponent( id ) } )
+			: window.fetch( root + 'citekit/v1/references/' + encodeURIComponent( id ), { credentials: 'same-origin', headers: { 'X-WP-Nonce': window.wpApiSettings ? window.wpApiSettings.nonce : '' } } ).then( function ( r ) { if ( ! r.ok ) throw new Error( 'Not found' ); return r.json(); } );
+		request.then( function ( ref ) {
+			if ( ! ref || ! ref.uuid ) { status( 'No saved reference has that ID.', true ); return; }
+			OPTS.onExisting( ref );
 			close();
-		}
+		} ).catch( function () { status( 'No saved reference has that ID, or it could not be loaded.', true ); } );
 	}
 
 	function saveToLibrary( f, cb ) {
-		var uuid = f.uuid || genId();
+		var uuid = f.id || f.uuid || genId();
 		var body = new URLSearchParams();
 		body.set( 'action', 'citekit_save_citation' );
 		body.set( 'nonce', cfg().box_nonce || '' );
@@ -948,6 +993,7 @@
 			if ( it ) { fillReview( metaToFields( it ) ); status( 'Selected \u2014 review the details below.' ); }
 			return;
 		}
+		if ( ( t = e.target.closest( '[data-existing-cite]' ) ) ) { citeExistingId(); return; }
 		if ( ( t = e.target.closest( '[data-commit]' ) ) ) { commit( t.getAttribute( 'data-commit' ) ); return; }
 	}
 
@@ -965,8 +1011,10 @@
 		q( '[data-status]' ).className = 'ck-as-status';
 		q( '[data-results]' ).innerHTML = '';
 		SEARCH_ITEMS = [];
-		qa( '[data-lookup-input], [data-paste-input]' ).forEach( function ( i ) { i.value = ''; } );
+		qa( '[data-lookup-input], [data-paste-input], [data-existing-id], [data-custom-id]' ).forEach( function ( i ) { i.value = ''; } );
 		fillReview( {} );
+		var existingTab = q( '[data-existing-tab]' );
+		if ( existingTab ) existingTab.hidden = !( OPTS.context === 'editor' && typeof OPTS.onExisting === 'function' );
 		activateTab( OPTS.tab || 'paste' );
 
 		q( '#ck-as-title' ).textContent = OPTS.title || 'Add source';

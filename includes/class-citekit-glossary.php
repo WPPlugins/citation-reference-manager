@@ -1084,7 +1084,7 @@ final class CiteKit_Glossary {
 
 	public function add_menu(): void {
 		$this->hook = (string) add_submenu_page(
-			'citekit-library', 'Glossary', 'Glossary', 'manage_options', self::PAGE, [ $this, 'render_page' ]
+			'citekit-library', 'Glossary', 'Glossary', CiteKit_Roles::EDIT_GLOSSARY, self::PAGE, [ $this, 'render_page' ]
 		);
 	}
 
@@ -1120,7 +1120,7 @@ final class CiteKit_Glossary {
 	}
 
 	public function handle_save(): void {
-		if ( ! current_user_can( 'manage_options' ) ) wp_die( 'Not allowed.' );
+		if ( ! current_user_can( CiteKit_Roles::EDIT_GLOSSARY ) ) wp_die( 'Not allowed.' );
 		check_admin_referer( 'citekit_glossary_save' );
 
 		$raw = [
@@ -1147,7 +1147,7 @@ final class CiteKit_Glossary {
 	}
 
 	public function handle_delete(): void {
-		if ( ! current_user_can( 'manage_options' ) ) wp_die( 'Not allowed.' );
+		if ( ! current_user_can( CiteKit_Roles::EDIT_GLOSSARY ) ) wp_die( 'Not allowed.' );
 		check_admin_referer( 'citekit_glossary_delete' );
 		$id = (int) ( $_POST['id'] ?? 0 );
 		if ( $id ) $this->delete( $id );
@@ -1156,7 +1156,7 @@ final class CiteKit_Glossary {
 	}
 
 	public function handle_import(): void {
-		if ( ! current_user_can( 'manage_options' ) ) wp_die( 'Not allowed.' );
+		if ( ! current_user_can( CiteKit_Roles::EDIT_GLOSSARY ) ) wp_die( 'Not allowed.' );
 		check_admin_referer( 'citekit_glossary_import' );
 
 		$mode    = ( $_POST['on_existing'] ?? 'update' ) === 'skip' ? 'skip' : 'update';
@@ -1194,7 +1194,7 @@ final class CiteKit_Glossary {
 	}
 
 	public function handle_export(): void {
-		if ( ! current_user_can( 'manage_options' ) ) wp_die( 'Not allowed.' );
+		if ( ! current_user_can( CiteKit_Roles::EDIT_GLOSSARY ) ) wp_die( 'Not allowed.' );
 		check_admin_referer( 'citekit_glossary_export' );
 		$format = in_array( $_GET['format'] ?? '', [ 'json', 'csv', 'txt' ], true ) ? $_GET['format'] : 'json';
 		$mime   = [ 'json' => 'application/json', 'csv' => 'text/csv', 'txt' => 'text/plain' ][ $format ];
@@ -1206,7 +1206,7 @@ final class CiteKit_Glossary {
 	}
 
 	public function render_page(): void {
-		if ( ! current_user_can( 'manage_options' ) ) return;
+		if ( ! current_user_can( CiteKit_Roles::EDIT_GLOSSARY ) ) return;
 
 		$notice = get_transient( 'citekit_glossary_notice_' . get_current_user_id() );
 		if ( $notice ) delete_transient( 'citekit_glossary_notice_' . get_current_user_id() );
@@ -1510,7 +1510,7 @@ Definition: A reference to a source within published content.</pre>
 
 	private function ajax_guard(): void {
 		check_ajax_referer( 'citekit_box_nonce', 'nonce' );
-		if ( ! current_user_can( 'edit_posts' ) ) {
+		if ( ! current_user_can( CiteKit_Roles::USE_GLOSSARY ) ) {
 			wp_send_json_error( [ 'message' => 'Not allowed.' ], 403 );
 		}
 	}
@@ -1524,7 +1524,7 @@ Definition: A reference to a source within published content.</pre>
 		$sync = ! empty( $_POST['sync'] );
 		$def_plain = trim( wp_strip_all_tags( $def ) );
 
-		$can_edit = current_user_can( 'manage_options' );
+		$can_edit = current_user_can( CiteKit_Roles::EDIT_GLOSSARY );
 
 		if ( $id ) {
 			$e = $this->get( $id );

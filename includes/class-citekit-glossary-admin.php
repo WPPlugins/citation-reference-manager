@@ -80,7 +80,7 @@ final class CiteKit_Glossary_Admin {
 	}
 
 	private function guard( string $nonce ): void {
-		if ( ! current_user_can( 'manage_options' ) ) {
+		if ( ! current_user_can( CiteKit_Roles::GLOSSARY_SETTINGS ) ) {
 			wp_die( 'Not allowed.' );
 		}
 		check_admin_referer( $nonce );
@@ -92,11 +92,13 @@ final class CiteKit_Glossary_Admin {
 	}
 
 	public function menu(): void {
+		// Someone who can change glossary settings but not edit terms reaches the settings from the menu.
+		$settings_parent = current_user_can( CiteKit_Roles::EDIT_GLOSSARY ) ? null : 'citekit-library';
 		add_submenu_page(
-			null,
+			$settings_parent,
 			'Glossary Settings',
-			'Glossary Settings',
-			'manage_options',
+			$settings_parent ? 'Glossary' : 'Glossary Settings',
+			CiteKit_Roles::GLOSSARY_SETTINGS,
 			self::SETTINGS,
 			[ $this, 'render_settings' ]
 		);
@@ -104,7 +106,7 @@ final class CiteKit_Glossary_Admin {
 			null,
 			'Glossary Usage',
 			'Glossary Usage',
-			'manage_options',
+			CiteKit_Roles::GLOSSARY_SETTINGS,
 			self::USAGE,
 			[ $this, 'render_usage' ]
 		);
@@ -129,9 +131,9 @@ final class CiteKit_Glossary_Admin {
 		?>
 		<div class="ck-gadmin ck-gadmin--inline">
 			<nav class="ck-tabs" aria-label="Glossary screens">
-				<a class="ck-tab" href="<?php echo esc_url( $this->url( self::PAGE, [ 'glossary' => $gid ] ) ); ?>" aria-current="page">Terms</a>
-				<a class="ck-tab" href="<?php echo esc_url( $this->url( self::SETTINGS, [ 'glossary' => $gid ] ) ); ?>">Settings</a>
-				<a class="ck-tab" href="<?php echo esc_url( $this->url( self::USAGE, [ 'glossary' => $gid ] ) ); ?>">Usage</a>
+				<?php if ( current_user_can( CiteKit_Roles::EDIT_GLOSSARY ) ) : ?><a class="ck-tab" href="<?php echo esc_url( $this->url( self::PAGE, [ 'glossary' => $gid ] ) ); ?>" aria-current="page">Terms</a><?php endif; ?>
+				<?php if ( current_user_can( CiteKit_Roles::GLOSSARY_SETTINGS ) ) : ?><a class="ck-tab" href="<?php echo esc_url( $this->url( self::SETTINGS, [ 'glossary' => $gid ] ) ); ?>">Settings</a><?php endif; ?>
+				<?php if ( current_user_can( CiteKit_Roles::GLOSSARY_SETTINGS ) ) : ?><a class="ck-tab" href="<?php echo esc_url( $this->url( self::USAGE, [ 'glossary' => $gid ] ) ); ?>">Usage</a><?php endif; ?>
 			</nav>
 
 			<?php if ( $sets ) : ?>
@@ -321,7 +323,7 @@ final class CiteKit_Glossary_Admin {
 	}
 
 	public function render_settings(): void {
-		if ( ! current_user_can( 'manage_options' ) ) {
+		if ( ! current_user_can( CiteKit_Roles::GLOSSARY_SETTINGS ) ) {
 			return;
 		}
 		$g   = $this->glossary();
@@ -346,9 +348,9 @@ final class CiteKit_Glossary_Admin {
 				</div>
 			</div>
 			<nav class="ck-tabs" aria-label="Glossary screens">
-				<a class="ck-tab" href="<?php echo esc_url( $this->url( self::PAGE, [ 'glossary' => $gid ] ) ); ?>">Terms</a>
-				<a class="ck-tab" href="<?php echo esc_url( $this->url( self::SETTINGS, [ 'glossary' => $gid ] ) ); ?>" aria-current="page">Settings</a>
-				<a class="ck-tab" href="<?php echo esc_url( $this->url( self::USAGE, [ 'glossary' => $gid ] ) ); ?>">Usage</a>
+				<?php if ( current_user_can( CiteKit_Roles::EDIT_GLOSSARY ) ) : ?><a class="ck-tab" href="<?php echo esc_url( $this->url( self::PAGE, [ 'glossary' => $gid ] ) ); ?>">Terms</a><?php endif; ?>
+				<?php if ( current_user_can( CiteKit_Roles::GLOSSARY_SETTINGS ) ) : ?><a class="ck-tab" href="<?php echo esc_url( $this->url( self::SETTINGS, [ 'glossary' => $gid ] ) ); ?>" aria-current="page">Settings</a><?php endif; ?>
+				<?php if ( current_user_can( CiteKit_Roles::GLOSSARY_SETTINGS ) ) : ?><a class="ck-tab" href="<?php echo esc_url( $this->url( self::USAGE, [ 'glossary' => $gid ] ) ); ?>">Usage</a><?php endif; ?>
 			</nav>
 			<?php $this->print_notice(); ?>
 
@@ -523,7 +525,7 @@ final class CiteKit_Glossary_Admin {
 	}
 
 	public function render_usage(): void {
-		if ( ! current_user_can( 'manage_options' ) ) {
+		if ( ! current_user_can( CiteKit_Roles::GLOSSARY_SETTINGS ) ) {
 			return;
 		}
 		$g       = $this->glossary();
@@ -542,9 +544,9 @@ final class CiteKit_Glossary_Admin {
 				</div>
 			</div>
 			<nav class="ck-tabs" aria-label="Glossary screens">
-				<a class="ck-tab" href="<?php echo esc_url( $this->url( self::PAGE, [ 'glossary' => $gid ] ) ); ?>">Terms</a>
-				<a class="ck-tab" href="<?php echo esc_url( $this->url( self::SETTINGS, [ 'glossary' => $gid ] ) ); ?>">Settings</a>
-				<a class="ck-tab" href="<?php echo esc_url( $this->url( self::USAGE, [ 'glossary' => $gid ] ) ); ?>" aria-current="page">Usage</a>
+				<?php if ( current_user_can( CiteKit_Roles::EDIT_GLOSSARY ) ) : ?><a class="ck-tab" href="<?php echo esc_url( $this->url( self::PAGE, [ 'glossary' => $gid ] ) ); ?>">Terms</a><?php endif; ?>
+				<?php if ( current_user_can( CiteKit_Roles::GLOSSARY_SETTINGS ) ) : ?><a class="ck-tab" href="<?php echo esc_url( $this->url( self::SETTINGS, [ 'glossary' => $gid ] ) ); ?>">Settings</a><?php endif; ?>
+				<?php if ( current_user_can( CiteKit_Roles::GLOSSARY_SETTINGS ) ) : ?><a class="ck-tab" href="<?php echo esc_url( $this->url( self::USAGE, [ 'glossary' => $gid ] ) ); ?>" aria-current="page">Usage</a><?php endif; ?>
 			</nav>
 			<?php $this->print_notice(); ?>
 

@@ -38,7 +38,7 @@
 		var total = $( '#ckBody .ck-li' ).length;
 		var $cnt  = $( '#ckFooterCount' );
 		if ( ! q && ! status && ! tag ) {
-			$cnt.text( 'Showing ' + total + ' references' );
+			$cnt.text( 'Showing ' + total + ' reference' + ( total === 1 ? '' : 's' ) );
 		} else {
 			$cnt.text( visible + ' match' + ( visible !== 1 ? 'es' : '' ) + ' found' );
 		}
@@ -185,7 +185,7 @@
 			} );
 
 			var remaining = $( '#ckBody .ck-li' ).length;
-			$( '#ckFooterCount' ).text( 'Showing ' + remaining + ' references' );
+			$( '#ckFooterCount' ).text( 'Showing ' + remaining + ' reference' + ( remaining === 1 ? '' : 's' ) );
 		} )
 		.fail( function () { alert( 'Request failed.' ); } )
 		.always( function () {
@@ -291,7 +291,7 @@
 
 } )( jQuery );
 
-/* ---- details panel: the selected reference's fields; editable with Premium ----
+/* ---- details panel: the selected reference's fields, editable by anyone who may change that reference ----
  *
  * Keys: Up/Down move through the list and open each reference; Right or Enter moves into
  * its fields, where Up/Down move between fields; Esc goes back to the list; Ctrl/Cmd+S
@@ -305,7 +305,6 @@
 
 	var EMPTY = $detail.html();
 	var ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,149}$/;
-	var UPGRADE = String( A.ajax_url || '' ).replace( /admin-ajax\.php.*$/, 'admin.php?page=citekit-upgrade' );
 
 	function svg( d ) {
 		return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>';
@@ -330,6 +329,7 @@
 	var resTimer = null;
 	var idTimer = null;
 	var cites = {};       // posts that cite each reference, once looked up
+	var hidden = {};      // how many of those are someone else's unpublished posts
 	var citesTimer = null;
 	var confirmAt = -1;   // the post row asking to confirm a removal
 
@@ -349,10 +349,11 @@
 		var list  = cites[ uuid ];
 		var posts = parseInt( $row.attr( 'data-posts' ) || '0', 10 );
 		if ( list ) {
-			if ( ! list.length ) { return I.posts + '<span>Not cited in any post</span>'; }
+			var others = hidden[ uuid ] || 0, total = list.length + others;
+			if ( ! total ) { return I.posts + '<span>Not cited in any post</span>'; }
 			var pub = list.filter( function ( p ) { return p.live; } ).length;
-			return I.posts + '<span>Cited in <button type="button" class="ck-dp-link ck-dp-tocites">' + list.length + ( list.length === 1 ? ' post' : ' posts' ) + '</button>'
-				+ ( pub !== list.length ? ' · ' + pub + ' published' : '' ) + '</span>';
+			return I.posts + '<span>Cited in <button type="button" class="ck-dp-link ck-dp-tocites">' + total + ( total === 1 ? ' post' : ' posts' ) + '</button>'
+				+ ( pub !== total ? ' · ' + pub + ' published' : '' ) + '</span>';
 		}
 		if ( posts ) {
 			return I.posts + '<span>Cited in <button type="button" class="ck-dp-link ck-dp-tocites">' + posts + ( posts === 1 ? ' published post' : ' published posts' ) + '</button></span>';
@@ -364,9 +365,14 @@
 	}
 
 	function uncited( $row ) {
-		var list = cites[ $row.attr( 'data-uuid' ) ];
-		if ( list ) { return ! list.length; }
+		var uuid = $row.attr( 'data-uuid' ), list = cites[ uuid ];
+		if ( list ) { return ! list.length && ! ( hidden[ uuid ] || 0 ); }
 		return $row.attr( 'data-anywhere' ) !== '1' && parseInt( $row.attr( 'data-posts' ) || '0', 10 ) === 0;
+	}
+
+	// Deleting is for people who can change the reference, and only once nothing cites it.
+	function deletable( $row ) {
+		return !! ( cur && cur.can_delete && String( cur.uuid ) === $row.attr( 'data-uuid' ) ) && uncited( $row );
 	}
 
 	function shell( $row ) {
@@ -376,13 +382,14 @@
 			+ '<div class="ck-dp-head">'
 			+   '<div class="ck-dp-k">' + I.ref + 'Reference</div>'
 			+   '<h3 class="ck-dp-title' + ( title ? '' : ' is-bare' ) + '">' + esc( title || 'Untitled reference' ) + '</h3>'
-			+   '<div class="ck-dp-usage">' + usageHtml( $row ) + '</div>'
+			+   '<div class="ck-dp-meta">'
+			+     '<div class="ck-dp-usage">' + usageHtml( $row ) + '</div>'
+			+     '<span class="ck-dp-spacer"></span>'
+			+     '<button type="button" class="ck-l2-btn ck-dp-check" hidden' + ( $row.attr( 'data-url' ) ? '' : ' disabled' ) + '>' + I.link + 'Check link</button>'
+			+     '<button type="button" class="ck-l2-btn ck-l2-btn--danger ck-dp-icon ck-dp-delete" title="Delete reference" aria-label="Delete reference" hidden>' + I.trash + '</button>'
+			+   '</div>'
 			+ '</div>'
-			+ '<div class="ck-dp-bar">'
-			+   '<button type="button" class="ck-l2-btn ck-dp-check"' + ( $row.attr( 'data-url' ) ? '' : ' disabled' ) + '>' + I.link + 'Check link</button>'
-			+   '<button type="button" class="ck-l2-btn ck-l2-btn--danger ck-dp-icon ck-dp-delete" title="Delete reference" aria-label="Delete reference"' + ( uncited( $row ) ? '' : ' hidden' ) + '>' + I.trash + '</button>'
-			+   '<span class="ck-dp-spacer"></span><span class="ck-dp-acts"></span>'
-			+ '</div>'
+			+ '<div class="ck-dp-bar" hidden><span class="ck-dp-spacer"></span><span class="ck-dp-acts"></span></div>'
 			+ '<div class="ck-dp-res" role="status" hidden></div>'
 			+ '<div class="ck-dp-unsaved" role="alert" hidden>' + I.warn + '<span>Unsaved changes</span><span class="ck-dp-spacer"></span>'
 			+   '<button type="button" class="ck-l2-btn ck-dp-discard">Discard</button>'
@@ -399,14 +406,18 @@
 		$detail.find( '.ck-dp-title' ).text( d.empty || ! d.title ? 'Untitled reference' : d.title ).toggleClass( 'is-bare', d.empty || ! d.title );
 		if ( $row.length ) {
 			$detail.find( '.ck-dp-usage' ).html( usageHtml( $row ) );
-			$detail.find( '.ck-dp-delete' ).prop( 'hidden', ! uncited( $row ) );
+			$detail.find( '.ck-dp-delete' ).prop( 'hidden', ! deletable( $row ) );
 		}
+		// Save and Undo have their own bar, shown only when the reference can be changed here.
 		$detail.find( '.ck-dp-acts' ).html( d.editable
 			? '<button type="button" class="ck-l2-btn ck-dp-quiet ck-dp-undo" disabled>Undo</button>'
 			  + '<button type="button" class="ck-l2-btn ck-l2-btn--key ck-dp-save" disabled>' + I.save + 'Save changes</button>'
-			: '<span class="ck-dp-ro">' + I.lock + 'Read-only</span>'
-			  + ( UPGRADE ? '<a class="ck-l2-btn" href="' + esc( UPGRADE ) + '">Edit with Premium</a>' : '' )
-		);
+			: '' );
+		$detail.find( '.ck-dp-bar' ).prop( 'hidden', ! d.editable );
+		if ( d.locked ) {
+			$detail.find( '.ck-dp-res' ).prop( 'hidden', false ).attr( 'class', 'ck-dp-res is-info' )
+				.html( I.lock + '<span>Someone else added this reference, or it also appears in a post you can’t edit, so you can cite it but not change it.</span>' );
+		}
 		$form().html( d.html );
 		var $type = $form().find( '.ck-source-type' );
 		if ( $type.length ) { applyType( $type.val() ); }
@@ -428,7 +439,11 @@
 		// Wait until the selection settles, so moving through the list doesn't look up every reference passed.
 		citesTimer = setTimeout( function () {
 			$.post( A.ajax_url, { action: 'citekit_used_in', nonce: A.nonce, uuid: uuid } ).done( function ( r ) {
-				if ( r && r.success ) { cites[ uuid ] = r.data || []; }
+				if ( r && r.success ) {
+					var all = r.data || [];
+					hidden[ uuid ] = all.reduce( function ( n, p ) { return n + ( p.hidden || 0 ); }, 0 );
+					cites[ uuid ] = all.filter( function ( p ) { return ! p.hidden; } );
+				}
 				if ( cur && cur.uuid === uuid ) { renderCites(); }
 			} ).fail( function () {
 				if ( cur && cur.uuid === uuid ) { $form().find( '.ck-dp-cites-list' ).html( '<li class="ck-dp-error">The posts could not be loaded.</li>' ); }
@@ -442,10 +457,11 @@
 		var $sec = $form().find( '.ck-dp-cites' );
 		if ( $row.length ) {
 			$detail.find( '.ck-dp-usage' ).html( usageHtml( $row ) );
-			$detail.find( '.ck-dp-delete' ).prop( 'hidden', ! uncited( $row ) );
+			$detail.find( '.ck-dp-delete' ).prop( 'hidden', ! deletable( $row ) );
 		}
 		if ( ! list ) { return; }
-		$sec.prop( 'hidden', ! list.length );
+		var others = hidden[ cur.uuid ] || 0;
+		$sec.prop( 'hidden', ! list.length && ! others );
 		$sec.find( '.ck-dp-cites-list' ).html( list.map( function ( p, i ) {
 			if ( i === confirmAt ) {
 				return '<li class="ck-dp-cite is-confirm" data-i="' + i + '"><div class="ck-dp-cite-main"><span class="ck-dp-q">Remove the citation from this post?</span><span class="ck-dp-cite-sub">' + esc( p.title ) + '</span></div>'
@@ -457,9 +473,11 @@
 			return '<li class="ck-dp-cite" data-i="' + i + '"><div class="ck-dp-cite-main"><span class="ck-dp-cite-t">' + esc( p.title ) + '</span><span class="ck-dp-badges">' + badges + '</span></div>'
 				+ '<div class="ck-dp-acts2">'
 				+ ( p.url ? '<a class="ck-l2-btn ck-l2-btn--sm ck-dp-go" href="' + esc( p.url ) + '" target="_blank" rel="noopener">' + I.go + 'Go to post</a>' : '' )
-				+ '<button type="button" class="ck-l2-btn ck-l2-btn--sm ck-l2-btn--danger ck-dp-icon ck-dp-ask" title="Remove the citation from this post" aria-label="Remove the citation from ' + esc( p.title ) + '">' + I.trash + '</button>'
+				+ ( p.can_remove === false ? '' : '<button type="button" class="ck-l2-btn ck-l2-btn--sm ck-l2-btn--danger ck-dp-icon ck-dp-ask" title="Remove the citation from this post" aria-label="Remove the citation from ' + esc( p.title ) + '">' + I.trash + '</button>' )
 				+ '</div></li>';
-		} ).join( '' ) );
+		} ).join( '' ) + ( others
+			? '<li class="ck-dp-cite is-others"><div class="ck-dp-cite-main"><span class="ck-dp-cite-t">' + others + ( others === 1 ? ' post by someone else that isn’t published' : ' posts by others that aren’t published' ) + '</span></div></li>'
+			: '' ) );
 	}
 
 	function citeIndex( el ) { return parseInt( $( el ).closest( '.ck-dp-cite' ).attr( 'data-i' ), 10 ); }
@@ -490,7 +508,7 @@
 		var uuid = cur.uuid, list = cites[ uuid ] || [], i = confirmAt, p = list[ i ];
 		if ( ! p ) { return; }
 		var $btns = $( this ).closest( '.ck-dp-acts2' ).find( 'button' ).prop( 'disabled', true );
-		$.post( A.ajax_url, { action: 'citekit_remove_from_post', nonce: A.nonce, uuid: uuid, post_id: p.id, remaining_uses: list.length - 1 } )
+		$.post( A.ajax_url, { action: 'citekit_remove_from_post', nonce: A.nonce, uuid: uuid, post_id: p.id, remaining_uses: list.length - 1 + ( hidden[ uuid ] || 0 ) } )
 			.done( function ( resp ) {
 				if ( ! resp || ! resp.success ) {
 					$btns.prop( 'disabled', false );
@@ -510,7 +528,7 @@
 					return;
 				}
 				var count = resp.data && typeof resp.data.count === 'number' ? resp.data.count : 0;
-				$row.attr( { 'data-posts': count, 'data-unused': count ? '0' : '1', 'data-anywhere': list.length ? '1' : '0' } );
+				$row.attr( { 'data-posts': count, 'data-unused': count ? '0' : '1', 'data-anywhere': list.length || hidden[ uuid ] ? '1' : '0' } );
 				if ( ! count ) {
 					$row.attr( 'data-status', 'unused' );
 					$row.find( '.ck-status-cell' ).html( '<span class="ck-sc"><i class="ck-dot ck-dot--idle"></i>' + ( list.length ? 'Not published' : 'Unused' ) + '</span>' );
@@ -534,7 +552,7 @@
 		if ( ! $row.length ) { return; }
 		pending = null;
 		confirmAt = -1;
-		cur = { uuid: String( uuid ), editable: false };
+		cur = { uuid: String( uuid ), editable: false, can_delete: false, can_check: false };
 		$( '#ckBody .ck-li' ).removeClass( 'is-on' ).removeAttr( 'aria-current' );
 		$row.addClass( 'is-on' ).attr( 'aria-current', 'true' );
 		shell( $row );
@@ -603,7 +621,7 @@
 		var $u = $form().find( '[data-ck-field="url"]' );
 		var savedUrl = $u.length ? $u.attr( 'data-orig' ) : ( cur.url || '' );
 		var urlEdited = $u.length && norm( $u.val() ) !== norm( savedUrl );
-		$detail.find( '.ck-dp-check' ).prop( 'disabled', ! savedUrl || urlEdited )
+		$detail.find( '.ck-dp-check' ).prop( 'hidden', ! cur.can_check ).prop( 'disabled', ! savedUrl || urlEdited )
 			.attr( 'title', urlEdited ? 'Save the new link first, then check it' : '' );
 		var $row = rowFor( cur.uuid );
 		var $m = $row.find( '.ck-li-m' );
@@ -956,9 +974,33 @@
 		var $row = rowFor( cur.uuid );
 		if ( ! $row.length ) { clear(); return; }
 		$detail.find( '.ck-dp-usage' ).html( usageHtml( $row ) );
-		$detail.find( '.ck-dp-delete' ).prop( 'hidden', ! uncited( $row ) );
+		$detail.find( '.ck-dp-delete' ).prop( 'hidden', ! deletable( $row ) );
 	};
 
 	window.ckPanel = { clear: clear };
 
 } )( jQuery );
+
+/* ---- the Library fills the window down to its bottom edge; the list and details scroll inside it ---- */
+( function () {
+	var split = document.querySelector( '.ck-l2-split' );
+	if ( ! split ) { return; }
+	var wide = window.matchMedia( '(min-width: 961px)' );
+	function fit() {
+		if ( ! wide.matches ) { split.style.height = ''; split.classList.remove( 'is-fit' ); return; }
+		// As tall as the window below the admin bar, so once it's scrolled into view the list and
+		// details use the whole screen, however much sits above it on the page.
+		var bar = document.getElementById( 'wpadminbar' );
+		var off = bar && window.getComputedStyle( bar ).position === 'fixed' ? bar.offsetHeight : 0;
+		var h = Math.max( 520, Math.floor( window.innerHeight - off - 24 ) ) + 'px';
+		if ( split.style.height !== h ) { split.style.height = h; }
+		split.classList.add( 'is-fit' );
+	}
+	fit();
+	window.addEventListener( 'resize', fit );
+	window.addEventListener( 'load', fit );
+	if ( window.ResizeObserver ) {
+		var head = split.parentNode;
+		new ResizeObserver( fit ).observe( head );
+	}
+} )();

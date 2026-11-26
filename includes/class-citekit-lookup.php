@@ -24,7 +24,7 @@ final class CiteKit_Lookup {
 
 	private function guard(): void {
 		check_ajax_referer( self::NONCE, 'nonce' );
-		if ( ! current_user_can( 'edit_posts' ) ) {
+		if ( ! current_user_can( CiteKit_Roles::CITE ) ) {
 			wp_send_json_error( [ 'message' => 'You are not allowed to do this.' ] );
 		}
 	}

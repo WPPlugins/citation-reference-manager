@@ -38,7 +38,6 @@ final class CiteKit_Modules {
 			'extension' => [ 'requires' => [ 'references' ], 'pro' => false, 'markers' => [] ],
 			'schema' => [ 'requires' => [ 'references' ], 'pro' => true, 'markers' => [] ],
 			'cpt' => [ 'requires' => [ 'references' ], 'pro' => true, 'markers' => [] ],
-			'styles' => [ 'requires' => [ 'references' ], 'pro' => true, 'markers' => [] ],
 		];
 	}
 
@@ -84,11 +83,6 @@ final class CiteKit_Modules {
 				'name'     => __( 'Custom post types', 'citation-reference-manager' ),
 				'desc'     => __( 'Cite sources in custom post types as well as posts and pages.', 'citation-reference-manager' ),
 				'off'      => __( 'Only posts and pages can cite sources. Citations already in custom post types keep showing. Your post type choices are kept.', 'citation-reference-manager' ),
-			],
-			'styles' => [
-				'name'     => __( 'Citation Style Builder', 'citation-reference-manager' ),
-				'desc'     => __( 'Design your own citation styles alongside the built-in ones.', 'citation-reference-manager' ),
-				'off'      => __( 'The Citation Style Builder screen goes. Your custom styles are kept.', 'citation-reference-manager' ),
 			],
 		];
 		$out = [];

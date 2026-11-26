@@ -566,6 +566,15 @@ if ( citeSpan ) {
 			}, [ clientId ] );
 
 			function onCiteIconClick() {
+				// The paragraph toolbar uses the same paste-first source workflow as the Library.
+				// Existing citations remain editable through their token / sidebar.
+				if ( window.CiteKitAddSource ) {
+					closeOthers( 'cite' );
+					showCite[1]( false );
+					sidebarCiteOpen[1]( false );
+					openCiteLookup();
+					return;
+				}
 				isEditing[1]( false );
 				resetCite();
 				closeOthers( 'cite' );
@@ -729,9 +738,24 @@ if ( citeSpan ) {
 				fillCiteFromResolved( f );
 				saveCitationMeta(
 					id, f.author || '', f.title || '', f.year || '', f.url || '',
-					function () { setAttributes( { content: newContent } ); triggerPostSave(); },
+					function ( ok, d ) {
+						if ( ! ok ) { noticeIfRefused( ok, d ); return; }
+						setAttributes( { content: newContent } ); triggerPostSave();
+					},
 					extrasFrom( f )
 				);
+				closeAllCite();
+			}
+
+			function insertExistingCitation( ref ) {
+				// Cite an existing saved reference by ID without writing its metadata.
+				var id = String( ref.uuid || '' ).trim();
+				if ( ! id ) return;
+				var token = '<span class="ck-cite-token" data-id="' + escAttr( id ) + '" contenteditable="false">[?]</span>\u200B';
+				var offset = caretOffset.current;
+				var current = String( props.attributes.content == null ? '' : props.attributes.content );
+				setAttributes( { content: offset !== null ? insertIntoHTML( current, offset, token ) : current + token } );
+				triggerPostSave();
 				closeAllCite();
 			}
 
@@ -750,6 +774,7 @@ if ( citeSpan ) {
 					context: 'editor',
 					onCite:  insertCitationFrom,
 					onSave:  saveReferenceFrom,
+					onExisting: insertExistingCitation,
 				} );
 			}
 

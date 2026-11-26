@@ -4,6 +4,10 @@
  *
  * Easy Footnotes:       [efn_note]Note[/efn_note]
  * Footnotes Made Easy:  text ((Note)) and ((ref:2))
+ * footnotes:            text((Note)), with or without a space before it
+ *
+ * (( )) notes are also read in content added while the post is shown, such as a TablePress
+ * table, so they number in one sequence with the post's own notes and appear in its list.
  *
  * Nothing is rewritten in the database: the notation is read each time a post is shown and
  * handed to CiteKit's own [footnote] handling, so numbering, the list, previews and
@@ -17,6 +21,7 @@ class CiteKit_Footnote_Compat {
 
 	const OPT_EFN = 'citekit_compat_efn';
 	const OPT_FME = 'citekit_compat_fme';
+	const OPT_FNP = 'citekit_compat_fnp';
 
 	/** Longest note read from (( )); anything longer is left as text. */
 	const MAX_NOTE = 4000;
@@ -47,6 +52,25 @@ class CiteKit_Footnote_Compat {
 		return '1' === (string) get_option( self::OPT_FME, '0' ) && CiteKit_Modules::on( 'footnotes' );
 	}
 
+	public static function fnp_enabled(): bool {
+		return '1' === (string) get_option( self::OPT_FNP, '0' ) && CiteKit_Modules::on( 'footnotes' );
+	}
+
+	/** The footnotes plugin, still active. */
+	public static function fnp_active(): bool {
+		return defined( 'C_STR_FOOTNOTES_VERSION' ) || class_exists( 'Footnotes_Task' ) || class_exists( 'footnotes\\includes\\Core' );
+	}
+
+	/**
+	 * How (( )) notes are read: 'loose' anywhere, as the footnotes plugin did; 'strict' only
+	 * after a space, as Footnotes Made Easy did; '' not at all.
+	 */
+	public static function parens_mode(): string {
+		if ( self::fnp_enabled() && ! self::fnp_active() && ! self::fme_active() ) return 'loose';
+		if ( self::fme_enabled() && ! self::fme_active() && ! self::fnp_active() ) return 'strict';
+		return '';
+	}
+
 	/** Footnotes Made Easy, still active. */
 	public static function fme_active(): bool {
 		return class_exists( 'swas_wp_footnotes' ) || defined( 'FME_VERSION' );
@@ -74,7 +98,7 @@ class CiteKit_Footnote_Compat {
 			if ( ! shortcode_exists( 'efn_reset' ) ) add_shortcode( 'efn_reset', [ $this, 'sc_nothing' ] );
 			$this->efn_ours = true;
 		}
-		if ( self::fme_enabled() && ! self::fme_active() ) {
+		if ( '' !== self::parens_mode() ) {
 			// Before wpautop and shortcodes, so (( )) notes number in order with [footnote].
 			add_filter( 'the_content', [ $this, 'convert_parens_filter' ], 7 );
 		}
@@ -110,7 +134,7 @@ class CiteKit_Footnote_Compat {
 
 	public function convert_parens_filter( $content ) {
 		if ( ! is_string( $content ) || ! self::has_parens( $content ) ) return $content;
-		$res = self::convert_parens( $content );
+		$res = self::convert_parens( $content, 'loose' === self::parens_mode() );
 		if ( $res['count'] && ! self::has_list( $res['html'] ) ) {
 			$res['html'] .= "\n\n[footnotes]";
 		}
@@ -119,8 +143,27 @@ class CiteKit_Footnote_Compat {
 
 	/** Cheap test: could this content hold a (( )) note? */
 	public static function has_parens( string $content ): bool {
-		if ( ! self::fme_enabled() || self::fme_active() ) return false;
+		$mode = self::parens_mode();
+		if ( '' === $mode ) return false;
+		if ( 'loose' === $mode ) return false !== strpos( $content, '((' );
 		return (bool) preg_match( '/(?:\s|&nbsp;|&#160;|\\\\)\(\(/u', $content );
+	}
+
+	/**
+	 * (( )) notes still in the finished content: ones added by shortcodes and blocks (a
+	 * TablePress table, say), including ones a plugin cached as finished HTML. They become
+	 * footnote markers that CiteKit numbers with the rest.
+	 *
+	 * @return array{html:string,count:int}
+	 */
+	public static function read_late( string $html ): array {
+		if ( ! self::has_parens( $html ) ) return [ 'html' => $html, 'count' => 0 ];
+		$manager = CiteKit_Manager::instance();
+		return self::convert_parens( $html, 'loose' === self::parens_mode(), static function ( string $note ) use ( $manager ): string {
+			$note = trim( $note );
+			if ( preg_match( '/^ref:\s*(\d{1,4})$/i', $note, $m ) ) return $manager->late_footnote( '', (int) $m[1] );
+			return $manager->late_footnote( $note );
+		} );
 	}
 
 	/**
@@ -135,7 +178,7 @@ class CiteKit_Footnote_Compat {
 	 *
 	 * @return array{html:string,count:int}
 	 */
-	public static function convert_parens( string $html ): array {
+	public static function convert_parens( string $html, bool $loose = false, ?callable $make = null ): array {
 		if ( false === strpos( $html, '((' ) ) return [ 'html' => $html, 'count' => 0 ];
 
 		$tokens = self::tokenize( $html );
@@ -154,14 +197,16 @@ class CiteKit_Footnote_Compat {
 				$at = strpos( $text, '((', $pos );
 				if ( false === $at ) { $out .= substr( $text, $pos ); break; }
 
-				// Written as \(( to show the brackets themselves.
+				// Written as \(( to show the brackets themselves. The first one is written as an
+				// entity so the brackets are never read as a note later on.
 				if ( $at > 0 && '\\' === $text[ $at - 1 ] ) {
-					$out .= substr( $text, $pos, $at - 1 - $pos ) . '((';
+					$out .= substr( $text, $pos, $at - 1 - $pos ) . '&#40;(';
 					$pos  = $at + 2;
 					continue;
 				}
 
 				$lead = self::leading_space( $text, $at );
+				if ( null === $lead && $loose ) $lead = 0;
 				if ( null === $lead ) {
 					$out .= substr( $text, $pos, $at + 2 - $pos );
 					$pos  = $at + 2;
@@ -175,7 +220,7 @@ class CiteKit_Footnote_Compat {
 					continue;
 				}
 
-				$out  .= substr( $text, $pos, $at - $lead - $pos ) . self::shortcode_for( $found['note'] );
+				$out  .= substr( $text, $pos, $at - $lead - $pos ) . ( $make ? $make( $found['note'] ) : self::shortcode_for( $found['note'] ) );
 				$count++;
 				// Carry on after the closing "))", which may sit in a later text token.
 				if ( $found['tok'] === $i ) {
@@ -306,13 +351,16 @@ class CiteKit_Footnote_Compat {
 			// Kept as they are while Footnotes is off, so saving this page doesn't clear them.
 			echo '<input type="hidden" name="' . esc_attr( self::OPT_EFN ) . '" value="' . esc_attr( $efn ) . '">';
 			echo '<input type="hidden" name="' . esc_attr( self::OPT_FME ) . '" value="' . esc_attr( $fme ) . '">';
+			echo '<input type="hidden" name="' . esc_attr( self::OPT_FNP ) . '" value="' . esc_attr( (string) get_option( self::OPT_FNP, '0' ) ) . '">';
 			return;
 		}
 		$efn_other = 'other' === self::efn_owner();
 		$fme_on    = self::fme_active();
+		$fnp       = (string) get_option( self::OPT_FNP, '0' );
+		$fnp_on    = self::fnp_active();
 		$fn_other  = 'other' === self::footnote_owner();
 		?>
-		<div class="ck-settings-card" style="margin-top:16px">
+		<div class="ck-settings-card" id="ck-settings-footnote-compat">
 			<div class="ck-settings-card-header">
 				<div class="ck-settings-card-title"><?php esc_html_e( 'Footnotes from other plugins', 'citation-reference-manager' ); ?></div>
 				<div class="ck-settings-card-desc"><?php esc_html_e( 'Show footnotes written for another footnote plugin as CiteKit footnotes, numbered and listed like your own. Your posts are not changed: the notes are read each time a post is shown, so turning this off puts everything back as it was.', 'citation-reference-manager' ); ?></div>
@@ -321,7 +369,7 @@ class CiteKit_Footnote_Compat {
 				<div class="ck-setting-row">
 					<label class="ck-setting-label"><?php esc_html_e( 'Easy Footnotes', 'citation-reference-manager' ); ?></label>
 					<div class="ck-setting-control">
-						<label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+						<label class="ck-check">
 							<input type="checkbox" name="<?php echo esc_attr( self::OPT_EFN ); ?>" value="1" <?php checked( '1', $efn ); ?>>
 							<span><?php echo wp_kses( __( 'Show <code>[efn_note]Note[/efn_note]</code> footnotes', 'citation-reference-manager' ), [ 'code' => [] ] ); ?></span>
 						</label>
@@ -335,7 +383,7 @@ class CiteKit_Footnote_Compat {
 				<div class="ck-setting-row">
 					<label class="ck-setting-label"><?php esc_html_e( 'Footnotes Made Easy', 'citation-reference-manager' ); ?></label>
 					<div class="ck-setting-control">
-						<label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+						<label class="ck-check">
 							<input type="checkbox" name="<?php echo esc_attr( self::OPT_FME ); ?>" value="1" <?php checked( '1', $fme ); ?>>
 							<span><?php echo wp_kses( __( 'Show <code>((Note))</code> footnotes', 'citation-reference-manager' ), [ 'code' => [] ] ); ?></span>
 						</label>
@@ -347,9 +395,23 @@ class CiteKit_Footnote_Compat {
 					</div>
 				</div>
 				<div class="ck-setting-row">
+					<label class="ck-setting-label"><?php esc_html_e( 'footnotes', 'citation-reference-manager' ); ?></label>
+					<div class="ck-setting-control">
+						<label class="ck-check">
+							<input type="checkbox" name="<?php echo esc_attr( self::OPT_FNP ); ?>" value="1" <?php checked( '1', $fnp ); ?>>
+							<span><?php echo wp_kses( __( 'Show <code>((Note))</code> footnotes written for the footnotes plugin', 'citation-reference-manager' ), [ 'code' => [] ] ); ?></span>
+						</label>
+						<p class="ck-setting-hint"><?php
+							echo $fnp_on
+								? esc_html__( 'The footnotes plugin is active, so it keeps showing these notes. CiteKit shows them once it is deactivated.', 'citation-reference-manager' )
+								: esc_html__( 'A note can start anywhere, with or without a space before the opening ((, as in the footnotes plugin. Notes in tables and other content shown in the post, such as TablePress tables, are numbered with the rest and listed at the end. Only the standard (( and )) are read, not custom delimiters. Use this or Footnotes Made Easy, not both.', 'citation-reference-manager' );
+						?></p>
+					</div>
+				</div>
+				<div class="ck-setting-row">
 					<label class="ck-setting-label"><code>[footnote]</code></label>
 					<div class="ck-setting-control">
-						<p class="ck-setting-hint" style="margin-top:0"><?php
+						<p class="ck-setting-hint ck-setting-hint--first"><?php
 							echo $fn_other
 								? esc_html__( 'Another plugin on this site handles [footnote], so CiteKit leaves those notes to it. CiteKit\'s own footnotes still work through the editor\'s footnote button and [citekit_footnote]Note[/citekit_footnote].', 'citation-reference-manager' )
 								: esc_html__( '[footnote]Note[/footnote] is CiteKit\'s own footnote shortcode and always works.', 'citation-reference-manager' );

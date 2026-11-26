@@ -70,6 +70,8 @@ final class CiteKit_Reference_Sets {
 		// A renamed reference keeps its place in every set; a deleted one leaves them.
 		add_action( 'citekit_ref_renamed', [ $this, 'on_reference_renamed' ], 10, 2 );
 		add_action( 'citekit_ref_deleted', [ $this, 'on_reference_deleted' ] );
+		// A deleted user's sets go to whoever their posts went to, or are left without an owner.
+		add_action( 'deleted_user', [ $this, 'on_user_deleted' ], 10, 2 );
 
 		if ( ! CiteKit_Modules::on( 'sets' ) ) {
 			return;
@@ -134,6 +136,7 @@ final class CiteKit_Reference_Sets {
 			'sort_mode'      => isset( self::SORTS[ $sort ] ) ? $sort : 'custom',
 			'group_by'       => isset( self::GROUPS[ $group ] ) ? $group : 'none',
 			'citation_style' => sanitize_key( (string) ( $s['citation_style'] ?? '' ) ),
+			'owner'          => max( 0, (int) ( $s['owner'] ?? 0 ) ),
 			'created_at'     => (string) ( $s['created_at'] ?? '' ),
 			'updated_at'     => (string) ( $s['updated_at'] ?? '' ),
 		];
@@ -159,6 +162,8 @@ final class CiteKit_Reference_Sets {
 		}
 		$now  = gmdate( 'c' );
 		$prev = $sets[ $id ] ?? null;
+		// A new set belongs to whoever made it; an existing one keeps its owner unless it is handed on.
+		$owner = array_key_exists( 'owner', $data ) && null !== $data['owner'] ? (int) $data['owner'] : (int) ( $prev['owner'] ?? get_current_user_id() );
 		$slug = sanitize_title( (string) ( $data['slug'] ?? '' ) );
 		if ( '' === $slug ) $slug = sanitize_title( $name );
 		$set  = $this->normalize( [
@@ -169,6 +174,7 @@ final class CiteKit_Reference_Sets {
 			'sort_mode'      => (string) ( $data['sort_mode'] ?? 'custom' ),
 			'group_by'       => (string) ( $data['group_by'] ?? 'none' ),
 			'citation_style' => (string) ( $data['citation_style'] ?? '' ),
+			'owner'          => $owner,
 			'created_at'     => $prev['created_at'] ?? $now,
 			'updated_at'     => $now,
 		], $id );
@@ -194,6 +200,7 @@ final class CiteKit_Reference_Sets {
 		$copy['id']   = 0;
 		$copy['name'] = $set['name'] . ' Copy';
 		$copy['slug'] = '';
+		$copy['owner'] = get_current_user_id();
 		return $this->save( $copy );
 	}
 
@@ -209,6 +216,55 @@ final class CiteKit_Reference_Sets {
 		$n    = 2;
 		while ( isset( $taken[ $slug ] ) ) $slug = $base . '-' . $n++;
 		return $slug;
+	}
+
+	public function on_user_deleted( $id, $reassign = null ): void {
+		$id = (int) $id;
+		if ( $id <= 0 ) return;
+		$sets    = $this->all();
+		$changed = false;
+		foreach ( $sets as $k => $set ) {
+			if ( $set['owner'] !== $id ) continue;
+			$sets[ $k ]['owner'] = (int) $reassign > 0 ? (int) $reassign : 0;
+			$changed = true;
+		}
+		if ( $changed ) $this->store( $sets );
+	}
+
+	/* ------------------------------------------------------------- Permissions */
+
+	/** Whether the current user can open the Reference Sets screen. */
+	public static function can_use(): bool {
+		return current_user_can( CiteKit_Roles::CREATE_SETS ) || current_user_can( CiteKit_Roles::EDIT_SETS );
+	}
+
+	/** Whether the current user can change or delete a set: any set, or one they made. */
+	public function can_edit( array $set ): bool {
+		if ( current_user_can( CiteKit_Roles::EDIT_SETS ) ) return true;
+		$me = get_current_user_id();
+		return $me > 0 && $set['owner'] === $me && current_user_can( CiteKit_Roles::CREATE_SETS );
+	}
+
+	/** Who made a set, for the list. */
+	public function owner_name( array $set ): string {
+		if ( $set['owner'] <= 0 ) return '';
+		$u = get_userdata( $set['owner'] );
+		return $u ? (string) $u->display_name : '';
+	}
+
+	/** People a set can be handed to: anyone who can create sets, plus its current owner. */
+	private function owner_choices( int $current ): array {
+		$out = [];
+		$users = get_users( [ 'capability' => [ 'edit_posts' ], 'fields' => [ 'ID', 'display_name' ], 'orderby' => 'display_name', 'number' => 500 ] );
+		foreach ( (array) $users as $u ) {
+			$uid = (int) $u->ID;
+			if ( $uid === $current || user_can( $uid, CiteKit_Roles::CREATE_SETS ) ) $out[ $uid ] = (string) $u->display_name;
+		}
+		if ( $current > 0 && ! isset( $out[ $current ] ) ) {
+			$cu = get_userdata( $current );
+			if ( $cu ) $out[ $current ] = (string) $cu->display_name;
+		}
+		return $out;
 	}
 
 	/** Every reference id that belongs to at least one set. */
@@ -386,7 +442,8 @@ final class CiteKit_Reference_Sets {
 	/* -------------------------------------------------------------------- Admin */
 
 	public function add_menu(): void {
-		add_submenu_page( 'citekit-library', 'Reference Sets', 'Reference Sets', 'manage_options', self::PAGE, [ $this, 'render_page' ] );
+		$cap = current_user_can( CiteKit_Roles::EDIT_SETS ) ? CiteKit_Roles::EDIT_SETS : CiteKit_Roles::CREATE_SETS;
+		add_submenu_page( 'citekit-library', 'Reference Sets', 'Reference Sets', $cap, self::PAGE, [ $this, 'render_page' ] );
 	}
 
 	private static function asset_version( string $rel ) {
@@ -419,10 +476,19 @@ final class CiteKit_Reference_Sets {
 	}
 
 	public function handle_save(): void {
-		if ( ! current_user_can( 'manage_options' ) ) wp_die( esc_html__( 'You are not allowed to edit reference sets.', 'citation-reference-manager' ), 403 );
 		check_admin_referer( 'citekit_refset_save' );
-		$id  = (int) ( $_POST['id'] ?? 0 );
+		$id   = (int) ( $_POST['id'] ?? 0 );
+		$prev = $id ? ( $this->all()[ $id ] ?? null ) : null;
+		$ok   = $prev ? $this->can_edit( $prev ) : ( $id ? self::can_use() : current_user_can( CiteKit_Roles::CREATE_SETS ) );
+		if ( ! $ok ) wp_die( esc_html__( 'You are not allowed to edit this reference set.', 'citation-reference-manager' ), 403 );
+		// Handing a set to someone else is for people who can edit every set.
+		$owner = null;
+		if ( isset( $_POST['owner'] ) && current_user_can( CiteKit_Roles::EDIT_SETS ) ) {
+			$owner = max( 0, (int) $_POST['owner'] );
+			if ( $owner && ! get_userdata( $owner ) ) $owner = null;
+		}
 		$res = $this->save( [
+			'owner'          => $owner,
 			'id'             => $id,
 			'name'           => wp_unslash( $_POST['name'] ?? '' ),
 			'slug'           => wp_unslash( $_POST['slug'] ?? '' ),
@@ -441,10 +507,10 @@ final class CiteKit_Reference_Sets {
 	}
 
 	public function handle_delete(): void {
-		if ( ! current_user_can( 'manage_options' ) ) wp_die( esc_html__( 'You are not allowed to edit reference sets.', 'citation-reference-manager' ), 403 );
 		$id = (int) ( $_GET['id'] ?? 0 );
 		check_admin_referer( 'citekit_refset_delete_' . $id );
 		$set = $this->all()[ $id ] ?? null;
+		if ( $set && ! $this->can_edit( $set ) ) wp_die( esc_html__( 'You are not allowed to delete this reference set.', 'citation-reference-manager' ), 403 );
 		if ( $set && $this->delete( $id ) ) {
 			$this->notice( 'success', sprintf( '“%s” deleted. Its references are still in your library.', $set['name'] ) );
 		}
@@ -452,7 +518,7 @@ final class CiteKit_Reference_Sets {
 	}
 
 	public function handle_duplicate(): void {
-		if ( ! current_user_can( 'manage_options' ) ) wp_die( esc_html__( 'You are not allowed to edit reference sets.', 'citation-reference-manager' ), 403 );
+		if ( ! current_user_can( CiteKit_Roles::CREATE_SETS ) ) wp_die( esc_html__( 'You are not allowed to edit reference sets.', 'citation-reference-manager' ), 403 );
 		$id = (int) ( $_GET['id'] ?? 0 );
 		check_admin_referer( 'citekit_refset_duplicate_' . $id );
 		$res = $this->duplicate( $id );
@@ -467,7 +533,7 @@ final class CiteKit_Reference_Sets {
 	/** Library search for the set editor: title, author, DOI, PubMed ID, ISBN, link or citation id. */
 	public function ajax_search(): void {
 		check_ajax_referer( 'citekit_refset_search', 'nonce' );
-		if ( ! current_user_can( 'manage_options' ) ) wp_send_json_error( null, 403 );
+		if ( ! self::can_use() ) wp_send_json_error( null, 403 );
 		global $wpdb;
 		$t = $wpdb->prefix . 'citekit_citations';
 		$q    = trim( sanitize_text_field( wp_unslash( $_POST['q'] ?? '' ) ) );
@@ -520,7 +586,7 @@ final class CiteKit_Reference_Sets {
 	}
 
 	public function render_page(): void {
-		if ( ! current_user_can( 'manage_options' ) ) return;
+		if ( ! self::can_use() ) return;
 		$key    = 'citekit_refset_notice_' . get_current_user_id();
 		$notice = get_transient( $key );
 		if ( $notice ) delete_transient( $key );
@@ -529,9 +595,14 @@ final class CiteKit_Reference_Sets {
 		$view    = 'list';
 		if ( ! empty( $_GET['edit'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 			$editing = $this->all()[ (int) $_GET['edit'] ] ?? null; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			if ( $editing && ! $this->can_edit( $editing ) ) {
+				$notice  = [ 'type' => 'warning', 'text' => sprintf( '“%s” was made by someone else, so you can use it in your posts but not change it.', $editing['name'] ) ];
+				$editing = null;
+			}
 			$view    = $editing ? 'form' : 'list';
 		}
-		if ( ! empty( $_GET['new'] ) ) $view = 'form'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		$can_create = current_user_can( CiteKit_Roles::CREATE_SETS );
+		if ( ! empty( $_GET['new'] ) && $can_create ) $view = 'form'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 		if ( 'list' === $view && 'shortcode' === sanitize_key( (string) ( $_GET['tab'] ?? '' ) ) ) $view = 'shortcode'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
 		?>
 		<div class="wrap ck-sets-page">
@@ -544,7 +615,7 @@ final class CiteKit_Reference_Sets {
 				<div class="ck-page-actions">
 					<?php if ( 'form' === $view ) : ?>
 						<a class="ck-button" href="<?php echo esc_url( $this->page_url() ); ?>">All sets</a>
-					<?php else : ?>
+					<?php elseif ( $can_create ) : ?>
 						<a class="ck-button ck-button--primary" href="<?php echo esc_url( $this->page_url( [ 'new' => 1 ] ) ); ?>">
 							<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
 							Add Reference Set
@@ -665,7 +736,9 @@ final class CiteKit_Reference_Sets {
 					<span class="ck-empty__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5h11M4 11.5h11M4 16.5h7"/><path d="M18 14v6M15 17h6"/></svg></span>
 					<p class="ck-empty__title">No reference sets yet</p>
 					<p>Pick references from your library, choose how they're ordered, and show the list on any page with a shortcode or the Reference Set block.</p>
+					<?php if ( current_user_can( CiteKit_Roles::CREATE_SETS ) ) : ?>
 					<p class="ck-empty__actions"><a class="ck-button ck-button--primary" href="<?php echo esc_url( $this->page_url( [ 'new' => 1 ] ) ); ?>">Add Reference Set</a></p>
+					<?php endif; ?>
 				</div>
 			<?php else : ?>
 				<table class="ck-sets-table">
@@ -674,6 +747,7 @@ final class CiteKit_Reference_Sets {
 							<th scope="col">Set</th>
 							<th scope="col" class="ck-num">References</th>
 							<th scope="col">Sort</th>
+							<th scope="col">Made by</th>
 							<th scope="col">Shortcode</th>
 							<th scope="col"><span class="screen-reader-text">Actions</span></th>
 						</tr>
@@ -684,14 +758,21 @@ final class CiteKit_Reference_Sets {
 						$dup  = wp_nonce_url( admin_url( 'admin-post.php?action=citekit_refset_duplicate&id=' . $set['id'] ), 'citekit_refset_duplicate_' . $set['id'] );
 						$del  = wp_nonce_url( admin_url( 'admin-post.php?action=citekit_refset_delete&id=' . $set['id'] ), 'citekit_refset_delete_' . $set['id'] );
 						$n    = count( $set['reference_ids'] );
+						$mine = $this->can_edit( $set );
+						$who  = $this->owner_name( $set );
 						?>
 						<tr>
 							<td>
-								<a class="ck-set-name" href="<?php echo esc_url( $edit ); ?>"><?php echo esc_html( $set['name'] ); ?></a>
+								<?php if ( $mine ) : ?>
+									<a class="ck-set-name" href="<?php echo esc_url( $edit ); ?>"><?php echo esc_html( $set['name'] ); ?></a>
+								<?php else : ?>
+									<span class="ck-set-name"><?php echo esc_html( $set['name'] ); ?></span>
+								<?php endif; ?>
 								<?php if ( '' !== $set['description'] ) : ?><p class="ck-set-desc"><?php echo esc_html( $set['description'] ); ?></p><?php endif; ?>
 							</td>
 							<td class="ck-num"><?php echo esc_html( number_format_i18n( $n ) ); ?></td>
 							<td><?php echo esc_html( self::SORTS[ $set['sort_mode'] ] ); ?><?php echo 'none' !== $set['group_by'] ? esc_html( ', by ' . strtolower( self::GROUPS[ $set['group_by'] ] ) ) : ''; ?></td>
+							<td><?php echo '' !== $who ? esc_html( $set['owner'] === get_current_user_id() ? 'You' : $who ) : 'No one recorded'; ?></td>
 							<td>
 								<span class="ck-code-copy">
 									<code><?php echo esc_html( $this->shortcode_for( $set ) ); ?></code>
@@ -701,9 +782,9 @@ final class CiteKit_Reference_Sets {
 								</span>
 							</td>
 							<td class="ck-row-actions">
-								<a href="<?php echo esc_url( $edit ); ?>">Edit</a>
-								<a href="<?php echo esc_url( $dup ); ?>">Duplicate</a>
-								<a class="ck-danger" href="<?php echo esc_url( $del ); ?>" data-confirm="<?php echo esc_attr( sprintf( 'Delete “%s”? Its references stay in your library.', $set['name'] ) ); ?>">Delete</a>
+								<?php if ( $mine ) : ?><a href="<?php echo esc_url( $edit ); ?>">Edit</a><?php endif; ?>
+								<?php if ( current_user_can( CiteKit_Roles::CREATE_SETS ) ) : ?><a href="<?php echo esc_url( $dup ); ?>">Duplicate</a><?php endif; ?>
+								<?php if ( $mine ) : ?><a class="ck-danger" href="<?php echo esc_url( $del ); ?>" data-confirm="<?php echo esc_attr( sprintf( 'Delete “%s”? Its references stay in your library.', $set['name'] ) ); ?>">Delete</a><?php endif; ?>
 							</td>
 						</tr>
 					<?php endforeach; ?>
@@ -810,6 +891,18 @@ final class CiteKit_Reference_Sets {
 								<p class="ck-help">Sets use the site's citation style. CiteKit Premium lets a set use its own.</p>
 							<?php endif; ?>
 						</div>
+						<?php if ( $set['id'] && current_user_can( CiteKit_Roles::EDIT_SETS ) ) : ?>
+							<div class="ck-field">
+								<label class="ck-label" for="ck-set-owner">Made by</label>
+								<select id="ck-set-owner" class="ck-input" name="owner">
+									<option value="0" <?php selected( $set['owner'], 0 ); ?>>No one</option>
+									<?php foreach ( $this->owner_choices( $set['owner'] ) as $uid => $uname ) : ?>
+										<option value="<?php echo esc_attr( $uid ); ?>" <?php selected( $set['owner'], $uid ); ?>><?php echo esc_html( $uname ); ?></option>
+									<?php endforeach; ?>
+								</select>
+								<p class="ck-help">Whoever made a set can keep editing it. Choose someone else to hand it over.</p>
+							</div>
+						<?php endif; ?>
 						<div class="ck-field">
 							<label class="ck-label" for="ck-set-slug">Shortcode ID</label>
 							<input id="ck-set-slug" class="ck-input ck-input--mono" type="text" name="slug" value="<?php echo esc_attr( $set['slug'] ); ?>" placeholder="made from the name">

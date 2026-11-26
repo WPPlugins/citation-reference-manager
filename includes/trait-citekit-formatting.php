@@ -9,6 +9,10 @@ if ( ! defined( 'ABSPATH' ) ) { exit; }
 trait CiteKit_Formatting {
 
 	private function format_entry( stdClass $r, string $style, string $uuid = '' ): string {
+		// A More style formats here only while its Citator render is on its way: use the fallback.
+		if ( ! in_array( $style, self::STYLES, true ) ) {
+			$style = class_exists( 'CiteKit_Citator' ) ? CiteKit_Citator::fallback_style() : self::DEFAULT_STYLE;
+		}
 		$type = isset( $r->source_type ) && $r->source_type ? $r->source_type : 'webpage';
 
 		if ( $type === 'ai' && $style === 'web-native' ) {

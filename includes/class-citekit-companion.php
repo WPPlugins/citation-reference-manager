@@ -102,7 +102,7 @@ final class CiteKit_Companion {
 			$text  = __( 'Cite This Article adds an author box with a copy-ready citation of each article, in the same styles as your bibliographies, and citation metadata Zotero and Mendeley can read.', 'citation-reference-manager' );
 		}
 		?>
-		<div class="ck-companion ck-companion--<?php echo esc_attr( $where ); ?>">
+		<div <?php if ( 'settings' === $where ) : ?>id="ck-settings-companion" <?php endif; ?>class="ck-companion ck-companion--<?php echo esc_attr( $where ); ?>">
 			<div class="ck-companion-ico" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6.5c0-1.4 1-2.5 2.6-2.5M5 6.5V10h3.5V6.5zM11.5 6.5c0-1.4 1-2.5 2.6-2.5M11.5 6.5V10H15V6.5z"/><path d="M4 14h12M4 16.5h8"/></svg></div>
 			<div>
 				<h3 class="ck-companion-h"><?php echo esc_html( $title ); ?></h3>

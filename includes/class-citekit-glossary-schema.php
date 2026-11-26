@@ -58,7 +58,7 @@ final class CiteKit_Glossary_Schema {
 		$page_id = (int) get_option( self::OPTION_PAGE, 0 );
 		$pages   = get_pages( [ 'post_status' => 'publish', 'sort_column' => 'post_title' ] );
 		?>
-		<div class="ck-settings-card" style="margin-top:16px">
+		<div class="ck-settings-card" id="ck-settings-glossary">
 			<div class="ck-settings-card-header">
 				<div class="ck-settings-card-title">Glossary Structured Data</div>
 				<div class="ck-settings-card-desc">Output schema.org <code>DefinedTermSet</code> / <code>DefinedTerm</code> JSON-LD for your glossary — on the page that shows <code>[glossary]</code>, and for tooltips that were added to the Glossary in articles.</div>

@@ -105,6 +105,20 @@ final class CiteKit_Blocks {
 			'render_callback' => [ $this, 'render_block_glossary' ],
 			'editor_style'    => 'citekit-blocks-editor',
 		] ) );
+
+		// A block stays out of the inserter for roles that can't use it; where it already is, it still shows and can be edited.
+		$registry = WP_Block_Type_Registry::get_instance();
+		foreach ( [
+			'citekit/bibliography'  => CiteKit_Roles::CITE,
+			'citekit/reference-set' => CiteKit_Roles::USE_SETS,
+			'citekit/footnotes'     => CiteKit_Roles::ADD_FOOTNOTES,
+			'citekit/glossary'      => CiteKit_Roles::USE_GLOSSARY,
+		] as $name => $perm ) {
+			$type = $registry->get_registered( $name );
+			if ( $type && ! current_user_can( $perm ) ) {
+				$type->supports = array_merge( (array) $type->supports, [ 'inserter' => false ] );
+			}
+		}
 	}
 
 	public function glossary_editor_data(): void {
@@ -165,7 +179,7 @@ final class CiteKit_Blocks {
 
 	public function enqueue_format_assets(): void {
 		if ( ! $this->editor_is_supported() || ! CiteKit_Manager::editor_modules_on() ) return;
-		$refs = CiteKit_Modules::on( 'references' );
+		$refs = CiteKit_Modules::on( 'references' ) && current_user_can( CiteKit_Roles::CITE );
 
 		if ( $refs ) {
 		wp_enqueue_style(
@@ -214,9 +228,9 @@ final class CiteKit_Blocks {
 			'citekit-formats',
 			'window.citekitModules = ' . wp_json_encode( [
 				'references' => $refs,
-				'footnotes'  => CiteKit_Modules::on( 'footnotes' ),
-				'tooltips'   => CiteKit_Modules::on( 'tooltips' ),
-				'glossary'   => CiteKit_Modules::on( 'glossary' ),
+				'footnotes'  => CiteKit_Modules::on( 'footnotes' ) && current_user_can( CiteKit_Roles::ADD_FOOTNOTES ),
+				'tooltips'   => CiteKit_Modules::on( 'tooltips' ) && current_user_can( CiteKit_Roles::ADD_TOOLTIPS ),
+				'glossary'   => CiteKit_Modules::on( 'glossary' ) && current_user_can( CiteKit_Roles::USE_GLOSSARY ),
 			] ) . ';',
 			'before'
 		);
@@ -229,7 +243,7 @@ final class CiteKit_Blocks {
 			'before'
 		);
 
-		if ( $refs && CiteKit_Manager::licensed() ) {
+		if ( CiteKit_Modules::on( 'references' ) && CiteKit_Manager::licensed() && current_user_can( CiteKit_Roles::POST_STYLE ) ) {
 		wp_enqueue_script(
 			'citekit-doc-panel',
 			$this->url . 'assets/js/document-panel.js',
@@ -408,7 +422,7 @@ final class CiteKit_Blocks {
 			'methods'             => 'GET',
 			'callback'            => [ $this, 'rest_get_references' ],
 			'permission_callback' => function () {
-				return current_user_can( 'edit_posts' ) && CiteKit_Manager::licensed();
+				return current_user_can( CiteKit_Roles::CITE ) && CiteKit_Manager::licensed();
 			},
 			'args' => [
 				'search' => [ 'type' => 'string',  'sanitize_callback' => 'sanitize_text_field' ],
@@ -420,7 +434,7 @@ final class CiteKit_Blocks {
 			'methods'             => 'GET',
 			'callback'            => [ $this, 'rest_get_single_reference' ],
 			'permission_callback' => function () {
-				return current_user_can( 'edit_posts' );
+				return current_user_can( CiteKit_Roles::CITE );
 			},
 		] );
 	}

@@ -4,7 +4,7 @@ Tags: footnotes, citations, bibliographies, tooltips, glossary
 Requires at least: 6.3
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 4.5.1
+Stable tag: 4.7.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -35,15 +35,18 @@ Activate what you need. Disable what you don't. Under CiteKit → Modules, switc
 
 **📚 It includes:**
 
-* **Reference Library** — keep source records in one library across your WordPress site. Search and filter references, see which published posts use them and which are cited only in drafts, and clean out empty references nothing cites in one click.
+* **Reference Library** — keep source records in one library across your WordPress site. Search and filter references, see which published posts use them and which are cited only in drafts, and clean out empty references nothing cites in one click. Edit any reference right in the library, including ones no post cites yet, and the change shows in every post that cites it.
+* **Cite while you write** — paste a DOI, ISBN, PubMed ID or link from the post editor's Cite button and click **Add & cite**: the source is looked up, saved to your Reference Library and cited at your cursor in one step, with no library to set up first. **Add to library** saves it for later instead.
 * **Source lookup, pasting and manual entry** — look up sources using URLs and YouTube links, DOIs, ISBNs, PubMed IDs, or title search; paste a reference written in APA, MLA, Chicago, Harvard, IEEE, Vancouver or ABNT style and have it split into its details; or enter one by hand. Every detail can be reviewed and edited before the reference is saved.
 * **Source types for online publishing** — web pages, journal articles, books and chapters, reports, news, theses, datasets and standards, plus videos, social posts, wiki articles and code repositories, films, TV episodes, podcast episodes, music recordings and audiobooks. Each records what identifies the exact version cited, from a DOI to a wiki revision id to a commit, or a series, season and episode.
 * **Reference import and export** — import existing references from BibTeX, RIS, or CSL-JSON and export CiteKit references back into those formats for use in other reference-management and publishing systems. References already in your library are recognised by DOI, PubMed ID or ISBN and skipped, so importing twice doesn't create duplicates.
 * **Multiple citation styles** — publish references using APA, MLA, Chicago Author-Date, Chicago Notes-Bibliography, Harvard, IEEE, Vancouver, AMA, Nature, or Web-Native. Author-date styles cite as (Smith, 2024) in the text; numbered styles cite as [1] or a superscript number. Choose one style for the whole site; each style uses its standard bibliography heading unless you set your own.
+* **Extended and custom citation styles** — connect your site in Settings under Bibliography to browse thousands of Citation Style Language (CSL) styles, or upload your own independent `.csl` file (up to 200 KB), such as a publisher or institutional house style. Preview formatted references, select the style language, and save your citation style selection automatically. Extended and custom styles are available in Free and Premium through the CiteKit citation service, with up to 50 renders per day in Free and 1,000 in Premium. The 10 built-in styles work locally without these limits.
 * **Reference Sets** — make named, reusable groups of references from your library, such as My Publications, Selected Publications, a course reading list or a project's sources, and show one anywhere with `[reference_set id="my-publications"]` or the Reference Set block. Order a set by hand or by newest, oldest, title or author, and group it by year or source type. A reference can be in any number of sets, and editing it in the library updates every set it's in.
 * **Reference reuse** — cite the same source from multiple posts while maintaining one underlying source record instead of duplicating its metadata throughout the site.
 * **Structured creators** — record each author or editor as a person or an organization, so institutional names are published whole and personal names are inverted or initialised as the citation style requires. Films, broadcasts, podcasts, recordings and audiobooks also record directors, writers, producers, performers, hosts, composers and narrators.
 * **CiteBox** — every source a post cites, listed under the editor as it will appear in the bibliography, with missing details flagged. Open any of them to fill in or correct its details, or rename its citation ID across every post that uses it. Works in the block editor, the classic editor, Divi and other page builders.
+* **Roles and permissions** — choose what each role can do in every module, from adding footnotes and citing sources to opening the Reference Library, editing other people's references, looking after Reference Sets and editing the glossary. Authors can fix the references they added and own the Reference Sets they make; Editors can look after everything.
 * **Citation link checker** — check the URLs attached to references and see which still work, which are dead, which sites wouldn't answer the check, and which are still unchecked. Checks run a few links at a time and pick up where they stopped.
 * **Portable references and citations** — content created outside WordPress can carry structured source data with it, allowing CiteKit to reconstruct and reuse the corresponding Reference Library records when the content is published.
 
@@ -51,7 +54,8 @@ Activate what you need. Disable what you don't. Under CiteKit → Modules, switc
 
 * **Citations** — insert inline citations connected to structured references throughout WordPress content.
 * **Bibliographies** — generate formatted, backlinked bibliographies from the references cited in a post, with configurable headings and citation styles.
-* **Footnotes** — add numbered footnotes with hover and keyboard previews, notes that open in the text on phones, and a complete numbered footnote list that prints in full.
+* **Footnotes** — add numbered footnotes with hover and keyboard previews, notes that open in the text on phones, and a complete numbered footnote list that prints in full. Footnotes in TablePress tables and other embedded content join the same numbering and list, and every part of a footnote can be restyled with CSS custom properties.
+* **Footnotes from other plugins** — show footnotes written for the footnotes plugin `((Note))`, Footnotes Made Easy or Easy Footnotes as CiteKit footnotes, without changing your posts.
 * **Tooltips** — add inline definitions, explanations, and asides using dashed or dotted terms or superscript symbols, with the explanatory content displayed on hover.
 * **Glossary** — maintain a separate structured terminology library containing terms, definitions, aliases, concepts, related terms, examples, and URLs; import and export glossary data; promote tooltip definitions into reusable glossary terms; and publish a glossary or an index of it. Glossary terms are published with schema.org DefinedTermSet data.
 * **Glossary term pages** — give every term its own URL under the glossary page, with a definition, aliases, related terms, examples and source links. Renamed terms redirect from their old URL, removed terms redirect to the glossary page, and addresses that never existed return a proper 404.
@@ -60,15 +64,14 @@ Activate what you need. Disable what you don't. Under CiteKit → Modules, switc
 * **Glossary search and A–Z** — filter a long glossary as you type and jump to a letter, without leaving the page.
 * **Linked tooltips** — a tooltip linked to a glossary term shows the term's current definition, so editing the term once updates every tooltip linked to it.
 * **Editor toolbar** — Cite, Tooltip and Footnote buttons on the Paragraph block toolbar. In headings, lists, quotes and tables, use the `[cite]`, `[tooltip]` and `[footnote]` shortcodes.
+* **Writing with $ commands** — type `$cite(id)`, `$note(text)`, `$tooltip(term:definition)`, `$term(id)`, `$refs(id)`, `$glossary(id)`, `$footnotes` or `$bibliography` as you write, or paste a draft that uses them, and CiteKit turns each one into the citation, footnote, tooltip or block it stands for. A command whose ID isn't found is left as you typed it.
 
 == ⭐ CiteKit Premium ==
 
-* **Custom Citation Style Builder** — build your own in-text and bibliography formats (author order, punctuation, italics, separators) with a live preview, applied site-wide, per post type, or per post.
 * **Multi-style switching** — give any post, or any one bibliography, its own citation style instead of one style for the whole site.
-* **Global reference editing** — edit a reference in your Reference Library and the change propagates to every post that cites it.
 * **Reference Tags** — label references with tags such as My Publication, Methods or Project Alpha, right in the Reference Library's details panel; filter the library by tag, rename or delete a tag everywhere at once, and add `tags="…"` to `[cite]` shortcodes you import. Tags travel in CiteKit's CSL-JSON export and as keywords in BibTeX and RIS. If Premium lapses, your tags are kept and come back when you renew.
 * **In-post reference search** — search your Reference Library and insert a predefined reference right from the post editor.
-* **Custom post type support** — use CiteKit on all posts, pages, and custom post types, and apply a custom-built citation style per post.
+* **Custom post type support** — use CiteKit on all posts, pages, and custom post types.
 * **Citation schema** — publish schema.org / JSON-LD data for the sources a post cites, switched on per post, so search engines and other tools can read the citation metadata.
 * **Rich footnotes & tooltips** — a native rich footnote and tooltip editor: add formatting, links, lists, images, alt text, and captions directly in WordPress, without writing custom markup.
 * **Glossary sync from Google Sheets** — keep the glossary in a sheet and let the site follow it on a schedule. Every sync is all or nothing: a broken row never takes the live glossary down, and you get the line number that caused it.
@@ -108,6 +111,12 @@ CiteKit Reference Manager can look up source details for you instead of making y
 **CiteKit.com** — the **What's New with CiteKit** box on the Dashboard, shown to administrators, reads the latest release notes and the five newest blog posts from the public pages of `citekit.com`, at most twice a day. The request sends nothing about your site, its users or its content. Hide the box under **Screen Options** on the Dashboard.
 [Privacy policy](https://citekit.com/privacy/)
 
+**CiteKit Citator (api.citekit.com)** — only if you connect the site under **Settings → More styles** and choose a style from the CSL style repository. Connecting sends one request signed with the site's Freemius installation key; the key itself is not sent, only the Freemius install ID and the site's address, and CiteKit checks them with Freemius. After that, each bibliography or reference list in a More style sends the bibliographic details of its references (title, authors, date, publication, identifiers and similar fields) to `api.citekit.com` to be formatted, in the background, when the list is new or one of its references changes. For a post's bibliography the request also lists which of those references each citation in the post names, in order, so the in-text citations can be formatted too. You can also upload your own .csl style file; it is kept on your site and sent with each of those requests so it can be applied. No post content, visitor data or user data is sent. The built-in citation styles never contact this service. Disconnect at any time under **Settings → More styles**.
+[Terms of service](https://citekit.com/terms/) · [Privacy policy](https://citekit.com/privacy/)
+
+**GitHub** — only when you choose **load the full list** under **Settings → More styles**, your site requests the public list of style files in the Citation Style Language repository from `api.github.com`, so you can search the styles by ID. Nothing about your site is sent.
+[Terms of service](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service) · [Privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)
+
 **Freemius** — the plugin's licensing and update service. It is contacted for licence checks, updates and, if you choose to buy, checkout. It also handles the optional opt-in; if you skip the opt-in, no account data is shared.
 [Terms of service](https://freemius.com/terms/) · [Privacy policy](https://freemius.com/privacy/)
 
@@ -121,3 +130,4 @@ CiteKit Reference Manager can look up source details for you instead of making y
 6. Pasting a formatted reference into Add source fills in its details.
 7. Glossary terms with their definitions and concepts.
 8. Custom post types, and the option to delete all citation data on uninstall.
+9. Extended citation styles and custom CSL uploads, with a formatted preview and language selection.

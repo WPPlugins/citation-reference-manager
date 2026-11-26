@@ -69,19 +69,6 @@ if ( function_exists( 'crm_fs' )
 #ck-crm-up .price-cell{padding:32px 40px 36px 42px;}
 #ck-crm-up .price-h h2{font-size:22px;}
 #ck-crm-up .price-h p{margin:6px 0 0;font-size:12.5px;color:var(--muted);letter-spacing:.01em;}
-#ck-crm-up .tiers{margin-top:22px;display:flex;flex-direction:column;gap:10px;}
-#ck-crm-up .tier{display:flex;align-items:center;gap:14px;width:100%;text-align:left;cursor:pointer;background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:15px 17px;transition:border-color .14s,background .14s,box-shadow .14s;}
-#ck-crm-up .tier:hover{border-color:var(--line-strong);}
-#ck-crm-up .tier .radio{width:18px;height:18px;border:1.5px solid var(--line-strong);border-radius:50%;position:relative;flex:0 0 18px;}
-#ck-crm-up .tier .tb{flex:1;}
-#ck-crm-up .tier .tn{font-weight:600;font-size:15px;display:flex;align-items:center;gap:9px;}
-#ck-crm-up .tier .ts{font-size:12px;color:var(--muted);margin-top:2px;}
-#ck-crm-up .tier .tp{font-family:"Spectral",serif;font-size:22px;letter-spacing:-.01em;}
-#ck-crm-up .tier .pop{font-family:"JetBrains Mono",monospace;font-size:8.5px;letter-spacing:.07em;color:var(--brand);border:1px solid var(--brand);border-radius:4px;padding:2px 6px;font-weight:500;}
-#ck-crm-up .tier[aria-checked="true"]{border-color:var(--brand);background:var(--brand-tint);box-shadow:inset 0 0 0 1px var(--brand);}
-#ck-crm-up .tier[aria-checked="true"] .radio{border-color:var(--brand);}
-#ck-crm-up .tier[aria-checked="true"] .radio::after{content:"";position:absolute;inset:3.5px;border-radius:50%;background:var(--brand);}
-#ck-crm-up .tier[aria-checked="true"] .tn{color:var(--brand-700);}
 #ck-crm-up .checkout{margin-top:24px;padding-top:22px;border-top:1px solid var(--line);}
 #ck-crm-up .total{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:18px;}
 #ck-crm-up .total .lab{font-size:13px;color:var(--ink-soft);}
@@ -121,7 +108,7 @@ if ( function_exists( 'crm_fs' )
   <section class="band">
     <div class="band-text">
       <h1>Do more with your <span class="em">references</span>.</h1>
-      <p class="desc">With CiteKit Premium, you can build custom citation styles, edit references site-wide, search your library without leaving the editor, support custom content types, create richer footnotes, publish structured citation metadata, and run a glossary that stays in sync with a Google Sheet.</p>
+      <p class="desc">With CiteKit Premium, you can search your library without leaving the editor, support custom content types, create richer footnotes, publish structured citation metadata, and run a glossary that stays in sync with a Google Sheet.</p>
     </div>
     <div class="band-spec">
       <div class="spec">
@@ -146,35 +133,27 @@ if ( function_exists( 'crm_fs' )
     <div class="main-cell">
 
       <h2 class="feat-title">CiteKit Premium for serious publishers</h2>
-      <p class="feat-lede">Ten features across references, citations, and your glossary.</p>
+      <p class="feat-lede">Eight features across references, citations, and your glossary.</p>
       <ul class="features">
-        <li><span class="fn">[1]</span><div><h3>Custom Citation Style Builder</h3><p>Build your own in-text and bibliography formats &mdash; author order, punctuation, italics, separators &mdash; with a live preview. Apply it site-wide, to one post type, or to a single post.</p></div></li>
-        <li><span class="fn">[2]</span><div><h3>Multi-style switching</h3><p>Give any post its own citation style &mdash; APA on one article, MLA on another &mdash; instead of one style for the whole site. Set it in the post editor or on the bibliography.</p></div></li>
-        <li><span class="fn">[3]</span><div><h3>Global citation editing</h3><p>Edit a reference straight from your Reference Library and the change propagates to every post that cites it &mdash; fix an author, title, or URL in one place, without opening a single post.</p></div></li>
-        <li><span class="fn">[4]</span><div><h3>In-post reference search</h3><p>Search your Reference Library and insert a predefined reference right from the post editor &mdash; pick from sources you&rsquo;ve already added instead of re-entering them.</p></div></li>
-        <li><span class="fn">[5]</span><div><h3>Custom post type support</h3><p>Use CiteKit on all posts, pages, and custom post types &mdash; products, reviews, docs, courses, or your own &mdash; and apply a custom-built citation style per post.</p></div></li>
-        <li><span class="fn">[6]</span><div><h3>Citation metadata</h3><p>Output <code>schema.org</code> / JSON-LD data for every cited source, so search engines and reference tools can read, verify, and credit them &mdash; structured data that helps your SEO.</p></div></li>
-        <li><span class="fn">[7]</span><div><h3>Rich footnotes &amp; tooltips</h3><p>A native rich footnote and tooltip editor &mdash; add formatting, links, lists, images, alt text, and captions directly in WordPress, without writing custom markup.</p></div></li>
-        <li><span class="fn">[8]</span><div><h3>Glossary sync from Google Sheets</h3><p>Keep the glossary in a sheet and let the site follow it. Every sync is all or nothing &mdash; a broken row never takes the live glossary down, and you get the line number that caused it.</p></div></li>
-        <li><span class="fn">[9]</span><div><h3>Multiple glossaries</h3><p>Run more than one glossary, each with its own page, URLs, sync source, and structured data &mdash; a glossary per brand, per section, or per language.</p></div></li>
-        <li><span class="fn">[10]</span><div><h3>Glossary term control</h3><p>Formatted definitions and images on term pages, a per-term SEO title and description, auto-linking rules per post type, and a report of which posts use which terms.</p></div></li>
+        <li><span class="fn">[1]</span><div><h3>Multi-style switching</h3><p>Give any post its own citation style &mdash; APA on one article, MLA on another &mdash; instead of one style for the whole site. Set it in the post editor or on the bibliography.</p></div></li>
+        <li><span class="fn">[2]</span><div><h3>In-post reference search</h3><p>Search your Reference Library and insert a predefined reference right from the post editor &mdash; pick from sources you&rsquo;ve already added instead of re-entering them.</p></div></li>
+        <li><span class="fn">[3]</span><div><h3>Custom post type support</h3><p>Use CiteKit on all posts, pages, and custom post types &mdash; products, reviews, docs, courses, or your own.</p></div></li>
+        <li><span class="fn">[4]</span><div><h3>Citation metadata</h3><p>Output <code>schema.org</code> / JSON-LD data for every cited source, so search engines and reference tools can read, verify, and credit them &mdash; structured data that helps your SEO.</p></div></li>
+        <li><span class="fn">[5]</span><div><h3>Rich footnotes &amp; tooltips</h3><p>A native rich footnote and tooltip editor &mdash; add formatting, links, lists, images, alt text, and captions directly in WordPress, without writing custom markup.</p></div></li>
+        <li><span class="fn">[6]</span><div><h3>Glossary sync from Google Sheets</h3><p>Keep the glossary in a sheet and let the site follow it. Every sync is all or nothing &mdash; a broken row never takes the live glossary down, and you get the line number that caused it.</p></div></li>
+        <li><span class="fn">[7]</span><div><h3>Multiple glossaries</h3><p>Run more than one glossary, each with its own page, URLs, sync source, and structured data &mdash; a glossary per brand, per section, or per language.</p></div></li>
+        <li><span class="fn">[8]</span><div><h3>Glossary term control</h3><p>Formatted definitions and images on term pages, a per-term SEO title and description, auto-linking rules per post type, and a report of which posts use which terms.</p></div></li>
       </ul>
 
     </div>
 
     <div class="price-cell">
       <div class="price-h">
-        <h2>Choose your license</h2>
+        <h2>Premium license</h2>
         <p>Billed yearly &middot; updates &amp; support included</p>
       </div>
-      <div class="tiers" id="crmTiers">
-        <button type="button" class="tier" role="radio" aria-checked="true"  data-licenses="1"   data-price="129"><span class="radio"></span><span class="tb"><span class="tn">Single site</span><span class="ts">One production install</span></span><span class="tp">$129</span></button>
-        <button type="button" class="tier" role="radio" aria-checked="false" data-licenses="10"  data-price="229"><span class="radio"></span><span class="tb"><span class="tn">10 sites <span class="pop">POPULAR</span></span><span class="ts">Freelancers &amp; studios</span></span><span class="tp">$229</span></button>
-        <button type="button" class="tier" role="radio" aria-checked="false" data-licenses="50"  data-price="449"><span class="radio"></span><span class="tb"><span class="tn">50 sites</span><span class="ts">Agencies &amp; publishers</span></span><span class="tp">$449</span></button>
-        <button type="button" class="tier" role="radio" aria-checked="false" data-licenses="100" data-price="599"><span class="radio"></span><span class="tb"><span class="tn">100 sites</span><span class="ts">Networks &amp; large agencies</span></span><span class="tp">$599</span></button>
-      </div>
       <div class="checkout">
-        <div class="total"><span class="lab">Total</span><span class="amt" id="crmAmt">$129<small>/ year</small></span></div>
+        <div class="total"><span class="lab"><strong>Single site</strong><br>One production install</span><span class="amt">$229<small>/ year</small></span></div>
         <button class="buy" type="button" id="crmBuy">Get Premium
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M13 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
@@ -224,13 +203,6 @@ if ( function_exists( 'crm_fs' )
   }
   paint('apa');
 
-  var tiers = [].slice.call(document.querySelectorAll('#crmTiers .tier')), amt = document.getElementById('crmAmt'), cur = tiers[0];
-  tiers.forEach(function(t){ t.addEventListener('click', function(){
-    cur = t;
-    tiers.forEach(function(x){ x.setAttribute('aria-checked', x===t?'true':'false'); });
-    amt.innerHTML = '$' + t.getAttribute('data-price') + '<small>/ year</small>';
-  }); });
-
   var PLAN_ID = '<?php echo esc_js( $crm_plan_id ); ?>';
   var UPGRADE_URL = '<?php echo esc_url( $crm_upgrade ); ?>';
   var buy = document.getElementById('crmBuy');
@@ -238,7 +210,7 @@ if ( function_exists( 'crm_fs' )
     e.preventDefault();
     if (PLAN_ID && window.FS && FS.Checkout) {
       new FS.Checkout({ product_id: '37176', plan_id: PLAN_ID, public_key: 'pk_dd95f05c50f1ff2f6a3cf92104881' })
-        .open({ name: 'CiteKit', billing_cycle: 'annual', licenses: cur.getAttribute('data-licenses'),
+        .open({ name: 'CiteKit', billing_cycle: 'annual', licenses: 1,
                 purchaseCompleted: function(){ if (window.location) window.location.reload(); } });
     } else if (UPGRADE_URL && UPGRADE_URL !== '#') {
       window.location = UPGRADE_URL;

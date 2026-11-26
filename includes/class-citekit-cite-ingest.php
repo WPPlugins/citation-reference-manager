@@ -27,7 +27,7 @@ final class CiteKit_Cite_Ingest {
 	public function ingest_post( int $post_id, $post, bool $update = false ): void {
 		if ( wp_is_post_autosave( $post_id ) || wp_is_post_revision( $post_id ) ) return;
 		if ( ! $post instanceof WP_Post ) return;
-		if ( ! current_user_can( 'edit_post', $post_id ) ) return;
+		if ( ! current_user_can( 'edit_post', $post_id ) || ! current_user_can( CiteKit_Roles::CITE ) ) return;
 
 		if ( ! in_array( $post->post_type, $this->manager->supported_post_types(), true ) ) return;
 
