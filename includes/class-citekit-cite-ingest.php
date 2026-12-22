@@ -548,6 +548,9 @@ final class CiteKit_Cite_Ingest {
 				   . '<a href="' . esc_url( admin_url( 'admin.php?page=citekit-library' ) ) . '">Reference Library</a> '
 				   . 'if the incoming details are correct.</p>';
 			}
+			if ( in_array( $n['level'], [ 'error', 'warning' ], true ) ) {
+				echo '<p>' . CiteKit_AI_Help::link( 'reference', implode( ' ', (array) ( $n['lines'] ?? [] ) ) ) . '</p>';
+			}
 			echo '</div>';
 		}
 	}
@@ -664,7 +667,7 @@ final class CiteKit_Cite_Ingest {
 			wp.data.dispatch( "core/notices" ).createNotice(
 				n.level === "error" ? "error" : ( n.level === "warning" ? "warning" : "info" ),
 				text,
-				{ id: "citekit-ingest-" + postId + "-" + i + "-" + Date.now(), isDismissible: true }
+				{ id: "citekit-ingest-" + postId + "-" + i + "-" + Date.now(), isDismissible: true, actions: n.level !== "info" && window.CiteKitAIHelp ? [ window.CiteKitAIHelp.action( "reference", text ) ] : [] }
 			);
 		} );
 	}

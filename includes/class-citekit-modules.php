@@ -70,9 +70,9 @@ final class CiteKit_Modules {
 				'off'      => __( 'The Glossary screens and editor controls go, and terms are no longer linked automatically. Glossaries, term links and term pages already published keep working. Your terms stay in the database.', 'citation-reference-manager' ),
 			],
 			'extension' => [
-				'name'     => __( 'Browser extension', 'citation-reference-manager' ),
-				'desc'     => __( 'Lets the CiteKit browser extension save sources straight into your Reference Library.', 'citation-reference-manager' ),
-				'off'      => __( 'The extension can no longer connect to this site. Its connections are kept, so it reconnects when you turn this back on.', 'citation-reference-manager' ),
+				'name'     => __( 'Integrations', 'citation-reference-manager' ),
+				'desc'     => __( 'Connect the CiteKit browser extension and Google Docs Publisher to transfer sources into your Reference Library.', 'citation-reference-manager' ),
+				'off'      => __( 'Integrations can no longer connect to this site. Existing connections are kept and work again when you turn this back on.', 'citation-reference-manager' ),
 			],
 			'schema' => [
 				'name'     => __( 'Article schema', 'citation-reference-manager' ),

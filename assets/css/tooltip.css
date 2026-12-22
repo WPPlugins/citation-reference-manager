@@ -328,32 +328,22 @@
   margin: 0;
   padding: 17px 0 0;
 }
-.ck-bibliography__logo {
-  display: inline-flex;
-  align-items: center;
-  line-height: 0;
-  text-decoration: none;
-  border: 0;
+.ck-bibliography__footer {
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.ck-bibliography .ck-bibliography__credit,
+.ck-bibliography .ck-bibliography__credit:visited {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
   box-shadow: none;
 }
-
-.ck-bibliography .ck-bibliography__logo-img,
-.ck-bibliography__logo-img {
-  display: block !important;
-  width: 17.6px !important;
-  height: 17.6px !important;
-  min-width: 0 !important;
-  min-height: 0 !important;
-  max-width: 17.6px !important;
-  max-height: 17.6px !important;
-  flex: 0 0 auto !important;
-  object-fit: contain !important;
-  margin: 0 !important;
-  padding: 0 !important;
-  border: 0 !important;
-  border-radius: 0 !important;
-  box-shadow: none !important;
-  background: none !important;
+.ck-bibliography .ck-bibliography__credit:hover,
+.ck-bibliography .ck-bibliography__credit:focus-visible {
+  color: var(--ck-bib-accent);
 }
 
 .ck-screen-reader-text {

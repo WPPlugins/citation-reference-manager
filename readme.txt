@@ -1,10 +1,10 @@
-=== Reference Manager for WordPress with Footnotes, Citations, Bibliographies, Tooltips and Glossary ===
+=== Reference Manager with Footnotes, Citations, Bibliographies, Tooltips and Glossary ===
 Contributors: writerspress, freemius
-Tags: footnotes, citations, bibliographies, tooltips, glossary
+Tags: footnotes, citations, bibliography, google docs, glossary
 Requires at least: 6.3
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 4.7.0
+Stable tag: 4.7.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -20,7 +20,7 @@ CiteKit keeps the source information behind your published content in WordPress,
 
 **🧩 Simple footnotes when that's all you need. Complete reference management when you need more.**
 
-Activate what you need. Disable what you don't. Under CiteKit → Modules, switch on Footnotes, Tooltips, References (the Reference Library, citations, bibliographies and citation styles), Reference Sets, Glossary and the Browser extension one by one, or pick a preset: **Footnotes only** for numbered footnotes with no library, styles or bibliographies to set up, or **Complete toolkit** for everything. A module that is switched off loads none of its code, editor controls, admin screens or scheduled jobs. Its data is kept, content already published with it keeps showing, and switching it back on brings it back as it was.
+Activate what you need. Disable what you don't. Under CiteKit → Modules, switch on Footnotes, Tooltips, References (the Reference Library, citations, bibliographies and citation styles), Reference Sets, Glossary and Integrations one by one, or pick a preset: **Footnotes only** for numbered footnotes with no library, styles or bibliographies to set up, or **Complete toolkit** for everything. A module that is switched off loads none of its code, editor controls, admin screens or scheduled jobs. Its data is kept, content already published with it keeps showing, and switching it back on brings it back as it was.
 
 **🎯 Built for content that cites its sources:**
 
@@ -66,12 +66,26 @@ Activate what you need. Disable what you don't. Under CiteKit → Modules, switc
 * **Editor toolbar** — Cite, Tooltip and Footnote buttons on the Paragraph block toolbar. In headings, lists, quotes and tables, use the `[cite]`, `[tooltip]` and `[footnote]` shortcodes.
 * **Writing with $ commands** — type `$cite(id)`, `$note(text)`, `$tooltip(term:definition)`, `$term(id)`, `$refs(id)`, `$glossary(id)`, `$footnotes` or `$bibliography` as you write, or paste a draft that uses them, and CiteKit turns each one into the citation, footnote, tooltip or block it stands for. A command whose ID isn't found is left as you typed it.
 
+== Google Docs publishing and integrations ==
+
+CiteKit Citations Bibliography WordPress Publisher combines document authoring and Publisher commands in the V6 Google Docs add-on. Publisher mode can send new posts or pages with structured citations, footnotes and supported images to an HTTPS WordPress site. Enable the References and Integrations modules on the destination.
+
+1. Open CiteKit → Integrations (or your profile's CiteKit Integrations screen if you are not an administrator).
+2. Under Generate a CiteKit publishing key, name the connection and select the permitted operations. Copy the key when it appears; it is displayed only once and expires in 90 days.
+3. In the add-on's Publisher tab, choose Submit to WordPress and enter the site URL and publishing key. No Application Password or WordPress username is required.
+4. Select the post type, status and title, preview the submission, and confirm. Start with a draft. The requested CSL style must be supported on the receiving site. Free sites use their site-wide style; authorized Premium users may select a supported per-post style.
+
+Publishing keys authorize only publication creation and explicitly permitted reference imports or media uploads. Immediate publication requires an explicit permission and a WordPress account with publishing rights. Existing posts cannot be replaced through this endpoint. Revoke unused keys in Integrations. Browser extension connection keys remain separate and continue to authorize reference transfers only.
+
+Your site retains imported reference records; matching site records remain authoritative. Reference sets and glossary terms must already exist on the destination. CiteKit-managed document citations and supported native Google Docs footnotes (text, links and CiteKit citations) are converted during publication; unsupported document elements must be converted manually. Images are transferred in 256 KiB chunks with integrity checks and temporary, scoped storage; incomplete chunks expire after one hour and are removed by scheduled cleanup. If a submission fails after partial import, check WordPress before retrying. The add-on transfers content and source metadata only when the user confirms submission. CiteKit Cloud is not required.
+
 == ⭐ CiteKit Premium ==
 
 * **Multi-style switching** — give any post, or any one bibliography, its own citation style instead of one style for the whole site.
 * **Reference Tags** — label references with tags such as My Publication, Methods or Project Alpha, right in the Reference Library's details panel; filter the library by tag, rename or delete a tag everywhere at once, and add `tags="…"` to `[cite]` shortcodes you import. Tags travel in CiteKit's CSL-JSON export and as keywords in BibTeX and RIS. If Premium lapses, your tags are kept and come back when you renew.
 * **In-post reference search** — search your Reference Library and insert a predefined reference right from the post editor.
 * **Custom post type support** — use CiteKit on all posts, pages, and custom post types.
+* **Publish to enabled custom post types** — submit referenced publications from Google Docs to enabled custom post types, subject to publishing key permissions and WordPress user capabilities.
 * **Citation schema** — publish schema.org / JSON-LD data for the sources a post cites, switched on per post, so search engines and other tools can read the citation metadata.
 * **Rich footnotes & tooltips** — a native rich footnote and tooltip editor: add formatting, links, lists, images, alt text, and captions directly in WordPress, without writing custom markup.
 * **Glossary sync from Google Sheets** — keep the glossary in a sheet and let the site follow it on a schedule. Every sync is all or nothing: a broken row never takes the live glossary down, and you get the line number that caused it.
@@ -119,6 +133,9 @@ CiteKit Reference Manager can look up source details for you instead of making y
 
 **Freemius** — the plugin's licensing and update service. It is contacted for licence checks, updates and, if you choose to buy, checkout. It also handles the optional opt-in; if you skip the opt-in, no account data is shared.
 [Terms of service](https://freemius.com/terms/) · [Privacy policy](https://freemius.com/privacy/)
+
+The optional linked CiteKit badge is disabled until enabled in Settings. If an approved Freemius referral URL is saved, the badge uses a site-local redirect to that URL. Publishers are responsible for clearly disclosing their affiliate relationship to readers where required. Referral and campaign parameters are sent only when a reader follows the link. Existing logo preferences do not enable linked badges automatically.
+
 
 == Screenshots ==
 

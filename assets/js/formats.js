@@ -284,7 +284,7 @@ wp.domReady( function () {
 	function noticeIfRefused( ok, d ) {
 		if ( ok || ! d || ! d.data || ! d.data.message ) return;
 		if ( window.wp && wp.data && wp.data.dispatch( 'core/notices' ) ) {
-			wp.data.dispatch( 'core/notices' ).createNotice( 'warning', 'CiteKit: ' + d.data.message, { isDismissible: true } );
+			wp.data.dispatch( 'core/notices' ).createNotice( 'warning', 'CiteKit: ' + d.data.message, { isDismissible: true, actions: window.CiteKitAIHelp ? [ window.CiteKitAIHelp.action( 'reference', d.data.message ) ] : [] } );
 		}
 	}
 

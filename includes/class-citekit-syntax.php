@@ -339,7 +339,7 @@ final class CiteKit_Syntax {
 		foreach ( (array) $left as $item ) {
 			echo '<li><code>' . esc_html( (string) ( $item[0] ?? '' ) ) . '</code> ' . esc_html( self::why( (string) ( $item[1] ?? '' ) ) ) . '</li>';
 		}
-		echo '</ul></div>';
+		echo '</ul><p>' . CiteKit_AI_Help::link( 'syntax' ) . '</p></div>';
 	}
 
 	public static function why( string $kind ): string {

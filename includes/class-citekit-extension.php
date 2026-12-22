@@ -2,7 +2,10 @@
 
 if ( ! defined( 'ABSPATH' ) ) { exit; }
 
+require_once __DIR__ . '/trait-citekit-publishing.php';
+
 final class CiteKit_Extension {
+	use CiteKit_Publishing;
 	const PROTOCOL        = 1;
 	const REST_NS         = 'citekit/v1';
 	const REST_BASE       = '/extension';
@@ -14,12 +17,17 @@ final class CiteKit_Extension {
 	const NEW_CODE_META   = '_citekit_ext_new_code';
 	const FAIL_LIMIT      = 25;
 	const FAIL_WINDOW     = 900;
-	const TYPES           = [ 'journal', 'book', 'chapter', 'news', 'report', 'web' ];
+	const TYPES           = [ 'journal', 'book', 'chapter', 'news', 'report', 'web', 'thesis', 'dataset', 'standard', 'ai', 'video', 'social', 'wiki', 'code', 'film', 'tv', 'podcast', 'music', 'audiobook' ];
 
 	private CiteKit_Manager $manager;
 
 	public function __construct( CiteKit_Manager $manager ) {
 		$this->manager = $manager;
+		add_action( 'init', [ $this, 'pub_install' ], 7 );
+		add_action( 'citekit_pub_cleanup_chunks', [ $this, 'pub_cleanup_chunks' ] );
+		add_action( 'init', static function () { if ( ! wp_next_scheduled('citekit_pub_cleanup_chunks') ) wp_schedule_event(time()+3600,'hourly','citekit_pub_cleanup_chunks'); }, 8 );
+		add_action( 'admin_post_citekit_pub_generate', [ $this, 'pub_generate' ] );
+		add_action( 'admin_post_citekit_pub_revoke', [ $this, 'pub_revoke' ] );
 		add_action( 'init',                       [ $this, 'maybe_create_tables' ], 6 );
 		add_action( 'rest_api_init',              [ $this, 'register_routes' ] );
 		add_filter( 'rest_allowed_cors_headers',  [ $this, 'allow_key_header' ] );
@@ -100,7 +108,7 @@ final class CiteKit_Extension {
 		$c[ $key_id ] = [
 			'hash'      => self::hash_secret( $secret ),
 			'user_id'   => $user_id,
-			'label'     => sanitize_text_field( $label ) ?: 'Browser extension',
+			'label'     => sanitize_text_field( $label ) ?: 'CiteKit integration',
 			'created'   => gmdate( 'c' ),
 			'last_used' => '',
 		];
@@ -122,10 +130,23 @@ final class CiteKit_Extension {
 
 	public function allow_key_header( array $headers ): array {
 		$headers[] = 'X-CiteKit-Key';
+		$headers[] = 'X-CiteKit-Publishing-Key';
+		$headers[] = 'Idempotency-Key';
 		return $headers;
 	}
 
 	public function register_routes(): void {
+		register_rest_route( self::REST_NS, '/publications/media/(?P<slot>[0-9]{1,3})', [
+			'methods'=>'POST','callback'=>[$this,'pub_stage_media'],'permission_callback'=>[$this,'pub_auth'],
+		] );
+		register_rest_route( self::REST_NS, '/publications/types', [
+            'methods' => 'GET', 'callback' => [ $this, 'pub_types' ], 'permission_callback' => [ $this, 'pub_auth' ],
+        ] );
+        register_rest_route( self::REST_NS, '/publications', [
+			'methods' => 'POST',
+			'callback' => [ $this, 'pub_receive' ],
+			'permission_callback' => [ $this, 'pub_auth' ],
+		] );
 		register_rest_route( self::REST_NS, self::REST_BASE . '/status', [
 			'methods'             => 'GET',
 			'callback'            => [ $this, 'rest_status' ],
@@ -161,7 +182,7 @@ final class CiteKit_Extension {
 		}
 		if ( ! $ok ) {
 			set_transient( $fail_key, $fails + 1, self::FAIL_WINDOW );
-			return new WP_Error( 'citekit_invalid_key', 'This connection is not valid. Generate a new connection code in WordPress.', [ 'status' => 401 ] );
+			return new WP_Error( 'citekit_invalid_key', 'This connection is not valid. Generate a new WordPress connection key.', [ 'status' => 401 ] );
 		}
 
 		$user = get_userdata( (int) $rec['user_id'] );
@@ -210,7 +231,10 @@ final class CiteKit_Extension {
 		$this->maybe_create_tables();
 		$results = [];
 		foreach ( $items as $item ) {
-			$results[] = $this->process_item( is_array( $item ) ? $item : [] );
+			$this->import_warnings = [];
+			$result = $this->process_item( is_array( $item ) ? $item : [] );
+			if ( $this->import_warnings ) $result['warnings'] = array_values( array_unique( $this->import_warnings ) );
+			$results[] = $result;
 		}
 		return new WP_REST_Response( [ 'results' => $results ], 200 );
 	}
@@ -230,7 +254,8 @@ final class CiteKit_Extension {
 		$result   = CiteKit_Reference_Schema::normalize( $this->to_attrs( $incoming ), 'library' );
 		$ref      = $result['reference'];
 		$strong   = CiteKit_Reference_Schema::strong_identifiers( $ref );
-		$errors   = array_map( static fn( $e ) => $e['message'], $result['errors'] );
+		$errors   = array_merge( $this->import_errors, array_map( static fn( $e ) => $e['message'], $result['errors'] ) );
+		if ( $this->import_errors ) return [ 'id' => $id, 'status' => 'invalid', 'message' => implode( ' ', array_slice( $this->import_errors, 0, 3 ) ) ];
 
 		$link_to = isset( $item['link_to'] ) && is_string( $item['link_to'] ) ? trim( $item['link_to'] ) : '';
 		if ( $link_to !== '' && ( $row = $this->find_row( $link_to ) ) && ! $this->is_placeholder( $row ) ) {
@@ -288,73 +313,102 @@ final class CiteKit_Extension {
 		return [ 'id' => $id, 'status' => 'created', 'site_id' => $uuid ];
 	}
 
+	/** Map the protocol 1 canonical reference into the existing library schema. */
 	private function to_attrs( array $r ): array {
-		$s = static fn( $v, int $max ) => is_scalar( $v ) ? mb_substr( trim( (string) $v ), 0, $max ) : '';
-		$type = in_array( $r['type'] ?? '', self::TYPES, true ) ? $r['type'] : 'web';
-
-		$names = [];
-		$types = [];
-		foreach ( array_slice( is_array( $r['creators'] ?? null ) ? $r['creators'] : [], 0, 100 ) as $c ) {
-			if ( ! is_array( $c ) ) continue;
-			$kind   = in_array( $c['type'] ?? '', [ 'person', 'organization' ], true ) ? $c['type'] : '';
-			$family = $s( $c['family'] ?? '', 200 );
-			$given  = $s( $c['given'] ?? '', 200 );
-			$name   = $s( $c['name'] ?? '', 300 );
-			if ( $kind === 'person' && $family !== '' ) {
-				$display = $family . ( $given !== '' ? ', ' . $given : '' );
-			} else {
-				$display = $name !== '' ? $name : trim( $given . ' ' . $family );
-			}
-			if ( $display === '' ) continue;
-			$names[] = str_replace( ';', '\\;', $display );
-			$types[] = $kind;
-		}
-
-		$attrs = [
-			'type'      => $type,
-			'title'     => $s( $r['title'] ?? '', 1000 ),
-			'container' => $s( $r['container'] ?? '', 500 ),
-			'publisher' => $s( $r['publisher'] ?? '', 300 ),
-			'date'      => $s( $r['issued'] ?? '', 10 ),
-			'accessed'  => $s( $r['accessed'] ?? '', 10 ),
-			'volume'    => $s( $r['volume'] ?? '', 40 ),
-			'issue'     => $s( $r['issue'] ?? '', 40 ),
-			'pages'     => $s( $r['pages'] ?? '', 40 ),
-			'doi'       => $s( $r['doi'] ?? '', 255 ),
-			'pmid'      => $s( $r['pmid'] ?? '', 20 ),
-			'isbn'      => $s( $r['isbn'] ?? '', 20 ),
-			'issn'      => $s( $r['issn'] ?? '', 20 ),
-			'url'       => $s( $r['url'] ?? '', 2000 ),
-			'language'  => $s( $r['language'] ?? '', 20 ),
-		];
-		if ( $names ) {
-			$attrs['author'] = implode( '; ', $names );
-			if ( array_filter( $types ) ) $attrs['author_type'] = implode( ';', $types );
-		}
+		$this->import_warnings = [];
+		$this->import_errors = [];
 		$this->undeclared = [];
-		foreach ( $types as $i => $t ) {
-			if ( $t === '' ) $this->undeclared[ $i ] = str_replace( '\\;', ';', $names[ $i ] );
+		$s = static fn( $v, int $max ) => is_scalar( $v ) ? mb_substr( trim( (string) $v ), 0, $max ) : '';
+		$type = $s( $r['type'] ?? 'web', 32 );
+		if ( $type !== '' && ! isset( CiteKit_Reference_Schema::TYPE_TO_STORAGE[ $type ] ) && ! isset( CiteKit_Reference_Schema::STORAGE_TO_TYPE[ $type ] ) ) $this->import_errors[] = 'Unsupported reference type.';
+		// The library's normalizer handles storage aliases and rejects unknown types.
+		$attrs = [ 'type' => $type ];
+		$fields = [
+			'title' => 1000, 'container' => 500, 'publisher' => 500, 'place' => 255,
+			'issued' => 10, 'accessed' => 10, 'volume' => 50, 'issue' => 50, 'pages' => 50,
+			'edition' => 50, 'number' => 100, 'genre' => 160, 'version' => 100,
+			'doi' => 255, 'pmid' => 20, 'isbn' => 30, 'issn' => 20, 'url' => 2048,
+			'language' => 20, 'note' => 10000,
+		];
+		foreach ( $fields as $field => $max ) {
+			$value = $r[ $field ] ?? '';
+			if ( ! is_scalar( $value ) ) {
+				if ( $value !== null ) $this->import_warnings[] = 'Ignored non-text field: ' . $field . '.';
+				continue;
+			}
+			$value = trim( (string) $value );
+			if ( $value === '' ) continue;
+			if ( mb_strlen( $value ) > $max ) {
+				$this->import_warnings[] = 'Field exceeds the receiving library limit: ' . $field . '.';
+				// Never truncate an identifier or date into a different identifier/date.
+				if ( in_array( $field, [ 'doi', 'pmid', 'isbn', 'issn', 'issued', 'accessed', 'url' ], true ) ) {
+					$this->import_errors[] = 'Field is too long: ' . $field . '.';
+					continue;
+				}
+			}
+			$attrs[ $field === 'issued' ? 'date' : $field ] = $s( $value, $max );
 		}
-		return array_filter( $attrs, static fn( $v ) => $v !== '' );
+		foreach ( [ 'pmcid', 'arxiv', 'tags' ] as $field ) {
+			if ( ! empty( $r[ $field ] ) ) $this->import_warnings[] = 'Not imported by this protocol: ' . $field . '.';
+		}
+		$creators = is_array( $r['creators'] ?? null ) ? $r['creators'] : [];
+		if ( count( $creators ) > 100 ) $this->import_errors[] = 'Send at most 100 creators.';
+		foreach ( array_slice( $creators, 0, 100 ) as $c ) {
+			if ( ! is_array( $c ) ) continue;
+			$role = $s( $c['role'] ?? 'author', 32 ) ?: 'author';
+			$role = [ 'script-writer' => 'writer', 'screenwriter' => 'writer', 'artist' => 'performer' ][ $role ] ?? $role;
+			if ( ! in_array( $role, CiteKit_Reference_Schema::ROLES, true ) ) {
+				$this->import_errors[] = 'Unsupported creator role: ' . sanitize_text_field( $role ) . '.';
+				continue;
+			}
+			$kind = $s( $c['type'] ?? '', 32 );
+			$family = sanitize_text_field( $s( $c['family'] ?? '', 300 ) );
+			$given = sanitize_text_field( $s( $c['given'] ?? '', 300 ) );
+			$name = sanitize_text_field( $s( $c['name'] ?? '', 300 ) );
+			$suffix = sanitize_text_field( $s( $c['suffix'] ?? '', 300 ) );
+			if ( $kind === 'organization' ) {
+				$literal = $name !== '' ? $name : trim( $given . ' ' . $family );
+				if ( $literal === '' ) continue;
+				$entry = [ 'literal' => $literal ];
+			} elseif ( $family !== '' ) {
+				$entry = array_filter( [ 'family' => $family, 'given' => $given, 'suffix' => $suffix ], static fn( $v ) => $v !== '' );
+			} elseif ( $name !== '' ) {
+				// Preserve the older clients' undeclared name representation.
+				$entry = CiteKit_Reference_Schema::parse_contributors( $name )['names'][0] ?? [ 'literal' => $name ];
+				if ( $kind === '' && strpos( $name, ',' ) === false ) $this->undeclared[ $role ][ count( $attrs[ $role ] ?? [] ) ] = $name;
+				if ( $kind === 'person' && ! empty( $entry['literal'] ) ) {
+					$words = preg_split( '/\s+/', $entry['literal'] );
+					$entry = [ 'family' => array_pop( $words ), 'given' => implode( ' ', $words ) ];
+				}
+			} else {
+				continue;
+			}
+			$attrs[ $role ][] = $entry;
+		}
+		return $attrs;
 	}
 
 	private array $undeclared = [];
+	private array $import_warnings = [];
+	private array $import_errors = [];
 
 	private function storage_row( array $ref ): array {
-		$row      = CiteKit_Reference_Schema::to_storage( $ref );
+		$row = CiteKit_Reference_Schema::to_storage( $ref );
 		$creators = json_decode( (string) ( $row['creators'] ?? '' ), true );
 		if ( $this->undeclared && is_array( $creators ) ) {
-			$i = -1;
+			$indices = [];
 			foreach ( $creators as $k => $c ) {
-				if ( ( $c['role'] ?? '' ) !== 'author' ) continue;
-				$i++;
-				if ( isset( $this->undeclared[ $i ] ) && strpos( $this->undeclared[ $i ], ',' ) === false ) {
-					$creators[ $k ] = [ 'role' => 'author', 'name' => $this->undeclared[ $i ] ];
+				$role = $c['role'] ?? 'author';
+				$i = $indices[ $role ] ?? 0;
+				$indices[ $role ] = $i + 1;
+				if ( isset( $this->undeclared[ $role ][ $i ] ) ) {
+					$creators[ $k ] = [ 'role' => $role, 'name' => $this->undeclared[ $role ][ $i ] ];
 				}
 			}
 			$row['creators'] = (string) wp_json_encode( array_values( $creators ) );
 		}
 		$row['author'] = $this->fit( (string) ( $row['author'] ?? '' ), 255 );
+		$row['editor'] = $this->fit( (string) ( $row['editor'] ?? '' ), 500 );
 		return $row;
 	}
 
@@ -527,8 +581,8 @@ final class CiteKit_Extension {
 		$parent = current_user_can( 'manage_options' ) ? 'citekit-library' : 'profile.php';
 		add_submenu_page(
 			$parent,
-			'Browser extension – CiteKit',
-			$parent === 'profile.php' ? 'CiteKit extension' : 'Browser extension',
+			'Integrations - CiteKit',
+			$parent === 'profile.php' ? 'CiteKit Integrations' : 'Integrations',
 			self::capability(),
 			'citekit-browser-extension',
 			[ $this, 'render_page' ]
@@ -541,7 +595,7 @@ final class CiteKit_Extension {
 	}
 
 	public function handle_generate(): void {
-		if ( ! current_user_can( self::capability() ) ) wp_die( 'You can\'t connect a browser extension.' );
+		if ( ! current_user_can( self::capability() ) ) wp_die( 'You can\'t connect CiteKit integrations.' );
 		check_admin_referer( 'citekit_ext_generate' );
 		$label = sanitize_text_field( wp_unslash( $_POST['label'] ?? '' ) );
 		[ , $key ] = self::create_key( get_current_user_id(), $label );
@@ -552,7 +606,7 @@ final class CiteKit_Extension {
 	}
 
 	public function handle_revoke(): void {
-		if ( ! current_user_can( self::capability() ) ) wp_die( 'You can\'t manage browser extension connections.' );
+		if ( ! current_user_can( self::capability() ) ) wp_die( 'You can\'t manage CiteKit connections.' );
 		$key_id = sanitize_key( wp_unslash( $_POST['key_id'] ?? '' ) );
 		check_admin_referer( 'citekit_ext_revoke_' . $key_id );
 		$c = self::connections();
@@ -585,24 +639,57 @@ final class CiteKit_Extension {
 		?>
 		<div class="wrap citekit-ext">
 			<?php CiteKit_Manager::masthead(); ?>
-			<h1>Browser extension</h1>
-			<p class="citekit-ext-lead">The CiteKit browser extension saves sources while you research. Connect it to send references to this site, then cite them in posts with <code>[cite id="…"]</code>.</p>
+			<h1>Integrations</h1>
+			<p class="citekit-ext-lead">Extend your CiteKit workflow from research and writing to web publication.</p>
+			<div class="citekit-ext-integrations">
+				<section class="citekit-ext-card">
+					<div class="citekit-ext-card-heading">
+						<!-- Extension by boxicons. Source: https://www.svgrepo.com/svg/333938/extension/ . License: CC Attribution — https://www.svgrepo.com/page/licensing/#CC%20Attribution . Author/source: https://github.com/atisawd/boxicons . SVG Repo Mixer Tools. Adapted: standalone inline SVG, currentColor. -->
+						<svg class="citekit-ext-integration-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" focusable="false"><path d="M19 10V7c0-1.103-.897-2-2-2h-3c0-1.654-1.346-3-3-3S8 3.346 8 5H5c-1.103 0-2 .897-2 2v3.881l.659.239C4.461 11.41 5 12.166 5 13s-.539 1.59-1.341 1.88L3 15.119V19c0 1.103.897 2 2 2h3.881l.239-.659C9.41 19.539 10.166 19 11 19s1.59.539 1.88 1.341l.239.659H17c1.103 0 2-.897 2-2v-3c1.654 0 3-1.346 3-3s-1.346-3-3-3zm0 4h-2l-.003 5h-2.545c-.711-1.22-2.022-2-3.452-2s-2.741.78-3.452 2H5v-2.548C6.22 15.741 7 14.43 7 13s-.78-2.741-2-3.452V7h5V5a1 1 0 0 1 2 0v2h5v5h2a1 1 0 0 1 0 2z"/></svg>
+						<div><p class="citekit-ext-platform">Research</p><h2>CiteKit - Reference Manager</h2><p class="citekit-ext-description">Capture, organize and manage sources while browsing. Transfer references directly to your WordPress Reference Library.</p></div>
+					</div>
+					<div class="citekit-ext-links">
+						<a class="citekit-ext-external" href="https://addons.mozilla.org/en-US/firefox/addon/citekit-citation-generator/" target="_blank" rel="noopener noreferrer">Install for Firefox Browser <span class="dashicons dashicons-external" aria-hidden="true"></span><span class="screen-reader-text"> (opens in a new tab)</span></a>
+						<span class="citekit-ext-unavailable" role="link" aria-disabled="true">Install for Chrome Browser</span>
+					</div>
+					<p class="citekit-ext-note">Use a browser connection key to send references to WordPress. In the extension, open Settings → WordPress site.</p>
+				</section>
+				<section class="citekit-ext-card">
+					<div class="citekit-ext-card-heading">
+						<svg class="citekit-ext-integration-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M7 3h12l6 6v20H7zM19 3v6h6M11 14h10M11 19h10M11 24h7"/></svg>
+						<div><p class="citekit-ext-platform">Writing &amp; Publishing</p><h2>CiteKit Citations Bibliography WordPress Publisher</h2><p class="citekit-ext-description">Manage references, insert citations and generate bibliographies while writing. Submit referenced publications directly to WordPress from LibreOffice Writer or Google Docs.</p></div>
+					</div>
+					<div class="citekit-ext-links">
+						<a class="citekit-ext-external" href="https://workspace.google.com/marketplace/app/citekit/396195860061" target="_blank" rel="noopener noreferrer">Install for Google Docs <span class="dashicons dashicons-external" aria-hidden="true"></span><span class="screen-reader-text"> (opens in a new tab)</span></a>
+						<a class="citekit-ext-external" href="https://extensions.libreoffice.org/en/extensions/show/99928" target="_blank" rel="noopener noreferrer">Install for LibreOffice Writer <span class="dashicons dashicons-external" aria-hidden="true"></span><span class="screen-reader-text"> (opens in a new tab)</span></a>
+					</div>
+					<p class="citekit-ext-note">No key required for document writing. To publish from LibreOffice Writer or Google Docs to WordPress, use a CiteKit publishing key.</p>
+				</section>
+				<section class="citekit-ext-card citekit-ext-cloud">
+					<div class="citekit-ext-card-heading">
+						<svg class="citekit-ext-integration-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 25a7 7 0 1 1 .5-14 9 9 0 0 1 17.4 3A5.6 5.6 0 0 1 25 25Z"/></svg>
+						<div><p class="citekit-ext-platform">Workspace &amp; synchronization</p><h2>CiteKit Cloud</h2><p class="citekit-ext-description">Access and manage your reference libraries across browsers and word processors. Web Sync will connect your libraries to WordPress publishing sites.</p></div>
+					</div>
+					<div class="citekit-ext-links"><span class="citekit-ext-unavailable" role="link" aria-disabled="true">Open CiteKit Cloud</span></div>
+				</section>
+			</div>
+			<h2 class="citekit-ext-manage-heading">Manage connections</h2>
 
 			<?php if ( ! $https_ok ) : ?>
-				<div class="notice notice-error"><p><strong>This site doesn't use HTTPS.</strong> The extension only connects to sites served over HTTPS, so a connection code from this site won't be accepted.</p></div>
+				<div class="notice notice-error"><p><strong>This site doesn't use HTTPS.</strong> Use HTTPS for production integrations. Publishing keys require a secure connection.</p><p><?php echo CiteKit_AI_Help::link( 'https' ); ?></p></div>
 			<?php endif; ?>
 
 			<?php if ( isset( $_GET['revoked'] ) ) : ?>
-				<div class="notice notice-success is-dismissible"><p>Connection revoked. The extension using it can no longer send references.</p></div>
+				<div class="notice notice-success is-dismissible"><p>Connection revoked. All integrations using this key can no longer send references.</p></div>
 			<?php endif; ?>
 
 			<?php if ( $new_code !== '' ) : ?>
 				<div class="citekit-ext-code">
-					<h2>Your connection code</h2>
-					<p>Paste this into the extension: open CiteKit in the browser toolbar, choose Settings, then Connect. The code is shown only once. It works like a password for your account, so don't share it.</p>
-					<label for="citekit-ext-code" class="screen-reader-text">Connection code</label>
+					<h2>Your browser connection key</h2>
+					<p>Paste this into Firefox or Chrome to authorize reference transfers to this site. The key is shown only once. Treat it like a password and do not share it with other people.</p>
+					<label for="citekit-ext-code" class="screen-reader-text">WordPress connection key</label>
 					<textarea id="citekit-ext-code" readonly rows="3" onclick="this.select()"><?php echo esc_textarea( $new_code ); ?></textarea>
-					<p><button type="button" class="button button-primary" id="citekit-ext-copy">Copy code</button></p>
+					<p><button type="button" class="button button-primary" id="citekit-ext-copy">Copy key</button></p>
 				</div>
 				<script>
 				( function () {
@@ -612,26 +699,30 @@ final class CiteKit_Extension {
 						ta.select();
 						( navigator.clipboard ? navigator.clipboard.writeText( ta.value ) : Promise.reject() )
 							.catch( function () { document.execCommand( 'copy' ); } )
-							.then( function () { btn.textContent = 'Copied'; setTimeout( function () { btn.textContent = 'Copy code'; }, 1600 ); } );
+							.then( function () { btn.textContent = 'Copied'; setTimeout( function () { btn.textContent = 'Copy key'; }, 1600 ); } );
 					} );
 				} )();
 				</script>
 			<?php endif; ?>
 
-			<h2>Connect a browser</h2>
+			<div class="citekit-ext-connections-panel">
+			<h2>Browser extensions · Send references to WordPress</h2>
+			<p>Generate a browser connection key for Chrome or Firefox. Paste it into the extension under Settings → WordPress site to send saved references to this library. Use a separate key for each browser.</p>
+			<p class="description">This key only transfers references. CiteKit Cloud uses a separate workspace key. To submit a document, use the publishing section below.</p>
 			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="citekit-ext-form">
 				<input type="hidden" name="action" value="citekit_ext_generate">
 				<?php wp_nonce_field( 'citekit_ext_generate' ); ?>
-				<label for="citekit-ext-label">Name this connection</label>
-				<input type="text" id="citekit-ext-label" name="label" class="regular-text" maxlength="80" placeholder="For example: Chrome on my laptop">
-				<?php submit_button( 'Generate connection code', 'primary', 'submit', false ); ?>
-				<p class="description">Each browser gets its own code, so you can revoke one without disconnecting the others. References are added as <?php echo esc_html( wp_get_current_user()->display_name ); ?>.</p>
+				<label for="citekit-ext-label">Browser name</label>
+				<input type="text" id="citekit-ext-label" name="label" class="regular-text" maxlength="80" placeholder="e.g. Firefox Browser">
+				<?php submit_button( 'Generate browser key', 'primary', 'submit', false ); ?>
+				<p class="description">References are added as <?php echo esc_html( wp_get_current_user()->display_name ); ?>.</p>
 			</form>
 
-			<h2><?php echo $is_admin ? 'Connections' : 'Your connections'; ?></h2>
+			<h2><?php echo $is_admin ? 'Browser connections' : 'Your connections'; ?></h2>
 			<?php if ( ! $rows ) : ?>
-				<p>No browser is connected yet.</p>
+				<p>No integrations are connected yet.</p>
 			<?php else : ?>
+				<div class="citekit-ext-table-wrap">
 				<table class="widefat striped citekit-ext-table">
 					<thead><tr>
 						<th scope="col">Name</th>
@@ -648,7 +739,7 @@ final class CiteKit_Extension {
 							<td><?php echo $when( $c['created'] ); ?></td>
 							<td><?php echo $when( $c['last_used'] ); ?></td>
 							<td class="citekit-ext-actions">
-								<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" onsubmit="return confirm('Revoke this connection? The extension using it will need a new code.');">
+								<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" onsubmit="return confirm('Revoke this connection? Every integration using this key will need a new key.');">
 									<input type="hidden" name="action" value="citekit_ext_revoke">
 									<input type="hidden" name="key_id" value="<?php echo esc_attr( $key_id ); ?>">
 									<?php wp_nonce_field( 'citekit_ext_revoke_' . $key_id ); ?>
@@ -659,7 +750,10 @@ final class CiteKit_Extension {
 					<?php endforeach; ?>
 					</tbody>
 				</table>
+				</div>
 			<?php endif; ?>
+			</div>
+			<?php $this->pub_render_panel(); ?>
 		</div>
 		<style>
 			/* No max-width on the wrap itself — that used to shrink the masthead
@@ -672,12 +766,45 @@ final class CiteKit_Extension {
 				line-height: 1.55;
 				color: var(--ck-text-2);
 			}
-			.citekit-ext h2 { margin-top: 28px; }
-			.citekit-ext-code,
-			.citekit-ext-form,
-			.citekit-ext-table {
-				max-width: 900px;
-			}
+			.citekit-ext h2 { margin-top: 24px; }
+			.citekit-pub-panel { margin-top: 16px; }
+			.citekit-ext .citekit-ext-form .regular-text { width: min(70%, 680px); max-width: 680px; }
+			.citekit-ext .citekit-ext-card h2 { font-weight: 700; }
+			.citekit-ext-integrations { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; width: 100%; max-width: none; margin: 18px 0; }
+			.citekit-ext-card { box-sizing: border-box; min-width: 0; padding: 22px; background: var(--ck-surface, #fff); border: 1px solid var(--ck-border-2, #dcdcde); border-radius: var(--ck-radius-md, 6px); }
+			.citekit-ext-card .citekit-ext-platform { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--ck-text-2, #50575e); }
+			.citekit-ext-card h2 { margin: 0 0 6px; color: var(--ck-heading, #1d2327); font-size: 17px; line-height: 1.4; }
+			.citekit-ext-card li { margin-bottom: 8px; }
+			.citekit-ext-card-heading { display: flex; gap: 16px; align-items: flex-start; margin-bottom: 16px; }
+			.citekit-ext-card-heading > div { flex: 1; min-width: 0; }
+			.citekit-ext-description { margin: 0; color: var(--ck-text-2, #50575e); font-size: 14px; }
+			.citekit-ext-integration-icon { width: 38px; height: 38px; flex: 0 0 38px; color: var(--ck-heading, #1d2327); margin-top: 3px; }
+			.citekit-ext-publisher-icon { display: inline-flex; align-items: center; flex: 0 0 auto; color: var(--ck-heading, #1d2327); margin-top: 3px; }
+			.citekit-ext-publisher-icon svg { width: 30px; height: 34px; }
+			.citekit-ext-publisher-icon svg.citekit-ext-arrow { width: 18px; height: 18px; }
+			.citekit-ext-publisher-icon .dashicons { width: 32px; height: 32px; font-size: 32px; }
+			.citekit-ext-links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border-top: 1px solid var(--ck-border-2, #dcdcde); padding-top: 15px; }
+			.citekit-ext .citekit-ext-external, .citekit-ext .citekit-ext-unavailable { display: inline-flex; align-items: center; justify-content: center; gap: 8px; box-sizing: border-box; border: 1px solid transparent; border-radius: 999px; padding: 8px 22px; min-height: 36px; font-size: 13px; font-weight: 500; line-height: 1.4; text-decoration: none; max-width: 100%; }
+			.citekit-ext .citekit-ext-external, .citekit-ext .citekit-ext-external:visited { background: #111; color: #fff; border-color: #111; }
+			.citekit-ext .citekit-ext-external:hover { background: #333; color: #fff; border-color: #333; }
+			.citekit-ext a.citekit-ext-external, .citekit-ext a.citekit-ext-external:visited, .citekit-ext a.citekit-ext-external:hover, .citekit-ext a.citekit-ext-external:focus, .citekit-ext a.citekit-ext-external:active, .citekit-ext a.citekit-ext-external span { color: #fff !important; }
+            .citekit-ext .button-primary, .citekit-ext .button-primary:hover, .citekit-ext .button-primary:focus { color: #fff !important; }
+            .citekit-ext .citekit-ext-external:focus-visible { outline: 2px solid #2271b1; outline-offset: 3px; }
+			.citekit-ext-external .dashicons { width: 15px; height: 15px; font-size: 15px; }
+			.citekit-ext-unavailable { background: #e2e4e7; color: #50575e; cursor: default; }
+			.citekit-ext-note { margin: 12px 0 0; color: var(--ck-text-2, #50575e); font-size: 13px; }
+			.citekit-ext-setup { margin-top: 12px; color: var(--ck-text-2, #50575e); }
+			.citekit-ext-setup summary { cursor: pointer; font-weight: 600; }
+			.citekit-ext-cloud { background: #e9eaeb; border-color: #d0d2d5; color: #646970; }
+			.citekit-ext-cloud h2, .citekit-ext-cloud .citekit-ext-platform, .citekit-ext-cloud .citekit-ext-description, .citekit-ext-cloud .citekit-ext-integration-icon { color: #646970; }
+			.citekit-ext-cloud .citekit-ext-links { border-color: #d0d2d5; }
+			.citekit-ext-cloud .citekit-ext-unavailable { background: #d5d7da; color: #50575e; }
+			.citekit-ext-manage-heading { padding-top: 18px; border-top: 1px solid var(--ck-border-2, #dcdcde); }
+			.citekit-ext-code, .citekit-ext-form, .citekit-ext-table, .citekit-ext-connections-panel { box-sizing: border-box; width: 100%; max-width: none; }
+			.citekit-ext-connections-panel { background: var(--ck-surface, #fff); border: 1px solid var(--ck-border-2, #dcdcde); border-radius: var(--ck-radius-md, 6px); padding: 22px; }
+			.citekit-ext-connections-panel > h2:first-child { margin-top: 0; }
+			.citekit-ext-table-wrap { width: 100%; overflow-x: auto; }
+			@media (max-width: 782px) { .citekit-ext-card, .citekit-ext-connections-panel { padding: 16px; } .citekit-ext-card-heading { gap: 12px; } .citekit-ext-form .regular-text { width: 100%; margin-bottom: 8px; } }
 			.citekit-ext-code {
 				margin: 18px 0;
 				padding: 20px;

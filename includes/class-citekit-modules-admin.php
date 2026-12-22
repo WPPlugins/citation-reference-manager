@@ -124,7 +124,7 @@ final class CiteKit_Modules_Admin {
 				__( 'Complete toolkit', 'citation-reference-manager' ),
 				CiteKit_Modules::licensed()
 					? __( 'Everything CiteKit does: footnotes, tooltips, the Reference Library, citations, bibliographies, citation styles, the glossary and every Pro module.', 'citation-reference-manager' )
-					: __( 'Everything CiteKit does: footnotes, tooltips, the Reference Library, citations, bibliographies, citation styles, the glossary and the browser extension.', 'citation-reference-manager' ),
+					: __( 'Everything CiteKit does: footnotes, tooltips, the Reference Library, citations, bibliographies, citation styles, the glossary and integrations.', 'citation-reference-manager' ),
 			],
 		];
 		?>

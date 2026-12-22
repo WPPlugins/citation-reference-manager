@@ -1,10 +1,10 @@
 <?php
 
 /**
- * Plugin Name:       Reference Manager for WordPress with Footnotes, Citations, Bibliographies, Tooltips and Glossary
+ * Plugin Name:       Reference Manager with Footnotes, Citations, Bibliographies, Tooltips and Glossary
  * Plugin URI:        https://citekit.com
  * Description:       Manage references, sources, and glossary terms in one place, with inline citations, footnotes, tooltip notes, and auto-generated bibliographies (APA, MLA, Chicago, Harvard, IEEE, Vancouver, AMA, Nature, Web-Native).
- * Version:           4.7.0
+ * Version:           4.7.1
  * Author:            writerspress
  * Author URI:        https://profiles.wordpress.org/writerspress/
  * Requires at least: 6.3
@@ -40,7 +40,7 @@ if ( function_exists( 'crm_fs' ) ) {
                         'days'               => 14,
                         'is_require_payment' => true,
                     ),
-                    'has_affiliation'  => 'selected',
+                    'has_affiliation'  => 'all',
                     'menu'             => array(
                         'slug'        => 'citekit-library',
                         'first-path'  => 'admin.php?page=citekit-getting-started',
@@ -48,7 +48,7 @@ if ( function_exists( 'crm_fs' ) ) {
                         'contact'     => false,
                         'support'     => false,
                         'pricing'     => false,
-                        'affiliation' => false,
+                        'affiliation' => true,
                     ),
                     'is_live'          => true,
                 ) );
@@ -62,6 +62,7 @@ if ( function_exists( 'crm_fs' ) ) {
         add_filter( 'fs_show_customizer_upsell_citation-reference-manager', '__return_false' );
         add_filter( 'fs_show_deactivation_feedback_form_citation-reference-manager', '__return_false' );
         do_action( 'crm_fs_loaded' );
+        require_once __DIR__ . '/includes/ck-affiliate-program.php';
     }
     crm_fs()->add_action( 'after_uninstall', 'citekit_fs_uninstall_cleanup' );
     function citekit_fs_uninstall_cleanup() {
@@ -88,6 +89,19 @@ if ( function_exists( 'crm_fs' ) ) {
         }
         delete_option( 'citekit_ext_connections' );
         delete_option( 'citekit_ext_db_version' );
+        // Credentials and submission tracking never survive uninstall. Publications remain normal WordPress posts.
+        $wpdb->query( "DROP TABLE IF EXISTS `{$wpdb->prefix}citekit_pub_keys`" );
+        $wpdb->query( "DROP TABLE IF EXISTS `{$wpdb->prefix}citekit_pub_requests`" );
+        $wpdb->query( "DROP TABLE IF EXISTS `{$wpdb->prefix}citekit_pub_chunks`" );
+        wp_clear_scheduled_hook( 'citekit_pub_cleanup_chunks' );
+        delete_option( 'citekit_pub_db_version' );
+        delete_metadata(
+            'post',
+            0,
+            '_citekit_publication_request',
+            '',
+            true
+        );
         delete_metadata(
             'user',
             0,
@@ -144,6 +158,8 @@ if ( function_exists( 'crm_fs' ) ) {
         delete_option( 'citekit_compat_fnp' );
         delete_option( 'citekit_syntax_autoconvert' );
         delete_option( 'citekit_show_badge' );
+        delete_option( 'citekit_show_badge_link' );
+        delete_option( 'citekit_badge_affiliate_url' );
         delete_option( 'citekit_cite_tag_repair' );
         delete_option( 'citekit_cap_grandfathered' );
         delete_option( 'citekit_role_caps' );
@@ -180,6 +196,7 @@ if ( function_exists( 'crm_fs' ) ) {
     }
     add_filter( 'citekit_is_premium', 'citekit_license_active' );
     add_filter( 'citekit_sync_enabled', 'citekit_license_active' );
+    require_once __DIR__ . '/includes/class-citekit-ai-help.php';
     require_once __DIR__ . '/includes/trait-citekit-formatting.php';
     require_once __DIR__ . '/includes/class-citekit-modules.php';
     require_once __DIR__ . '/includes/class-citekit-roles.php';
@@ -282,6 +299,9 @@ if ( function_exists( 'crm_fs' ) ) {
 
         private array $citator_seen = [];
 
+        /** Render imported native-footnote citations within their existing note, not a nested marker. */
+        private bool $publisher_note_context = false;
+
         public static function instance() : self {
             if ( self::$instance === null ) {
                 self::$instance = new self();
@@ -312,7 +332,13 @@ if ( function_exists( 'crm_fs' ) ) {
             add_filter( 'the_content', [$this, 'merge_author_date_cites'], 99 );
             add_action( 'admin_init', [$this, 'redirect_disabled_pricing'] );
             add_action( 'admin_enqueue_scripts', [$this, 'enqueue_admin'] );
+            add_action( 'admin_enqueue_scripts', static function ( $hook ) {
+                if ( in_array( $hook, ['post.php', 'post-new.php'], true ) || strpos( $hook, 'citekit-' ) !== false ) {
+                    CiteKit_AI_Help::enqueue();
+                }
+            }, 5 );
             add_filter( 'admin_body_class', [$this, 'admin_body_class'] );
+            add_filter( 'admin_footer_text', [$this, 'filter_admin_footer_text'], 20 );
             register_activation_hook( __FILE__, [$this, 'activate'] );
             add_action( 'admin_init', ['CiteKit_Modules', 'maybe_migrate'], 1 );
             add_action( 'citekit_module_enabled', [$this, 'on_module_enabled'] );
@@ -659,7 +685,7 @@ if ( function_exists( 'crm_fs' ) ) {
 
         private const DB_VERSION = '4.5.0';
 
-        public const VERSION = '4.7.0';
+        public const VERSION = '4.7.1';
 
         public function activate() : void {
             CiteKit_Modules::on_activate( $this->has_existing_references() );
@@ -1472,6 +1498,43 @@ if ( function_exists( 'crm_fs' ) ) {
             return false;
         }
 
+        private function is_citekit_footer_screen() : bool {
+            $screen = ( function_exists( 'get_current_screen' ) ? get_current_screen() : null );
+            if ( !$screen ) {
+                return false;
+            }
+            $id = (string) $screen->id;
+            if ( self::is_citekit_screen( $id ) || self::is_getting_started_screen( $id ) ) {
+                return true;
+            }
+            $page = ( isset( $_GET['page'] ) ? sanitize_key( (string) $_GET['page'] ) : '' );
+            return in_array( $page, [
+                'citekit-library',
+                'citekit-getting-started',
+                'citekit-settings',
+                'citekit-glossary',
+                'citekit-browser-extension',
+                'citekit-web-sync',
+                'citekit-modules',
+                'citekit-upgrade',
+                'citekit-tags'
+            ], true );
+        }
+
+        public function filter_admin_footer_text( $footer_text ) {
+            if ( !$this->is_citekit_footer_screen() ) {
+                return $footer_text;
+            }
+            $review_url = 'https://wordpress.org/support/plugin/citation-reference-manager/reviews/#new-post';
+            $label = esc_attr__( 'Leave a 5-star rating', 'citation-reference-manager' );
+            $link = '<a href="' . esc_url( $review_url ) . '" title="' . $label . '" aria-label="' . $label . '" target="_blank" rel="noopener noreferrer" style="letter-spacing:1px;white-space:nowrap;text-decoration:none;"><span aria-hidden="true">★★★★★</span></a>';
+            return sprintf( 
+                /* translators: %s: clickable rating stars. */
+                esc_html__( 'Enjoying CiteKit? Rate it %s on WordPress.org to help more publishers discover it. Thank you for supporting CiteKit.', 'citation-reference-manager' ),
+                $link
+             );
+        }
+
         public function admin_body_class( $classes ) {
             $screen = ( function_exists( 'get_current_screen' ) ? get_current_screen() : null );
             if ( !$screen ) {
@@ -1492,6 +1555,15 @@ if ( function_exists( 'crm_fs' ) ) {
             $is_library = str_contains( $hook, 'citekit-library' ) && !$gs_at_top;
             $is_getting_started = str_contains( $hook, 'citekit-getting-started' ) || $gs_at_top;
             $is_settings = str_contains( $hook, 'citekit-settings' );
+            if ( $is_settings ) {
+                wp_enqueue_script(
+                    'citekit-affiliate-onboarding',
+                    $this->url . 'assets/js/affiliate-onboarding.js',
+                    [],
+                    filemtime( $this->dir . 'assets/js/affiliate-onboarding.js' ),
+                    true
+                );
+            }
             $is_editor = in_array( $hook, ['post.php', 'post-new.php'], true ) && self::editor_modules_on();
             $refs = CiteKit_Modules::on( 'references' );
             $is_citekit = self::is_citekit_screen( $hook );
@@ -1590,7 +1662,7 @@ if ( function_exists( 'crm_fs' ) ) {
                     true
                 );
                 wp_localize_script( 'citekit-add-source', 'citekitAddSource', $this->add_source_config() );
-                wp_add_inline_script( 'citekit-add-source', '( function () {' . '  document.addEventListener( "click", function ( e ) {' . '    var b = e.target.closest( "#ck-lib-add-source" ); if ( ! b ) return;' . '    e.preventDefault();' . '    if ( ! window.CiteKitAddSource ) return;' . '    window.CiteKitAddSource.open( {' . '      context: "library", title: "Add source to library",' . '      onSave: function ( f ) {' . '        window.CiteKitAddSource.saveToLibrary( f, function ( uuid, d ) { if ( uuid ) { location.reload(); return; } window.alert( ( d && d.data && d.data.message ) || "The reference could not be saved. Please try again." ); } );' . '      }' . '    } );' . '  } );' . '} )();', 'after' );
+                wp_add_inline_script( 'citekit-add-source', '( function () {' . '  document.addEventListener( "click", function ( e ) {' . '    var b = e.target.closest( "#ck-lib-add-source" ); if ( ! b ) return;' . '    e.preventDefault();' . '    if ( ! window.CiteKitAddSource ) return;' . '    window.CiteKitAddSource.open( {' . '      context: "library", title: "Add source to library",' . '      onSave: function ( f ) {' . '        window.CiteKitAddSource.saveToLibrary( f, function ( uuid, d ) { if ( uuid ) { location.reload(); return; } var msg = ( d && d.data && d.data.message ) || "The reference could not be saved. Please try again."; if ( window.CiteKitAIHelp ) window.CiteKitAIHelp.notice( msg, "library" ); else window.alert( msg ); } );' . '      }' . '    } );' . '  } );' . '} )();', 'after' );
                 if ( class_exists( 'CiteKit_Tags' ) ) {
                     wp_enqueue_script(
                         'citekit-tags',
@@ -2758,8 +2830,9 @@ if ( function_exists( 'crm_fs' ) ) {
                 );
             }
             if ( $refs ) {
+                // Keep the legacy URL reachable; Web Sync is presented under Integrations.
                 add_submenu_page(
-                    'citekit-library',
+                    '',
                     'Web Sync',
                     'Web Sync',
                     'manage_options',
@@ -2767,7 +2840,6 @@ if ( function_exists( 'crm_fs' ) ) {
                     [$this, 'render_premium_locked_sync']
                 );
             }
-            add_action( 'admin_head', [$this, 'premium_menu_styles'] );
         }
 
         public function order_library_menu() : void {
@@ -2818,34 +2890,17 @@ if ( function_exists( 'crm_fs' ) ) {
             return function_exists( 'crm_fs' ) && (bool) crm_fs()->can_use_premium_code__premium_only();
         }
 
-        public function premium_menu_styles() : void {
-            ?>
-		<style>
-			#adminmenu a[href*="page=citekit-web-sync"] {
-				opacity: .5;
-				pointer-events: none;
-			}
-			#adminmenu a[href*="page=citekit-web-sync"]::after {
-				content: "\f469"; /* dashicons-clock */
-				font-family: dashicons;
-				font-size: 13px;
-				line-height: 1;
-				margin-left: 6px;
-				vertical-align: text-bottom;
-				opacity: .85;
-			}
-		</style>
-		<?php 
-        }
-
         public function render_premium_locked_sync() : void {
+            if ( !current_user_can( 'manage_options' ) ) {
+                return;
+            }
             ?>
 		<div class="wrap">
 			<h1 style="display:flex;align-items:center;gap:10px;">Web Sync <span class="dashicons dashicons-clock" style="color:#9aa0a6;font-size:22px;width:22px;height:22px;"></span></h1>
 			<div style="max-width:640px;margin-top:16px;padding:24px;border:1px solid #dcdcde;border-radius:8px;background:#fff;opacity:.7;">
 				<span style="display:inline-block;font-size:11px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:#646970;background:#f0f0f1;border:1px solid #dcdcde;border-radius:999px;padding:3px 11px;margin:0 0 14px;">Coming soon</span>
 				<p style="font-size:14px;color:#3c434a;margin:0 0 8px;">Sync your references to CiteKit Web so a single edit updates every citation across your connected sites.</p>
-				<p style="font-size:13px;color:#646970;margin:0;">Web Sync isn&rsquo;t available yet — it&rsquo;s in active development and will light up here once it ships.</p>
+				<p style="font-size:13px;color:#646970;margin:0;">Web Sync is in active development and will be available through CiteKit Cloud in Integrations.</p>
 			</div>
 		</div>
 		<?php 
@@ -2877,12 +2932,18 @@ if ( function_exists( 'crm_fs' ) ) {
                 },
                 'default'           => '1',
             ] );
-            register_setting( 'citekit_settings', 'citekit_show_badge', [
+            // The old logo preference did not grant consent to an external link.
+            register_setting( 'citekit_settings', 'citekit_show_badge_link', [
                 'type'              => 'string',
-                'sanitize_callback' => function ( $val ) {
-                    return ( $val ? '1' : '0' );
+                'sanitize_callback' => static function ( $val ) {
+                    return ( '1' === $val ? '1' : '0' );
                 },
                 'default'           => $this->badge_default(),
+            ] );
+            register_setting( 'citekit_settings', 'citekit_badge_affiliate_url', [
+                'type'              => 'string',
+                'sanitize_callback' => [$this, 'sanitize_badge_affiliate_url'],
+                'default'           => '',
             ] );
             foreach ( ['citekit_compat_efn', 'citekit_compat_fme', 'citekit_compat_fnp'] as $ck_opt ) {
                 register_setting( 'citekit_settings', $ck_opt, [
@@ -3004,15 +3065,16 @@ if ( function_exists( 'crm_fs' ) ) {
             }
             ?>
                     <nav aria-label="Settings instructions"><div class="ck-guide-label">Configure each section</div><ol class="ck-guide-list">
+                            <li data-guide-target="ck-settings-attribution"><details><summary>Powered by CiteKit</summary><p>optionally show a linked badge and add your affiliate link to earn commissions.</p><a class="ck-guide-jump" href="#ck-settings-attribution">Go to settings</a></details></li>
                             <?php 
             if ( $guide_refs ) {
                 ?>
-                                <li data-guide-target="ck-settings-bibliography"><details><summary>Bibliography</summary><p>choose a built-in citation style or connect and use Browse styles. Check the current style preview. Leave the heading blank to use the style default; choose whether lists start open or closed and whether to display the CiteKit badge.</p><a class="ck-guide-jump" href="#ck-settings-bibliography">Go to settings</a></details></li>
+                                <li data-guide-target="ck-settings-bibliography"><details><summary>Bibliography</summary><p>choose a built-in citation style or connect and use Browse styles. Check the current style preview. Leave the heading blank to use the style default; choose whether lists start open or closed.</p><a class="ck-guide-jump" href="#ck-settings-bibliography">Go to settings</a></details></li>
                                 <li data-guide-target="citekit-more-styles"><details><summary>Extended citation styles</summary><p>after connecting, use Advanced citation settings to choose the style language, manage supported custom CSL files, check usage and reconnect or disconnect.</p><a class="ck-guide-jump" href="#citekit-more-styles">Go to settings</a></details></li>
                             <?php 
             } else {
                 ?>
-                                <li data-guide-target="ck-settings-bibliography"><details><summary>Footnotes</summary><p>choose whether footnote lists start open or closed and whether to display the CiteKit badge.</p><a class="ck-guide-jump" href="#ck-settings-bibliography">Go to settings</a></details></li>
+                                <li data-guide-target="ck-settings-bibliography"><details><summary>Footnotes</summary><p>choose whether footnote lists start open or closed.</p><a class="ck-guide-jump" href="#ck-settings-bibliography">Go to settings</a></details></li>
                             <?php 
             }
             ?>
@@ -3073,6 +3135,131 @@ if ( function_exists( 'crm_fs' ) ) {
             $ck_refs = CiteKit_Modules::on( 'references' );
             ?>
 				<div class="ck-settings-grid">
+                    <div class="ck-settings-card ck-badge-settings" id="ck-settings-attribution">
+                        <div class="ck-settings-card-header">
+                            <div class="ck-settings-card-title"><?php 
+            esc_html_e( 'Powered by CiteKit', 'citation-reference-manager' );
+            ?></div>
+                            <div class="ck-settings-card-desc"><?php 
+            esc_html_e( 'Choose whether to display a text badge on your published content.', 'citation-reference-manager' );
+            ?></div>
+                        </div>
+                        <div class="ck-settings-card-body">
+                            <div class="ck-setting-row">
+                                <div class="ck-setting-control">
+                                    <input type="hidden" name="citekit_show_badge_link" value="0">
+                                    <label class="ck-check">
+                                        <input type="checkbox" id="citekit_show_badge_link" name="citekit_show_badge_link" value="1" <?php 
+            checked( '1', get_option( 'citekit_show_badge_link', $this->badge_default() ) );
+            ?>>
+                                        <?php 
+            echo esc_html( ( $ck_refs ? __( '1. Enable the CiteKit badge below bibliographies and footnotes', 'citation-reference-manager' ) : __( '1. Enable the CiteKit badge below footnotes', 'citation-reference-manager' ) ) );
+            ?>
+                                    </label>
+                                    <p class="ck-setting-hint"><?php 
+            echo esc_html( ( $ck_refs ? __( 'Displays “Bibliography generated by CiteKit” below your bibliography. Optional; your citations work without it.', 'citation-reference-manager' ) : __( 'Displays “Footnotes generated by CiteKit” below your footnotes. Optional; your footnotes work without it.', 'citation-reference-manager' ) ) );
+            ?></p>
+                                    <div class="ck-badge-affiliate">
+                                        <label class="ck-setting-label" for="citekit_badge_affiliate_url"><?php 
+            esc_html_e( 'Affiliate User ID (optional)', 'citation-reference-manager' );
+            ?></label>
+                                        <p class="ck-setting-hint ck-setting-hint--first"><strong><?php 
+            esc_html_e( 'Earn when you promote CiteKit to your readers.', 'citation-reference-manager' );
+            ?></strong></p>
+                                        <?php 
+            $ck_affiliate_join = ( function_exists( 'crm_fs' ) && crm_fs()->has_affiliate_program() && !crm_fs()->is_activation_mode() ? crm_fs()->_get_admin_page_url( 'affiliation' ) : '' );
+            ?>
+<div class="ck-affiliate-flow" data-ck-affiliate-flow data-checkbox="citekit_show_badge_link" data-input="citekit_badge_affiliate_url" data-saved-enabled="<?php 
+            echo ( '1' === get_option( 'citekit_show_badge_link', $this->badge_default() ) ? '1' : '0' );
+            ?>" data-saved-url="<?php 
+            echo esc_attr( self::badge_affiliate_user_id( get_option( 'citekit_badge_affiliate_url', '' ) ) );
+            ?>" data-redirect="https://citekit.com/recommend/bibliography-generator/" data-direct="<?php 
+            echo esc_url( add_query_arg( [
+                'utm_source' => 'citekit-badge',
+                'utm_medium' => 'referral',
+            ], 'https://citekit.com/' ) );
+            ?>" data-off="<?php 
+            esc_attr_e( 'Badge is off. No public link will appear.', 'citation-reference-manager' );
+            ?>" data-on="<?php 
+            esc_attr_e( 'Badge is on in this preview. Save settings to apply.', 'citation-reference-manager' );
+            ?>" data-invalid="<?php 
+            esc_attr_e( 'Enter a valid numeric User ID (not your Affiliate ID).', 'citation-reference-manager' );
+            ?>" data-basic="<?php 
+            esc_attr_e( 'Direct CiteKit link — no affiliate commissions.', 'citation-reference-manager' );
+            ?>" data-draft="<?php 
+            esc_attr_e( 'User ID entered. Enable the badge and save settings to apply.', 'citation-reference-manager' );
+            ?>" data-saved="<?php 
+            esc_attr_e( 'Saved User ID is ready to test.', 'citation-reference-manager' );
+            ?>">
+    <p class="ck-affiliate-steps"><strong>2.</strong> <?php 
+            esc_html_e( 'Join the affiliate program, then enter the User ID associated with your approved account. No account is required to display the badge.', 'citation-reference-manager' );
+            ?></p>
+    <?php 
+            if ( $ck_affiliate_join ) {
+                ?>
+    <p class="ck-affiliate-actions"><a class="button button-secondary" href="<?php 
+                echo esc_url( $ck_affiliate_join );
+                ?>" target="_blank" rel="noopener noreferrer"><?php 
+                esc_html_e( 'Open Affiliate Program', 'citation-reference-manager' );
+                ?> &rarr;</a></p>
+    <?php 
+            } else {
+                ?>
+    <p class="ck-affiliate-small"><?php 
+                esc_html_e( 'The affiliate application is unavailable. Complete plugin setup and check the Affiliate Program menu.', 'citation-reference-manager' );
+                ?></p>
+    <?php 
+            }
+            ?>
+    <p class="ck-affiliate-small"><?php 
+            esc_html_e( 'After approval, open Affiliate Program to retrieve your User ID. Review the ID below and save your settings.', 'citation-reference-manager' );
+            ?></p>
+
+                                        <input type="text" name="citekit_badge_affiliate_url" id="citekit_badge_affiliate_url" class="ck-settings-input" value="<?php 
+            echo esc_attr( apply_filters( 'ck_rm_partner_prefill', self::badge_affiliate_user_id( get_option( 'citekit_badge_affiliate_url', '' ) ) ) );
+            ?>" placeholder="Enter your User ID" inputmode="numeric" pattern="[1-9][0-9]{0,19}" maxlength="20" autocomplete="off" aria-describedby="ck-badge-affiliate-hint">
+                                        <p id="ck-badge-affiliate-hint" class="ck-setting-hint"><?php 
+            esc_html_e( 'Enter your numeric User ID. Leave blank to link directly to CiteKit. Only used when the badge is enabled.', 'citation-reference-manager' );
+            ?></p>
+                                        <?php 
+            settings_errors( 'citekit_badge_affiliate_url' );
+            ?>
+<div class="ck-affiliate-preview" aria-label="<?php 
+            esc_attr_e( 'Live attribution preview', 'citation-reference-manager' );
+            ?>">
+    <strong>3. <?php 
+            esc_html_e( 'Preview and save', 'citation-reference-manager' );
+            ?></strong>
+    <div class="ck-affiliate-example ck-affiliate-rm"><div class="ck-affiliate-example-body"><strong><?php 
+            echo esc_html( ( $ck_refs ? __( 'References', 'citation-reference-manager' ) : __( 'Footnotes', 'citation-reference-manager' ) ) );
+            ?></strong><p><?php 
+            echo esc_html( ( $ck_refs ? __( '1. Author, A. (2026). Example publication.', 'citation-reference-manager' ) : __( '1. An example explanatory footnote.', 'citation-reference-manager' ) ) );
+            ?></p></div><div class="ck-affiliate-example-credit" data-ck-preview-credit hidden><span><?php 
+            echo esc_html( ( $ck_refs ? __( 'Bibliography generated by CiteKit', 'citation-reference-manager' ) : __( 'Footnotes generated by CiteKit', 'citation-reference-manager' ) ) );
+            ?></span></div></div>
+    <p data-ck-preview-state class="ck-affiliate-small" role="status"></p>
+    <p data-ck-link-state class="ck-affiliate-small"></p>
+    <p class="ck-affiliate-actions"><a data-ck-test class="button button-secondary" target="_blank" rel="noopener" aria-disabled="true"><?php 
+            esc_html_e( 'Test link', 'citation-reference-manager' );
+            ?></a><button class="button button-primary" type="submit"><?php 
+            esc_html_e( 'Save settings', 'citation-reference-manager' );
+            ?></button></p>
+    <p class="ck-affiliate-small"><?php 
+            esc_html_e( 'Testing opens your recommendation link in a new tab, even before saving. It does not verify approval, commission eligibility or a completed sale.', 'citation-reference-manager' );
+            ?></p>
+    <noscript><p><?php 
+            esc_html_e( 'Enable JavaScript to preview and test links before saving.', 'citation-reference-manager' );
+            ?></p></noscript>
+</div>
+</div>
+                                        <p class="ck-setting-hint"><?php 
+            esc_html_e( 'If you use an affiliate link, clearly disclose your commission relationship to readers near the badge where required.', 'citation-reference-manager' );
+            ?></p>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
 					<div class="ck-settings-card" id="ck-settings-bibliography">
 						<div class="ck-settings-card-header">
 							<?php 
@@ -3192,20 +3379,7 @@ if ( function_exists( 'crm_fs' ) ) {
             ?> Change it for one list with <code>[footnotes open="0"]</code>.</p>
 								</div>
 							</div>
-							<div class="ck-setting-row">
-								<label class="ck-setting-label">CiteKit badge</label>
-								<div class="ck-setting-control">
-									<label class="ck-check">
-										<input type="checkbox" name="citekit_show_badge" value="1"
-											<?php 
-            checked( '1', get_option( 'citekit_show_badge', $this->badge_default() ) );
-            ?>>
-										<?php 
-            echo ( $ck_refs ? 'Show the CiteKit logo under bibliographies and footnotes' : 'Show the CiteKit logo under footnotes' );
-            ?>
-									</label>
-								</div>
-							</div>
+
 						</div>
 					</div>
 				</div>
@@ -3455,6 +3629,15 @@ if ( function_exists( 'crm_fs' ) ) {
                     'desc'  => 'Use CiteKit on all posts, pages, and custom post types, and apply a custom-built citation style per post.',
                     'url'   => admin_url( 'admin.php?page=citekit-settings' ),
                     'icon'  => 'dashicons-admin-post',
+                ],
+                [
+                    'group' => 'Publishing',
+                ],
+                [
+                    'title' => 'Publish to enabled custom post types',
+                    'desc'  => 'Submit referenced publications from Google Docs to enabled custom post types, subject to your publishing key permissions and WordPress user capabilities.',
+                    'url'   => admin_url( 'admin.php?page=citekit-browser-extension' ),
+                    'icon'  => 'dashicons-upload',
                 ],
                 [
                     'group' => 'SEO',
@@ -4729,6 +4912,9 @@ if ( function_exists( 'crm_fs' ) ) {
                 return null;
             }
             if ( $c['note'] ) {
+                if ( $this->publisher_note_context ) {
+                    return $c['html'];
+                }
                 $this->footnotes[$pid][] = $c['html'];
                 return $this->fn_marker(
                     $pid,
@@ -4785,6 +4971,9 @@ if ( function_exists( 'crm_fs' ) ) {
             }
             $pieces[] = $last;
             $note = implode( ' ', $pieces );
+            if ( $this->publisher_note_context ) {
+                return $note;
+            }
             if ( !isset( $this->footnotes[$post_id] ) ) {
                 $this->footnotes[$post_id] = [];
             }
@@ -5067,6 +5256,22 @@ if ( function_exists( 'crm_fs' ) ) {
                     'fnref-' . $p . $n . '-' . $k
                 );
             }
+            // Only expand the exact citation syntax emitted by Publisher inside a native note.
+            // Do not execute arbitrary nested shortcodes from imported document text.
+            if ( ($atts['publisher'] ?? '') === '1' ) {
+                $previous = $this->publisher_note_context;
+                $this->publisher_note_context = true;
+                try {
+                    $content = preg_replace_callback( '/\\[cite id="([A-Za-z0-9][A-Za-z0-9._:-]{0,127})"(?: also="([A-Za-z0-9._:,-]{1,4000})")?\\]/', function ( $m ) {
+                        return $this->sc_cite( [
+                            'id'   => $m[1],
+                            'also' => $m[2] ?? '',
+                        ] );
+                    }, (string) $content );
+                } finally {
+                    $this->publisher_note_context = $previous;
+                }
+            }
             $text = trim( wp_kses_post( (string) $content ) );
             if ( $text === '' ) {
                 return '';
@@ -5099,7 +5304,7 @@ if ( function_exists( 'crm_fs' ) ) {
                 $back = ( $backlinks ? ' <a href="#fnref-' . $prefix . $n . '" class="ck-footnote-back" aria-label="' . esc_attr( sprintf( __( 'Back to footnote %d in the text', 'citation-reference-manager' ), $n ) ) . '">&#8617;</a>' : '' );
                 $list .= ( $backlinks ? '<li id="fn-' . $prefix . $n . '" class="ck-footnotes__item" tabindex="-1">' . $text . $back . '</li>' : '<li class="ck-footnotes__item">' . $text . '</li>' );
             }
-            return '<section class="ck-bibliography ck-footnotes-section" aria-label="' . esc_attr( $label ) . '">' . '<details class="ck-bibliography__details"' . (( $open ? ' open' : '' )) . '>' . '<summary class="ck-bibliography__summary">' . '<span class="ck-bibliography__title">' . '<span class="ck-bibliography__count">' . esc_html( $count ) . '</span> ' . '<span class="ck-bibliography__label">' . esc_html( $label ) . '</span>' . '</span>' . $caret . '</summary>' . '<div class="ck-bibliography__content">' . '<ol class="ck-footnotes">' . $list . '</ol>' . $this->bibliography_footer() . '</div></details></section>';
+            return '<section class="ck-bibliography ck-footnotes-section" aria-label="' . esc_attr( $label ) . '">' . '<details class="ck-bibliography__details"' . (( $open ? ' open' : '' )) . '>' . '<summary class="ck-bibliography__summary">' . '<span class="ck-bibliography__title">' . '<span class="ck-bibliography__count">' . esc_html( $count ) . '</span> ' . '<span class="ck-bibliography__label">' . esc_html( $label ) . '</span>' . '</span>' . $caret . '</summary>' . '<div class="ck-bibliography__content">' . '<ol class="ck-footnotes">' . $list . '</ol>' . $this->bibliography_footer( true ) . '</div></details></section>';
         }
 
         public function sc_footnotes( $atts, ?string $content = null ) : string {
@@ -5624,16 +5829,47 @@ if ( function_exists( 'crm_fs' ) ) {
         }
 
         public function badge_default() : string {
-            return '1';
+            return '0';
         }
 
-        private function bibliography_footer() : string {
-            if ( '1' !== get_option( 'citekit_show_badge', $this->badge_default() ) ) {
+        /** Read a numeric User ID, or extract the User ID from a previously saved referral. */
+        private static function badge_affiliate_user_id( $value ) : string {
+            if ( !is_string( $value ) ) {
                 return '';
             }
-            $src = plugins_url( 'assets/img/citekit-badge.svg', __FILE__ );
-            $alt = 'CiteKit';
-            return '<div class="ck-bibliography__footer">' . '<span class="ck-bibliography__logo" title="' . esc_attr( $alt ) . '">' . '<img class="ck-bibliography__logo-img" src="' . esc_url( $src ) . '" alt="' . esc_attr( $alt ) . '" width="18" height="18"' . ' style="width:17.6px!important;height:17.6px!important;min-width:0!important;max-width:17.6px!important;max-height:17.6px!important" loading="lazy" decoding="async">' . '</span></div>';
+            $value = trim( $value );
+            if ( preg_match( '~^[1-9][0-9]{0,19}$~D', $value ) ) {
+                return $value;
+            }
+            if ( preg_match( '~^(?:https://r\\.freemius\\.com/)?[1-9][0-9]{0,19}/([1-9][0-9]{0,19})/?(?:[?#][^\\x00-\\x20\\x7f]*)?$~D', $value, $matches ) ) {
+                return $matches[1];
+            }
+            return '';
+        }
+
+        public function sanitize_badge_affiliate_url( $value ) : string {
+            if ( is_string( $value ) && trim( $value ) === '' ) {
+                return '';
+            }
+            if ( !is_string( $value ) || !preg_match( '~^[1-9][0-9]{0,19}$~D', trim( $value ) ) ) {
+                add_settings_error( 'citekit_badge_affiliate_url', 'citekit_invalid_affiliate_url', __( 'Enter your numeric User ID, not your Affiliate ID. The previous User ID was retained.', 'citation-reference-manager' ) . ' ' . CiteKit_AI_Help::link( 'affiliate' ) );
+                return self::badge_affiliate_user_id( get_option( 'citekit_badge_affiliate_url', '' ) );
+            }
+            return trim( $value );
+        }
+
+        private function bibliography_footer( bool $footnotes = false ) : string {
+            if ( '1' !== get_option( 'citekit_show_badge_link', $this->badge_default() ) ) {
+                return '';
+            }
+            $affiliate = self::badge_affiliate_user_id( get_option( 'citekit_badge_affiliate_url', '' ) );
+            $url = ( $affiliate !== '' ? 'https://citekit.com/recommend/bibliography-generator/' . $affiliate . '/' : add_query_arg( [
+                'utm_source' => 'citekit-badge',
+                'utm_medium' => 'referral',
+            ], 'https://citekit.com/' ) );
+            $label = ( $footnotes ? __( 'Footnotes generated by CiteKit', 'citation-reference-manager' ) : __( 'Bibliography generated by CiteKit', 'citation-reference-manager' ) );
+            $rel = ( $affiliate !== '' ? 'sponsored nofollow' : 'nofollow' );
+            return '<div class="ck-bibliography__footer"><a class="ck-bibliography__credit" href="' . esc_url( $url ) . '" rel="' . esc_attr( $rel ) . '">' . esc_html( $label ) . '</a></div>';
         }
 
         public static function strip_code_regions( string $html ) : string {
@@ -6253,7 +6489,7 @@ if ( function_exists( 'crm_fs' ) ) {
             $notice = get_transient( 'citekit_box_notice_' . get_current_user_id() );
             if ( $notice ) {
                 delete_transient( 'citekit_box_notice_' . get_current_user_id() );
-                echo '<div class="ck-cb-message">' . $this->citebox_icon( 'alert' ) . '<div>' . esc_html( (string) $notice ) . '</div></div>';
+                echo '<div class="ck-cb-message">' . $this->citebox_icon( 'alert' ) . '<div>' . esc_html( (string) $notice ) . '<p>' . CiteKit_AI_Help::link( 'citebox', (string) $notice ) . '</p></div></div>';
             }
             if ( !$ids ) {
                 echo '<p class="ck-cb-empty">' . esc_html__( 'No citations in this post yet. Add a [cite] shortcode and save, and its details can be filled in here.', 'citation-reference-manager' ) . '</p>';

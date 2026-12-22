@@ -1075,7 +1075,7 @@ JS;
 				</div>
 			<?php endif; ?>
 			<?php if ( is_array( $notice ) ) : ?>
-				<div class="notice notice-<?php echo esc_attr( $notice['type'] === 'success' ? 'success' : 'error' ); ?> inline"><p><?php echo esc_html( $notice['message'] ); ?></p></div>
+				<div class="notice notice-<?php echo esc_attr( $notice['type'] === 'success' ? 'success' : 'error' ); ?> inline"><p><?php echo esc_html( $notice['message'] ); ?></p><?php if ( $notice['type'] !== 'success' ) : ?><p><?php echo CiteKit_AI_Help::link( 'style' ); ?></p><?php endif; ?></div>
 			<?php endif; ?>
 
 			<?php if ( empty( $conn['key'] ) ) : ?>

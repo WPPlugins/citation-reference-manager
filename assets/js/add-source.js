@@ -766,6 +766,7 @@
 		if ( ! s ) return;
 		s.textContent = msg || '';
 		s.className = 'ck-as-status' + ( isErr ? ' is-err' : '' ) + ( msg ? ' show' : '' );
+		if ( isErr && msg && window.CiteKitAIHelp ) window.CiteKitAIHelp.append( s, 'lookup', msg );
 	}
 
 	function activateTab( name ) {

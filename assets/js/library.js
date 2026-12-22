@@ -1,3 +1,4 @@
+function ckLibraryError( message ) { if ( window.CiteKitAIHelp ) window.CiteKitAIHelp.notice( message, "library" ); else window.alert( message ); }
 
 (function ( $ ) {
 
@@ -122,7 +123,7 @@
 			}
 			applyFilters();
 			if ( window.ckUpdateCards ) window.ckUpdateCards();
-			if ( failed ) alert( failed + ( failed === 1 ? ' link was' : ' links were' ) + ' checked, but the result could not be saved. Run Check links again to retry.' );
+			if ( failed ) ckLibraryError( failed + ( failed === 1 ? ' link was' : ' links were' ) + ' checked, but the result could not be saved. Run Check links again to retry.' );
 		}
 		label( 'Checking…', true );
 
@@ -159,7 +160,7 @@
 
 		$.post( citekitAjax.ajax_url, { action: 'citekit_recalculate_counts', nonce: citekitAjax.nonce } )
 		.done( function ( resp ) {
-			if ( ! resp.success ) { alert( 'Recalculation failed.' ); return; }
+			if ( ! resp.success ) { ckLibraryError( 'Recalculation failed.' ); return; }
 
 			var counts = resp.data.counts;
 
@@ -187,7 +188,7 @@
 			var remaining = $( '#ckBody .ck-li' ).length;
 			$( '#ckFooterCount' ).text( 'Showing ' + remaining + ' reference' + ( remaining === 1 ? '' : 's' ) );
 		} )
-		.fail( function () { alert( 'Request failed.' ); } )
+		.fail( function () { ckLibraryError( 'Request failed.' ); } )
 		.always( function () {
 			$btn.prop( 'disabled', false ).html(
 				'<svg width="12" height="12" viewBox="0 0 16 16" fill="none"><path d="M13 3a6 6 0 0 0-10.4 3M3 13a6 6 0 0 0 10.4-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M13 1v2H11M3 15v-2h2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg> Recalculate counts'
@@ -255,14 +256,14 @@
 		$btn.prop( 'disabled', true );
 		$.post( citekitAjax.ajax_url, { action: 'citekit_cleanup_unused', nonce: citekitAjax.nonce } )
 		.done( function ( resp ) {
-			if ( ! resp.success ) { alert( 'Could not clean up the library.' ); return; }
+			if ( ! resp.success ) { ckLibraryError( 'Could not clean up the library.' ); return; }
 			var gone = {};
 			$.each( resp.data.removed || [], function ( i, u ) { gone[ u ] = true; } );
 			$( '#ckBody .ck-li' ).each( function () { if ( gone[ $( this ).attr( 'data-uuid' ) ] ) $( this ).remove(); } );
 			if ( ! $( '#ckBody .ck-li.is-on' ).length && window.ckPanel ) window.ckPanel.clear();
 			if ( window.ckUpdateCards ) window.ckUpdateCards();
 		} )
-		.fail( function () { alert( 'Request failed.' ); } )
+		.fail( function () { ckLibraryError( 'Request failed.' ); } )
 		.always( function () { $btn.prop( 'disabled', false ); } );
 	} );
 	$( document ).on( 'click', '#ckShowAll', function () { applyCardFilter( $( '.ck-sg[data-filter=""]' ) ); } );
@@ -683,6 +684,7 @@
 		var $r = $detail.find( '.ck-dp-res' );
 		clearTimeout( resTimer );
 		$r.attr( 'class', 'ck-dp-res is-' + tone ).html( html ).prop( 'hidden', false );
+		if ( tone === 'bad' && window.CiteKitAIHelp ) window.CiteKitAIHelp.append( $r[0], 'library', $r.text() );
 		if ( ! keep ) { resTimer = setTimeout( function () { $r.prop( 'hidden', true ); }, 6000 ); }
 	}
 

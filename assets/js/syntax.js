@@ -289,7 +289,7 @@
 			var msg = left.length === 1
 				? sprintf( __( 'CiteKit left a command as typed. %s', 'citation-reference-manager' ), lines )
 				: sprintf( __( 'CiteKit left %1$d commands as typed. %2$s', 'citation-reference-manager' ), left.length, lines );
-			notices.createNotice( 'warning', msg, { id: 'citekit-syntax', isDismissible: true, type: quiet ? 'snackbar' : 'default' } );
+			notices.createNotice( 'warning', msg, { id: 'citekit-syntax', isDismissible: true, type: 'default', actions: window.CiteKitAIHelp ? [ window.CiteKitAIHelp.action( 'syntax' ) ] : [] } );
 		} else if ( done && ! quiet ) {
 			notices.createNotice( 'success', done === 1 ? __( 'Converted 1 CiteKit command.', 'citation-reference-manager' ) : sprintf( __( 'Converted %d CiteKit commands.', 'citation-reference-manager' ), done ), { id: 'citekit-syntax', type: 'snackbar' } );
 		}

@@ -96,7 +96,7 @@ final class CiteKit_Roles {
 			self::USE_GLOSSARY      => [ __( 'Use the glossary in posts', 'citation-reference-manager' ), __( 'The Glossary block, and adding a tooltip\'s term to the glossary.', 'citation-reference-manager' ) ],
 			self::EDIT_GLOSSARY     => [ __( 'Edit the glossary', 'citation-reference-manager' ), __( 'The Glossary screen: add, change and delete terms, import and export, and change a definition from a linked tooltip.', 'citation-reference-manager' ) ],
 			self::GLOSSARY_SETTINGS => [ __( 'Glossary settings and usage', 'citation-reference-manager' ), __( 'Term pages, auto-linking and the other glossary settings, and where each term is used.', 'citation-reference-manager' ) ],
-			self::EXTENSION         => [ __( 'Connect the browser extension', 'citation-reference-manager' ), __( 'Connect the CiteKit extension to this site and save sources to the library from the browser.', 'citation-reference-manager' ) ],
+			self::EXTENSION         => [ __( 'Connect CiteKit integrations', 'citation-reference-manager' ), __( 'Connect the CiteKit browser extension or Google Docs Publisher to this site and transfer sources to the library.', 'citation-reference-manager' ) ],
 			self::ARTICLE_SCHEMA    => [ __( 'Turn on article schema for a post', 'citation-reference-manager' ), __( 'The structured data switch in the post editor.', 'citation-reference-manager' ) ],
 		];
 		$out = [];

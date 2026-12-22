@@ -133,7 +133,7 @@ if ( function_exists( 'crm_fs' )
     <div class="main-cell">
 
       <h2 class="feat-title">CiteKit Premium for serious publishers</h2>
-      <p class="feat-lede">Eight features across references, citations, and your glossary.</p>
+      <p class="feat-lede">Nine features across references, citations, publishing, and your glossary.</p>
       <ul class="features">
         <li><span class="fn">[1]</span><div><h3>Multi-style switching</h3><p>Give any post its own citation style &mdash; APA on one article, MLA on another &mdash; instead of one style for the whole site. Set it in the post editor or on the bibliography.</p></div></li>
         <li><span class="fn">[2]</span><div><h3>In-post reference search</h3><p>Search your Reference Library and insert a predefined reference right from the post editor &mdash; pick from sources you&rsquo;ve already added instead of re-entering them.</p></div></li>
@@ -143,6 +143,7 @@ if ( function_exists( 'crm_fs' )
         <li><span class="fn">[6]</span><div><h3>Glossary sync from Google Sheets</h3><p>Keep the glossary in a sheet and let the site follow it. Every sync is all or nothing &mdash; a broken row never takes the live glossary down, and you get the line number that caused it.</p></div></li>
         <li><span class="fn">[7]</span><div><h3>Multiple glossaries</h3><p>Run more than one glossary, each with its own page, URLs, sync source, and structured data &mdash; a glossary per brand, per section, or per language.</p></div></li>
         <li><span class="fn">[8]</span><div><h3>Glossary term control</h3><p>Formatted definitions and images on term pages, a per-term SEO title and description, auto-linking rules per post type, and a report of which posts use which terms.</p></div></li>
+        <li><span class="fn">[9]</span><div><h3>Publish to enabled custom post types</h3><p>Submit referenced publications from Google Docs to enabled custom post types, subject to your publishing key permissions and WordPress user capabilities.</p></div></li>
       </ul>
 
     </div>
@@ -153,7 +154,7 @@ if ( function_exists( 'crm_fs' )
         <p>Billed yearly &middot; updates &amp; support included</p>
       </div>
       <div class="checkout">
-        <div class="total"><span class="lab"><strong>Single site</strong><br>One production install</span><span class="amt">$229<small>/ year</small></span></div>
+        <div class="total"><span class="lab"><strong>Single site</strong><br>One production install</span><span class="amt">$129<small>/ year</small></span></div>
         <button class="buy" type="button" id="crmBuy">Get Premium
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M13 6l6 6-6 6" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>

@@ -190,6 +190,7 @@
 		s.textContent = msg || '';
 		s.className = 'ck-as-status ck-imp-status' + ( isErr ? ' is-err' : '' ) + ( msg ? ' show' : '' );
 		s.style.whiteSpace = 'pre-line';
+		if ( isErr && msg && window.CiteKitAIHelp ) window.CiteKitAIHelp.append( s, 'import', msg );
 	}
 
 	function openImport() {
